@@ -879,7 +879,7 @@ mod guard_tests {
         crate::perks::start_levels_set(&[]);
         crate::perks::merc_perks_set(false);
         let s = Some;
-        assert_eq!(got, vec![[s(10), s(10), s(12)]; 2], "ball / worn / spiked: rock 8 + 2 / 2 / 4 at Rank I and III");
+        assert_eq!(got, vec![[s(12), s(12), s(20)]; 2], "ball / worn / spiked: rock 8 + 4 / 4 / 12 at Rank I and III");
         assert_eq!(rock3, Some(8), "rock: no rank step");
     }
 }

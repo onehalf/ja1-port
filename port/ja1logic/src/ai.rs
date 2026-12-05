@@ -4801,10 +4801,10 @@ mod tests {
         crate::perks::alone_set(&[]);
         assert!(t_off > 0, "no fatigue from the spend");
         assert_eq!((m_one, t_one), (m_off, t_off), "Insert #14657: 1 turn alone = no bonus");
-        assert_eq!(m_on, m_off + 2);
+        assert_eq!(m_on, m_off + crate::perks::ALONE_AP);
         assert_eq!(t_on, t_off * 3 / 2);
         assert_eq!((m_near, t_near), (m_off, t_off));
-        assert_eq!(m_dying, m_off + 2);
+        assert_eq!(m_dying, m_off + crate::perks::ALONE_AP);
         assert_eq!(m_plain, m_off);
     }
 
@@ -5187,7 +5187,7 @@ mod tests {
         turn_end(&mut e);
         assert_eq!((crate::perks::alone_turns(0), max(&mut e)), (1, m_off));
         turn_end(&mut e);
-        assert_eq!((crate::perks::alone_turns(0), max(&mut e)), (2, m_off + 2));
+        assert_eq!((crate::perks::alone_turns(0), max(&mut e)), (2, m_off + crate::perks::ALONE_AP));
         turn_end(&mut e);
         assert_eq!(crate::perks::alone_turns(0), 2, "the count stops at 2");
         spend1(&mut e);
@@ -5268,6 +5268,104 @@ mod tests {
         assert_eq!(off, [4, 8, 2, 100]);
         assert_eq!(guide, [3, 5, 2, 100]);
         assert_eq!((hector, plain), (off.clone(), off));
+    }
+
+    /// Mod merc_perks (Insert #15906 part 1): Wink's pitch AP. Slot 0 as Wink (start level 1) with dexterity 68 and a
+    /// rock 0x5D (kind 0x95): from Rank II (level 2) the throw AP is the 1.13b price x 3 / 4 rounded up; Rank I, a
+    /// grenade 0x18, another profile and the mod off pay the 1.13b price.
+    #[test]
+    fn pitcher_pitch_ap() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        e.host_ops = 0;
+        e.set(0, 0x179, crate::perks::WINK);
+        e.set(0, 0x18C, 68);
+        e.items[0x5D * 12 + 2] = 0x95;
+        e.items[0x18 * 12 + 2] = 0x95;
+        let mut edt = vec![0u8; 64 * 0x5A];
+        edt[crate::perks::WINK as usize * 0x5A + 0x44] = 1;
+        crate::perks::start_levels_set(&edt);
+        let ap = |e: &mut Env, item: u8, level: u8| {
+            e.set(0, 0, item);
+            e.set(0, 0x192, level);
+            e.run(|w, h| Ai::new(w, h, 0).unwrap().throw_ap())
+        };
+        crate::perks::merc_perks_set(false);
+        let off = ap(&mut e, 0x5D, 2);
+        crate::perks::merc_perks_set(true);
+        let got = (ap(&mut e, 0x5D, 2), ap(&mut e, 0x5D, 1), ap(&mut e, 0x18, 2));
+        e.set(0, 0x179, crate::perks::WINK + 1);
+        let other = ap(&mut e, 0x5D, 2);
+        crate::perks::merc_perks_set(false);
+        crate::perks::start_levels_set(&[]);
+        assert!(off >= 4, "1.13b throw AP {off}");
+        assert_eq!(got, ((off * 3 + 3) / 4, off, off));
+        assert_eq!(other, off);
+    }
+
+    /// Mod merc_perks (Insert #15906 part 2 rules 2 + 3, addendum #15919): Raffi (profile 28). Tiles: brush 1600, a
+    /// swim tile (5000, t0 0x9C class 9), the same water with t1 0x10 (wading, no swim), plain 1000. No armour + no
+    /// vest: Native cut and half swim; pocket vest: Native only; Shielded Vest: neither; Kevlar or a helmet only:
+    /// swim only. Another profile, the mod off: retail.
+    #[test]
+    fn knife_surgeon_rough_and_swim_cost() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        e.set(0, 0x179, crate::perks::RAFFI);
+        let mut codes = vec![0u8; TILES * 2];
+        for (t, c) in [(101usize, 1600u16), (102, 5000), (103, 5000), (104, 1000)] {
+            codes[2 * t..2 * t + 2].copy_from_slice(&c.to_le_bytes());
+        }
+        e.tiles[102 * 8] = 0x9C;
+        e.tiles[103 * 8] = 0x9C;
+        e.tiles[103 * 8 + 1] = 0x10;
+        e.t0c[0x9C] = 9;
+        let cp = codes.as_mut_ptr();
+        let cost = |e: &mut Env| -> Vec<i32> {
+            e.run(|w, h| {
+                unsafe { (*w).move_codes = cp };
+                let a = Ai::new(w, h, 0).unwrap();
+                (101..=104).map(|t| a.step_cost(t, 0, 0, 0)).collect()
+            })
+        };
+        crate::perks::merc_perks_set(false);
+        let off = cost(&mut e);
+        crate::perks::merc_perks_set(true);
+        let bare = cost(&mut e);
+        // Plain ground (extra 2) is no Native cut: the step must not mark the trait found.
+        crate::perks::found_clear();
+        let plain = e.run(|w, h| {
+            unsafe { (*w).move_codes = cp };
+            Ai::new(w, h, 0).unwrap().step_cost(104, 0, 0, 0)
+        });
+        let plain_found = crate::perks::found(crate::perks::RAFFI) & crate::perks::FOUND_MOD;
+        let mut kit = |e: &mut Env, o: usize, t: u8| {
+            for x in [0x18usize, 0x3C, 0x48] {
+                e.set(0, x, 0);
+            }
+            if t != 0 {
+                e.set(0, o, t);
+                e.set(0, o + 2, 100);
+            }
+            cost(e)
+        };
+        let pocket = kit(&mut e, 0x48, 0x32);
+        let shield = kit(&mut e, 0x48, 0x31);
+        let kevlar = kit(&mut e, 0x3C, 0x2D);
+        let helmet = kit(&mut e, 0x18, 0x23);
+        kit(&mut e, 0x18, 0);
+        e.set(0, 0x179, crate::perks::RAFFI + 1);
+        let other = cost(&mut e);
+        crate::perks::merc_perks_set(false);
+        assert_eq!(off, [4, 7, 7, 2]);
+        assert_eq!(bare, [3, 3, 5, 2]);
+        assert_eq!((plain, plain_found), (2, 0));
+        assert_eq!(pocket, [3, 5, 5, 2]);
+        assert_eq!(shield, off);
+        assert_eq!((kevlar, helmet), (vec![4, 4, 7, 2], vec![4, 4, 7, 2]));
+        assert_eq!(other, off);
     }
 
     /// Mod merc_perks (Insert #14316 slice 3): Turtle's Bastion. Profile 48 at the floor of 8 max AP: no armour 8, a

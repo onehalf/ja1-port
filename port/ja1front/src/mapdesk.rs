@@ -1068,7 +1068,7 @@ pub fn draw_sector_picture(buf: &mut [u8], pal: &[u8; 768], iso: &str, exe: &str
                 }
             }
         }
-        Err(e) => eprintln!("desk overview {} error {}", s + 1, e),
+        Err(e) => crate::elog!("desk overview {} error {}", s + 1, e),
     }
 }
 
@@ -1118,7 +1118,7 @@ pub fn draw_squad(buf: &mut [u8], pal: &[u8; 768], fonts: &[Font; 3], iso: &str,
                         }
                     }
                 }
-                Err(e) => eprintln!("desk squad portrait error {}", e),
+                Err(e) => crate::elog!("desk squad portrait error {}", e),
             }
             let (name, pay, word, tone) = squad_text(&soldiers[k * 512..(k + 1) * 512]);
             c.text(&fonts[1], &name, x + 52, y + 1, head, 0, false);

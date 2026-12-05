@@ -78,7 +78,7 @@ impl DayLoop {
                 // SPEC GAP: a file that is not there is no error; any other delete error prints the same line.
                 if let Err(e) = std::fs::remove_file(&p) {
                     if e.kind() != std::io::ErrorKind::NotFound {
-                        eprintln!("save: {}: {}", p.display(), e);
+                        crate::elog!("save: {}: {}", p.display(), e);
                     }
                 }
                 // #43 dg_mercs: the side file goes with its save (none is there with the mod off).
@@ -371,7 +371,7 @@ impl Play {
         self.day.lines.push(format!("replay pictures {}", frames));
         self.day.lines.push(format!("replay events {} steps {}", n, show.len()));
         if self.host.sunrise.as_ref().is_some_and(|s| s.sink.is_some()) && !show.is_empty() {
-            eprintln!("window replay {} steps", show.len());
+            crate::elog!("window replay {} steps", show.len());
         }
         // strategic.md "The replay pictures": the screen fades in, one level per retrace.
         if let (Some((start, levels)), false) = (fade, show.is_empty()) {
@@ -411,7 +411,7 @@ impl Play {
                         k.delay(ms);
                         if k.poll_escape() {
                             self.host.sound.effects_stop();
-                            eprintln!("window replay skipped");
+                            crate::elog!("window replay skipped");
                             skipped = true;
                             break;
                         }
@@ -427,7 +427,7 @@ impl Play {
             }
         }
         if windowed && !skipped && std::env::var("JA1_SPEED_LOG").is_ok_and(|v| v == "1") {
-            eprintln!("speed replay {} ms {} ms waits", t0.elapsed().as_millis(), waits);
+            crate::elog!("speed replay {} ms {} ms waits", t0.elapsed().as_millis(), waits);
         }
     }
 
@@ -456,10 +456,10 @@ impl Play {
         let exe = self.files.clone().map(|f| f.1).unwrap_or_default();
         let (deleted, line) = crate::question::exit_finish(false, self.day.save_dir.as_deref(), &exe, &mut self.host.rng, || {});
         if deleted {
-            eprintln!("exit to dos: day files deleted");
+            crate::elog!("exit to dos: day files deleted");
         }
         if self.files.is_some() {
-            eprintln!("exit to dos {}", String::from_utf8_lossy(&line));
+            crate::elog!("exit to dos {}", String::from_utf8_lossy(&line));
             println!("{}\n", String::from_utf8_lossy(&line));
         }
         self.host.office_quit = true;
@@ -492,7 +492,7 @@ impl Play {
         let mut o = match crate::office::Office::new(&iso, &exe, w) {
             Ok(o) => o,
             Err(c) => {
-                eprintln!("office: error {}", c);
+                crate::elog!("office: error {}", c);
                 return;
             }
         };
@@ -553,7 +553,7 @@ impl Play {
                     // The link, the team and the faces changed: the office is drawn again.
                     match crate::office::Office::new(&iso, &exe, w) {
                         Ok(n) => o = n,
-                        Err(c) => eprintln!("office: error {}", c),
+                        Err(c) => crate::elog!("office: error {}", c),
                     }
                     self.host.office_lines.push("fade 24 0 256".into());
                 } else if let Some(s) = self.host.aim_shot.as_mut() {
@@ -588,7 +588,7 @@ impl Play {
                             // Faces, the A.I.M. link, the calendar and the team of the loaded game.
                             match crate::office::Office::new(&iso, &exe, w) {
                                 Ok(n) => o = n,
-                                Err(c) => eprintln!("office: error {}", c),
+                                Err(c) => crate::elog!("office: error {}", c),
                             }
                         }
                     }
@@ -626,7 +626,7 @@ impl Play {
                     match o.ledger_again(&iso, &exe, w) {
                         Ok(Some((k, _))) => self.host.office_lines.push(format!("ledger again {}", k)),
                         Ok(None) => self.host.office_lines.push("ledger again none".into()),
-                        Err(c) => eprintln!("ledger again: error {}", c),
+                        Err(c) => crate::elog!("ledger again: error {}", c),
                     }
                     if let Some(s) = self.host.ledger_shot.as_mut() {
                         s(&o.picture(), &o.pal);
@@ -704,7 +704,7 @@ impl Play {
                         }
                         aim = Some(a);
                     }
-                    Err(c) => eprintln!("aim: error {}", c),
+                    Err(c) => crate::elog!("aim: error {}", c),
                 }
             }
             if p.msg {
@@ -863,7 +863,7 @@ impl Play {
     pub fn traverse_theme(&mut self, w: &mut World) {
         let (theme, playing) = crate::music::with(|m| (m.playing(), m.still_playing()));
         let m = crate::play::Session::new(w, &mut self.host).traverse_in(library_theme(theme), playing as i32);
-        eprintln!("traverse theme {}", m);
+        crate::elog!("traverse theme {}", m);
         if let Some(m) = music_change(m) {
             crate::music::with(|mu| mu.play(m, false));
         }

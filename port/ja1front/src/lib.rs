@@ -45,6 +45,7 @@ pub mod enter;
 pub mod events;
 pub mod eventlog;
 pub mod record;
+pub mod crashlog;
 pub mod ending;
 pub mod eod;
 pub mod faceanim;
@@ -1523,7 +1524,7 @@ pub unsafe extern "C" fn ja1f_squadlost_fields(iso_path: *const c_char, exe_path
         p.cursor.mode = 3;
         panel::take_face_lights(); // only the move's frame changes count (ja1f_take_face_lights)
         if let Err(m) = p.squad_lost_move(&mut w) {
-            eprintln!("squad_lost_move: {}", m);
+            crate::elog!("squad_lost_move: {}", m);
             return E_FILE;
         }
         *(end_seed as *mut u32) = p.host.rng.seed;

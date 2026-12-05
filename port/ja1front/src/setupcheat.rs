@@ -475,7 +475,7 @@ mod tests {
         let Some((base, ..)) = setup() else { return };
         let v = |i: usize| i16::from_le_bytes([base.absorb[2 * i], base.absorb[2 * i + 1]]);
         let (h, b) = best_armor(&base);
-        eprintln!("best armor: helmet {h:#x} ({}), body {b:#x} ({})", v(h as usize + 15), v(b as usize));
+        crate::elog!("best armor: helmet {h:#x} ({}), body {b:#x} ({})", v(h as usize + 15), v(b as usize));
         assert!(HELMETS.contains(&h) && BODIES.contains(&b));
         assert!((0x23..=0x26).all(|t: usize| v(t + 15) <= v(h as usize + 15)));
         assert!((0x2D..=0x30).all(|t: usize| v(t) <= v(b as usize)));

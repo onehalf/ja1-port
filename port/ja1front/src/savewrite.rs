@@ -24,7 +24,7 @@ pub fn fail_text(path: &Path) -> String {
 
 /// A failed save: one stderr line with the cause, then the window's message.
 pub fn report(path: &Path, e: &std::io::Error) {
-    eprintln!("save: {}: {}", path.display(), e);
+    crate::elog!("save: {}: {}", path.display(), e);
     if let Some(f) = FAIL_HOOK.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         f(&fail_text(path));
     }
@@ -68,7 +68,7 @@ pub fn write_save(path: &Path, save: &[u8], profiles: &[u8]) -> bool {
 /// A side file: `write_atomic`, an error is one stderr line (the save itself is on the disk).
 pub fn write_side(path: &Path, bytes: &[u8]) {
     if let Err(e) = write_atomic(path, bytes) {
-        eprintln!("save: {}: {}", path.display(), e);
+        crate::elog!("save: {}: {}", path.display(), e);
     }
 }
 

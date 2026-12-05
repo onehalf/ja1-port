@@ -57,7 +57,7 @@ pub fn clock() -> &'static Clock {
     static C: OnceLock<Clock> = OnceLock::new();
     C.get_or_init(|| {
         if std::env::var("JA1_TEST_CLOCK").is_ok_and(|v| v == "1") {
-            eprintln!("test clock on: game time moves only by game waits");
+            crate::elog!("test clock on: game time moves only by game waits");
             Clock::virtual_from_zero()
         } else {
             Clock::real()
@@ -328,6 +328,7 @@ mod tests {
             ("datacache.rs", "", "loader thread: waits on the preload thread, a 10 s real-time limit"),
             ("sound.rs", "", "audio callback: speech drift = wall time vs sound time (diagnostic)"),
             ("setupwin.rs", "", "setup launcher before the game: no game time"),
+            ("crashlog.rs", "", "crash record: seconds since the start and the JA1_CRASH_WAIT test wait (no game time)"),
         ];
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![];

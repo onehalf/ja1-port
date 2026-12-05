@@ -121,7 +121,7 @@ pub fn out(line: &str) {
         return;
     }
     if TO_STDERR.load(std::sync::atomic::Ordering::Relaxed) && !line.starts_with("ev rnd ") {
-        eprintln!("{}", line);
+        crate::elog!("{}", line);
     }
     crate::record::event(line);
     crate::eventlog::push(line);

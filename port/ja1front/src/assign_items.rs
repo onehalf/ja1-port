@@ -267,7 +267,7 @@ impl AssignHost<'_> {
                         let v = crate::iteminfo::box_voice(crate::iteminfo::item_voice_on(), &i, &self.inv.item_types, arg(5) != 0, &|arc, m| snd.inv_has(arc, m));
                         v.map(|v| snd.item_voice(&v))
                     });
-                    eprintln!("assign item voice {}", names.map_or("none".to_string(), |n| n.join(" ")));
+                    crate::elog!("assign item voice {}", names.map_or("none".to_string(), |n| n.join(" ")));
                 }
                 shown.result() as u32
             }
@@ -276,7 +276,7 @@ impl AssignHost<'_> {
                 if self.show_info {
                     // sound.md "Click sound" on the screen sound (the window loaded the main bank)
                     crate::sound::screen(|snd| snd.sfx(0, 0x2B11, 6, 1));
-                    eprintln!("screen sound IN");
+                    crate::elog!("screen sound IN");
                 }
                 0
             }
@@ -293,7 +293,7 @@ impl AssignHost<'_> {
                     if self.opt_sub && !text.is_empty() {
                         self.extra = Some(text);
                     }
-                    eprintln!("assign inv extra {} {} box {}", if played { member } else { "-" },
+                    crate::elog!("assign inv extra {} {} box {}", if played { member } else { "-" },
                               if text.is_empty() { "-" } else { text }, self.extra.is_some());
                 }
                 0
@@ -303,7 +303,7 @@ impl AssignHost<'_> {
                 if self.show_info {
                     // the reload sounds (main-bank effects 0x19 / 0x1A)
                     crate::sound::screen(|snd| snd.sfx(arg(0), arg(1), arg(2) as u8 as i8 as i32, arg(3)));
-                    eprintln!("screen sound {}", crate::sound::main_name(arg(0)));
+                    crate::elog!("screen sound {}", crate::sound::main_name(arg(0)));
                 }
                 0
             }
@@ -330,7 +330,7 @@ impl AssignHost<'_> {
             }
             145 | 224 | 245 | 246 => 0,
             47 => {
-                eprintln!("op 47: the original game stops here (store press with no current record)");
+                crate::elog!("op 47: the original game stops here (store press with no current record)");
                 self.log.push((99, 47));
                 0
             }
@@ -491,7 +491,7 @@ pub fn window_press(pp: Painter, sp: Painter, inv: &InvData, faces: &[u8], w: &m
         // #20 E: the picture stays until the next button down; the screen the press drew after it comes back then.
         under = Some(h.sp.buf.to_vec());
         h.sp.buf.copy_from_slice(&shot);
-        eprintln!("assign item picture");
+        crate::elog!("assign item picture");
     }
     let (store, quote, extra, info_mouse) = (h.store, h.quote, h.extra, h.info_mouse.then_some(h.info_box).flatten());
     jw.store(w);

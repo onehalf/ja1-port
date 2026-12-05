@@ -119,10 +119,11 @@ impl Ai {
                 d = self.call(op::HIT_LOCATION, &[slot, height, d]) as i32;
             }
         }
-        // Mod merc_perks (Insert #14316 slice 6): Biff's hit (Pacifist) stops at the target's health - 1.
+        // Mod merc_perks (Insert #14316 slice 6): Biff's hit (Pacifist) stops at the target's death line (12-04: an
+        // enemy slot at 15, as step 7c sets an enemy below 15 to 0; the others at health - 1).
         let biff = a < 0x40 && crate::perks::pacifist(a as usize, self.rd8_of(a as usize, 0x179));
         if biff {
-            d = crate::perks::pacifist_damage(d, self.s8(0x183));
+            d = crate::perks::pacifist_damage(d, self.s8(0x183), crate::perks::pacifist_floor(slot as usize));
         }
         // 6.
         self.wr8(0x195, 1);
@@ -563,6 +564,11 @@ impl Ai {
         let o = r - c as i8 as i32;
         if o > 0 {
             a = (a - o).max(0);
+        }
+        // Mod merc_perks (Alex 2026-12-04): Turtle's Dug In Rank II, helmet and body armour on: + 5 % absorb.
+        if crate::perks::merc_perks_on() && self.s < 8 {
+            let full = self.rd8(0x18) != 0 && self.worn_ok(0x18) && self.rd8(0x3C) != 0 && self.worn_ok(0x3C);
+            a = crate::perks::dug_armour(a, self.s, self.rd8(0x179), self.rd8(0x192), full);
         }
         a = a.min(*d);
         if a != 0 {

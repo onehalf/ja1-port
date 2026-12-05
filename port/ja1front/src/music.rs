@@ -872,7 +872,7 @@ mod listen {
         let pcm: Vec<i16> = buf.iter().map(|v| (*v).clamp(-32768, 32767) as i16).collect();
         let clip = buf.iter().filter(|v| v.abs() > 32767).count();
         let rms = (buf.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / buf.len() as f64).sqrt();
-        eprintln!("{} {} rms {:.0} peak {} clip {} {}", file, theme, rms, buf.iter().map(|v| v.abs()).max().unwrap(), clip, super::with(|m| m.line()));
+        crate::elog!("{} {} rms {:.0} peak {} clip {} {}", file, theme, rms, buf.iter().map(|v| v.abs()).max().unwrap(), clip, super::with(|m| m.line()));
         std::fs::write(std::env::temp_dir().join("music.wav"), crate::sound::wav_bytes(&pcm)).unwrap();
     }
 }

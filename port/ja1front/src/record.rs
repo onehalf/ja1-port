@@ -34,14 +34,14 @@ fn with<R>(f: impl FnOnce(&mut Rec) -> R) -> Option<R> {
         if let Some(d) = std::env::var_os("JA1_RECORD_DIR").filter(|d| !d.is_empty()) {
             let dir = PathBuf::from(d);
             if let Err(e) = std::fs::create_dir_all(&dir) {
-                eprintln!("record: {}: {}", dir.display(), e);
+                crate::elog!("record: {}: {}", dir.display(), e);
                 return;
             }
             let p = dir.join("events.log");
             let events = match std::fs::OpenOptions::new().create(true).append(true).open(&p) {
                 Ok(f) => Some(f),
                 Err(e) => {
-                    eprintln!("record: {}: {}", p.display(), e);
+                    crate::elog!("record: {}: {}", p.display(), e);
                     None
                 }
             };
@@ -62,7 +62,7 @@ pub fn event(line: &str) {
     let full = with(|r| {
         if let Some(f) = r.events.as_mut() {
             if let Err(e) = writeln!(f, "{}", line) {
-                eprintln!("record: events.log: {}", e);
+                crate::elog!("record: events.log: {}", e);
                 r.events = None;
             }
         }
@@ -94,14 +94,14 @@ impl GameLog {
             match std::fs::OpenOptions::new().create(true).append(true).open(&p) {
                 Ok(f) => self.file = Some(f),
                 Err(e) => {
-                    eprintln!("record: {}: {}", p.display(), e);
+                    crate::elog!("record: {}: {}", p.display(), e);
                     self.failed = true;
                     return;
                 }
             }
         }
         if let Err(e) = writeln!(self.file.as_mut().unwrap(), "{}", line) {
-            eprintln!("record: {}: {}", self.dir.join("events.log").display(), e);
+            crate::elog!("record: {}: {}", self.dir.join("events.log").display(), e);
             self.file = None;
             self.failed = true;
         }
@@ -146,7 +146,7 @@ pub fn start(exe: &str, mode: &str) {
         let p = r.dir.join("meta.txt");
         let res = std::fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut f| f.write_all(text.as_bytes()));
         if let Err(e) = res {
-            eprintln!("record: {}: {}", p.display(), e);
+            crate::elog!("record: {}: {}", p.display(), e);
         }
     });
 }
@@ -156,7 +156,7 @@ pub fn day_save(day: i32, bytes: &[u8]) {
     with(|r| {
         let p = free_name(&r.dir, day);
         if let Err(e) = std::fs::write(&p, bytes) {
-            eprintln!("record: {}: {}", p.display(), e);
+            crate::elog!("record: {}: {}", p.display(), e);
         }
     });
 }

@@ -11,7 +11,7 @@ pub fn run(iso: &str, exe: &str) -> ! {
     let mut bad = vec![];
     let v = config::parse(&std::fs::read_to_string(&path).unwrap_or_default(), &mut bad);
     for b in &bad {
-        eprintln!("{}", b);
+        ja1front::elog!("{}", b);
     }
     let mut s = Setup::new(iso, exe, v).unwrap_or_else(|c| super::fail("setup", c));
     if std::env::var_os("JA1_SETUP_WIDTHS").is_some() {
@@ -30,7 +30,7 @@ pub fn run(iso: &str, exe: &str) -> ! {
         if let Some(b) = base {
             let a = s.auto_convert(exe, &b);
             if a != ja1front::dgconvert::Auto::Nothing {
-                eprintln!("setup dg auto {:?}", a);
+                ja1front::elog!("setup dg auto {:?}", a);
             }
         }
     }
@@ -148,8 +148,9 @@ pub fn run(iso: &str, exe: &str) -> ! {
         Some(m) => cmd.env("JA1_MOUSE", m),
         None => cmd.env_remove("JA1_MOUSE"),
     };
-    eprintln!("setup start {:?}", s.start_args());
-    let code = cmd.status().map(|st| st.code().unwrap_or(1)).unwrap_or_else(|e| super::die(format!("setup: game: {}", e)));
+    ja1front::elog!("setup start {:?}", s.start_args());
+    // Insert #15893 part 2: a signal ends the setup with 128 + N and a log line (crashlog::child_end).
+    let code = cmd.status().map(|st| ja1front::crashlog::child_end(&st)).unwrap_or_else(|e| super::die(format!("setup: game: {}", e)));
     std::process::exit(code)
 }
 
@@ -161,9 +162,9 @@ fn save(s: &mut Setup, path: &std::path::Path) {
         text = config::with_game(&text, &s.game);
     }
     match std::fs::write(path, text) {
-        Ok(()) => eprintln!("setup saved {}", path.display()),
+        Ok(()) => ja1front::elog!("setup saved {}", path.display()),
         Err(e) => {
-            eprintln!("setup: {}: {}", path.display(), e);
+            ja1front::elog!("setup: {}: {}", path.display(), e);
             s.note = Some(format!("Cannot save {}.", path.display()));
             s.draw();
         }

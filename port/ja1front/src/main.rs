@@ -43,24 +43,24 @@ mod setupwin;
 use frame::Frame;
 
 fn usage() -> ! {
-    eprintln!("usage: ja1-port <JA1.gog> <JA.EXE> [sector 1..60] [--png OUT]");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --world SAVE OUT");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --save-copy SAVE OUT");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --new-game D Q OUT");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --enter SAVE SEED OUT");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --play SAVE [SEED] [--png OUT]");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --walk SAVE SEED SLOT TILE TICKS OUT");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --script SAVE|menu SEED SCRIPT OUT");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --serve SAVE|menu SEED LOG OUT");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --menu [SAVE_DIR]");
-    eprintln!("       ja1-port <JA1.gog> <JA.EXE> --setup        (play settings in ja1.cfg, then the game)");
-    eprintln!("       ja1-port                  (no arguments: the game found next to the program, main menu)");
-    eprintln!("       ja1-port --setup          (the setup screen of that game)");
+    ja1front::elog!("usage: ja1-port <JA1.gog> <JA.EXE> [sector 1..60] [--png OUT]");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --world SAVE OUT");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --save-copy SAVE OUT");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --new-game D Q OUT");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --enter SAVE SEED OUT");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --play SAVE [SEED] [--png OUT]");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --walk SAVE SEED SLOT TILE TICKS OUT");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --script SAVE|menu SEED SCRIPT OUT");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --serve SAVE|menu SEED LOG OUT");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --menu [SAVE_DIR]");
+    ja1front::elog!("       ja1-port <JA1.gog> <JA.EXE> --setup        (play settings in ja1.cfg, then the game)");
+    ja1front::elog!("       ja1-port                  (no arguments: the game found next to the program, main menu)");
+    ja1front::elog!("       ja1-port --setup          (the setup screen of that game)");
     exit(2)
 }
 
 fn fail(what: &str, code: i32) -> ! {
-    eprintln!("ja1-port: {} failed (error {})", what, code);
+    ja1front::elog!("ja1-port: {} failed (error {})", what, code);
     exit(1)
 }
 
@@ -89,11 +89,11 @@ fn write_png_wh(path: &str, idx: &[u8], pal: &[u8; 768], w: u32, h: u32) -> std:
 /// `--world SAVE OUT`: load the world (no sector entry) and write its image.
 fn world(iso: &str, exe: &str, save: &str, out: &str) -> ! {
     let w = ja1front::world::World::load(iso, exe, save).unwrap_or_else(|e| {
-        eprintln!("ja1-port: world: {}", e);
+        ja1front::elog!("ja1-port: world: {}", e);
         exit(1)
     });
     std::fs::write(out, w.image()).unwrap_or_else(|e| {
-        eprintln!("ja1-port: {}: {}", out, e);
+        ja1front::elog!("ja1-port: {}: {}", out, e);
         exit(1)
     });
     exit(0)
@@ -200,7 +200,7 @@ fn find_file(dir: &std::path::Path, name: &str) -> Option<String> {
 
 /// No game files: the message on stderr and, with a window, in a message box (a double-click has no terminal).
 fn no_game(msg: String) -> ! {
-    eprintln!("ja1-port: {}", msg);
+    ja1front::elog!("ja1-port: {}", msg);
     #[cfg(feature = "gui")]
     {
         use sdl2::messagebox::{show_simple_message_box, MessageBoxFlag};
@@ -214,13 +214,13 @@ fn no_game(msg: String) -> ! {
 fn version_gate(exe: &str) {
     match ja1front::version::check(std::path::Path::new(exe)) {
         ja1front::version::Version::Unknown(t) => no_game(t),
-        ja1front::version::Version::Gog113 => eprintln!("version 1.13: 1.13b data fix applied"),
+        ja1front::version::Version::Gog113 => ja1front::elog!("version 1.13: 1.13b data fix applied"),
         ja1front::version::Version::B113b => {}
     }
 }
 
 fn die(msg: String) -> ! {
-    eprintln!("ja1-port: {}", msg);
+    ja1front::elog!("ja1-port: {}", msg);
     exit(1)
 }
 
@@ -341,7 +341,7 @@ fn play_frame(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen: &m
 #[cfg(feature = "gui")]
 fn held_gone(play: &mut ja1front::play::Play, w: &ja1front::world::World, gone: bool) {
     if ja1front::pointer::held_is_pointer(w.held[0]) && play.held_off != gone {
-        eprintln!("held gone {}", gone as u8);
+        ja1front::elog!("held gone {}", gone as u8);
     }
     play.held_off = gone;
 }
@@ -487,9 +487,9 @@ fn serve_out(w: &ja1front::world::World, play: &ja1front::play::Play, printed: &
     *printed = play.day.lines.len();
     std::fs::write(out, w.image()).unwrap_or_else(|m| die(format!("{}: {}", out, m)));
     // The open shots and walks close as at a script end, on a copy: the run goes on with them open.
-    eprintln!("\x01sync");
+    ja1front::elog!("\x01sync");
     play.host.ev.clone().flush();
-    eprintln!("\x01end");
+    ja1front::elog!("\x01end");
     println!("\x01report");
     print!("{}", ja1front::play::script_report(w, play));
     println!("\x01{}", if end { "exit" } else { "end" });
@@ -717,7 +717,7 @@ fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, out: &str, se
             let under = map.payday_img(w, None, &Default::default()).unwrap_or_else(|c| fail("map", c));
             let (boxes, nick) = merc_say_texts(&iso, &exe, s, w);
             for (q, text) in boxes {
-                eprintln!("merc box {} quote {} {:?}", s.p, q, String::from_utf8_lossy(&text));
+                ja1front::elog!("merc box {} quote {} {:?}", s.p, q, String::from_utf8_lossy(&text));
                 let (v, _) = ja1front::balloon::text_screens(&iso, &exe, s.x0, s.p as u8, &nick, s.sub, text, &under)
                     .unwrap_or_else(|c| fail("speech balloon", c));
                 let f = if n == 0 { png.clone() } else { format!("{}_{}.png", png.trim_end_matches(".png"), n) };
@@ -1056,7 +1056,7 @@ fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, out: &str, se
         let (k, sum) = log_count.get();
         let (ring, count) = ja1front::eventlog::lines();
         let n = |p: &str| ring.iter().filter(|l| l.starts_with(p)).count();
-        eprintln!("event log draws {} lines {} sum {:016x} msg {} rnd {} roll {}", k, count, sum, n("ev msg "), n("ev rnd "), ja1front::eventlog::rolls_pushed());
+        ja1front::elog!("event log draws {} lines {} sum {:016x} msg {} rnd {} roll {}", k, count, sum, n("ev msg "), n("ev rnd "), ja1front::eventlog::rolls_pushed());
     }
     print!("{}", ja1front::play::script_report(&e.world, &play));
     // JA1_SCREEN_PNG (section 8 "Play script"): the tactical screen of the last pass, drawn from a copy of the world
@@ -1093,7 +1093,7 @@ fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, out: &str, se
         // #20 B: the held item at the mouse (the last strip click's mouse_to, else the script's mouse)
         let (mx, my) = play.host.mouse_to.unwrap_or(play.mouse_px.frame_or_out());
         if ja1front::pointer::held_on_screen(iso, exe, &wc, &mut idx, mx, my).unwrap_or_else(|c| fail("pointer", c)) {
-            eprintln!("screen held item {} at {} {}", wc.held[0], mx, my);
+            ja1front::elog!("screen held item {} at {} {}", wc.held[0], mx, my);
         }
         // tactical_map.md "Soldier texts": the hit numbers on the screen (record +0x1D2 set, 5 text bytes per slot).
         for k in 0..48usize {
@@ -1101,25 +1101,25 @@ fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, out: &str, se
             if r[0x1D2] != 0 && r[0x138] != 0 {
                 let t: Vec<u8> = wc.dmg_text.get(5 * k..5 * k + 5).unwrap_or(&[]).iter().copied().take_while(|&b| b != 0).collect();
                 let s16 = |o: usize| i16::from_le_bytes([r[o], r[o + 1]]);
-                eprintln!("screen hit number {} {:?} at {} {}", k, String::from_utf8_lossy(&t), s16(0xD8), s16(0xDA));
+                ja1front::elog!("screen hit number {} {:?} at {} {}", k, String::from_utf8_lossy(&t), s16(0xD8), s16(0xDA));
             }
             // DrawProjectilePass? 0x17548: a projectile in flight (+0x1C7) and its shadow sprite +0x1C5.
             if (k < 16 || k >= 40) && r[0x1C7] != 0 {
-                eprintln!("screen projectile {} sprite {} at {} {}", k, r[0x1C5], i16::from_le_bytes([r[0xF6], r[0xF7]]), i16::from_le_bytes([r[0x9E], r[0x9F]]));
+                ja1front::elog!("screen projectile {} sprite {} at {} {}", k, r[0x1C5], i16::from_le_bytes([r[0xF6], r[0xF7]]), i16::from_le_bytes([r[0x9E], r[0x9F]]));
             }
         }
         // The effect records in use: count, kind (0 = a bullet puff / splash, its look's frame) and look.
         for k in 1..16usize {
             let e = &wc.fx_anims[k * 0x12..(k + 1) * 0x12];
             if e[0] != 0 {
-                eprintln!("screen effect {} count {} kind {} look {} at {} {}", k, e[0] as i8, e[0xB], e[0xC],
+                ja1front::elog!("screen effect {} count {} kind {} look {} at {} {}", k, e[0] as i8, e[0xB], e[0xC],
                           i16::from_le_bytes([e[5], e[6]]), i16::from_le_bytes([e[7], e[8]]));
             }
         }
         let mut pal = palette(iso, ts as i32).unwrap_or_else(|c| fail("palette", c));
         // Op 206 pal_cycle (Pal Cycling): the palette after every rotate of the script.
         if !play.host.pal_rot.is_empty() {
-            eprintln!("screen pal cycles {}", play.host.pal_rot.len());
+            ja1front::elog!("screen pal cycles {}", play.host.pal_rot.len());
         }
         for (f, l) in play.host.pal_rot.drain(..) {
             ja1front::eod::rotate(&mut pal, f, l);
@@ -1143,7 +1143,7 @@ fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, out: &str, se
             ja1front::uirevamp::draw_band(iso, exe, ja1front::enter::view_sector(wc.cur_sector) as i32, ts, sv, l.view_at(), &mut wide)
                 .unwrap_or_else(|c| fail("wide band", c));
             ja1front::uirevamp::top_over(&mut wide);
-            eprintln!("wide view {} {} {} {} logic {} {} {} {}", sv.0, sv.1, sv.2, sv.3, wc.view_x, wc.view_y, wc.view_w, wc.view_h);
+            ja1front::elog!("wide view {} {} {} {} logic {} {} {} {}", sv.0, sv.1, sv.2, sv.3, wc.view_x, wc.view_y, wc.view_w, wc.view_h);
             let stone = ja1front::panel::panel_data(iso, exe).map(|d| d.stone.clone()).unwrap_or_default();
             let canvas = ja1front::uirevamp::compose(&l, &idx, &wide, 16 * sv.2, 14 * sv.3, |x, y| ja1front::panel::stone_at(&stone, x, y));
             write_png_wh(&out, &canvas, &pal, v[0], v[1]).unwrap_or_else(|m| die(format!("{}: {}", out, m)));
@@ -1340,20 +1340,18 @@ fn map_tile(w: &ja1front::world::World, c0: i32, r0: i32, vx: i32, vy: i32) -> i
 /// has no terminal). JA1_CRASH_BOX=0 (the tests) = no box.
 static WINDOW_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The text of `crash.txt`: the panic message with its place, then the backtrace.
-fn crash_text(info: &std::panic::PanicHookInfo, bt: &str) -> String {
-    format!("ja1-port {} crashed\n{}\n\n{}\n", env!("CARGO_PKG_VERSION"), info, bt)
-}
-
-/// Insert #14698 part A5: after the normal panic output, `crash.txt` beside ja1.cfg, then (window open) one box.
+/// Insert #14698 part A5 + Insert #15893 part 2: after the normal panic output, one record APPENDED to `crash.txt`
+/// beside ja1.cfg (crashlog.rs: the same head as a signal record, then the message with its place and the
+/// backtrace), then (window open) one box. Insert #15893 part 1 + 3: the signal / exception catch layer.
 fn crash_hook() {
+    let cfg = ja1front::config::path();
+    let out = cfg.parent().map(|d| d.join("crash.txt")).unwrap_or_else(|| "crash.txt".into());
+    ja1front::crashlog::install(&out);
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default(info);
         let bt = std::backtrace::Backtrace::force_capture().to_string();
-        let cfg = ja1front::config::path();
-        let out = cfg.parent().map(|d| d.join("crash.txt")).unwrap_or_else(|| "crash.txt".into());
-        let _ = std::fs::write(&out, crash_text(info, &bt));
+        let out = ja1front::crashlog::panic_record(&info.to_string(), &bt).unwrap_or_else(|| out.clone());
         #[cfg(feature = "gui")]
         if WINDOW_OPEN.load(std::sync::atomic::Ordering::Relaxed) && std::env::var("JA1_CRASH_BOX").as_deref() != Ok("0") {
             use sdl2::messagebox::{show_simple_message_box, MessageBoxFlag};
@@ -1411,7 +1409,7 @@ fn keep_map_zoom(z: u32) {
     // Insert #15732 B26: the game keeps it too (the next save's side file).
     ja1front::daylog::set_zoom(z);
     if let Err(e) = ja1front::config::set_map_zoom_in_file(z) {
-        eprintln!("map zoom not kept in ja1.cfg: {}", e);
+        ja1front::elog!("map zoom not kept in ja1.cfg: {}", e);
     }
 }
 
@@ -1428,7 +1426,7 @@ fn zoom_step_at(win: (u32, u32), wd: &ja1front::uirevamp::Wide, closer: bool, at
         Some(p) => ja1front::uirevamp::zoom_keep_pointer(win, wd.z, n, wd.sv, p),
         None => ja1front::uirevamp::zoom_keep_centre(win, n, wd.sv),
     };
-    eprintln!("wide zoom {} -> {} shown {} {} tiles {} {}", wd.z, n, v.0, v.1, v.2, v.3);
+    ja1front::elog!("wide zoom {} -> {} shown {} {} tiles {} {}", wd.z, n, v.0, v.1, v.2, v.3);
     Some((n, (v.0, v.1)))
 }
 
@@ -1470,7 +1468,7 @@ fn guard_window_pic(iso: &str, exe: &str, fonts: &[ja1front::panel::Font; 3], ar
         ja1front::guardwin::draw_guards(&mut win, pal, fonts, g, &pairs, st, s0, &connected);
         ja1front::guardwin::draw_arrows(&mut win, pal, &pairs);
         if !GW_QUIET.with(|q| q.get()) {
-            eprintln!("guardwin pairs {:?} pick {} {} hover {}", pairs, g.pick, g.pick_n, g.hover);
+            ja1front::elog!("guardwin pairs {:?} pick {} {} hover {}", pairs, g.pick, g.pick_n, g.hover);
         }
     }
     // Rules 5 + 9: the picture of the shown sector in both modes; visited = the sector record's hasTmp byte.
@@ -1478,7 +1476,7 @@ fn guard_window_pic(iso: &str, exe: &str, fonts: &[ja1front::panel::Font; 3], ar
     if let Some(s0) = s0 {
         let ov = if visited {
             ov.entry(s0).or_insert_with(|| {
-                ja1front::mapdesk::sector_overview(iso, exe, s0, None).map_err(|c| eprintln!("guardwin overview {} error {}", s0 + 1, c)).ok()
+                ja1front::mapdesk::sector_overview(iso, exe, s0, None).map_err(|c| ja1front::elog!("guardwin overview {} error {}", s0 + 1, c)).ok()
             }).as_ref()
         } else {
             None
@@ -1492,7 +1490,7 @@ fn guard_window_pic(iso: &str, exe: &str, fonts: &[ja1front::panel::Font; 3], ar
         let intel = ja1front::guardwin::intel_on();
         ja1front::guardwin::draw_sector(&mut win, pal, fonts, &log, st, s0, w.cur_sector, visited, intel, &connected);
         let rows = ja1front::guardwin::sector_rows(st, s0, visited, intel, &connected);
-        if !GW_QUIET.with(|q| q.get()) { eprintln!("guardwin sector {} intel {} visited {} rows {:?} log {:?}", s0 + 1, intel, visited,
+        if !GW_QUIET.with(|q| q.get()) { ja1front::elog!("guardwin sector {} intel {} visited {} rows {:?} log {:?}", s0 + 1, intel, visited,
                   rows.iter().map(|r| format!("{}={}", r.label, r.value)).collect::<Vec<_>>(), ja1front::guardwin::log_rows(&log, s0)); }
         if let Some(l) = lock {
             ja1front::guardwin::draw_lock(&mut win, pal, l);
@@ -1560,7 +1558,7 @@ fn main() {
                 exit(0)
             }
             Err(e) => {
-                eprintln!("dgconvert: {}", e);
+                ja1front::elog!("dgconvert: {}", e);
                 exit(1)
             }
         }
@@ -1601,7 +1599,7 @@ fn main() {
                 None => ja1front::config::dg_files(key).first().copied(),
             };
             if let Some(f) = miss {
-                eprintln!("{key} off: no {f} in the game folder (run dgconvert.sh / dgconvert.bat, README \"Deadly Games mods\")");
+                ja1front::elog!("{key} off: no {f} in the game folder (run dgconvert.sh / dgconvert.bat, README \"Deadly Games mods\")");
                 std::env::set_var(env, "0");
             }
         }
@@ -1634,14 +1632,14 @@ fn main() {
     // #76 Insert #15182 cover (setup RULES tab): the crouch-behind-brush cut of the Sight line (ja1logic ai::sight).
     ja1logic::ai::sight::cover_set(ja1front::config::read::cover(std::env::var("JA1_COVER").ok().as_deref()));
     if x != 0 {
-        eprintln!("extras on (mask {:#x})", x);
+        ja1front::elog!("extras on (mask {:#x})", x);
     }
     ja1front::sound::start_volumes();
     if f != 0 || std::env::var("JA1_FAN_FIXES").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("on")) {
-        eprintln!("fan fixes on (mask {:#x})", f);
+        ja1front::elog!("fan fixes on (mask {:#x})", f);
     }
     if p != 0 {
-        eprintln!("port fixes on (mask {:#x})", p);
+        ja1front::elog!("port fixes on (mask {:#x})", p);
     }
     let mut args = argv.into_iter();
     while let Some(a) = args.next() {
@@ -1962,6 +1960,7 @@ fn main() {
         if pos.len() != 2 || png_out.is_some() || play_args.is_some() {
             usage();
         }
+        ja1front::crashlog::test_point(); // Insert #15893 tests (--script)
         script(&iso, &exe, &save, seed, &path, &out, serve);
     }
     if let Some((save, seed)) = play_args {
@@ -1977,7 +1976,7 @@ fn main() {
     if let Some(out) = png_out {
         let (idx, pal) = frame(&iso, &exe, sector, 0, 0);
         write_png(&out, &idx, &pal).unwrap_or_else(|e| {
-            eprintln!("ja1-port: {}: {}", out, e);
+            ja1front::elog!("ja1-port: {}: {}", out, e);
             exit(1)
         });
         return;
@@ -1993,7 +1992,7 @@ fn setup(iso: &str, exe: &str) -> ! {
 
 #[cfg(not(feature = "gui"))]
 fn setup(_iso: &str, _exe: &str) -> ! {
-    eprintln!("ja1-port: built without the gui feature: no --setup");
+    ja1front::elog!("ja1-port: built without the gui feature: no --setup");
     exit(2)
 }
 
@@ -2002,13 +2001,13 @@ type Draw<'a> = dyn FnMut(i32, i32, i32) -> (Vec<u8>, [u8; 768]) + 'a;
 #[cfg(not(feature = "gui"))]
 #[allow(clippy::too_many_arguments)]
 fn play_window(_iso: &str, _exe: &str, _title: &str, _e: &mut ja1front::enter::Entered, _screen: &mut ja1front::screen::Screen, _pal: &[u8; 768], _c0: i32, _r0: i32, _save_dir: Option<std::path::PathBuf>) {
-    eprintln!("ja1-port: built without the gui feature: use --play SAVE [SEED] --png OUT, --walk or --script");
+    ja1front::elog!("ja1-port: built without the gui feature: use --play SAVE [SEED] --png OUT, --walk or --script");
     exit(2)
 }
 
 #[cfg(not(feature = "gui"))]
 fn window(_title: &str, _draw: &mut Draw, _sector: i32, _c0: i32, _r0: i32, _sectors: bool) {
-    eprintln!("ja1-port: built without the gui feature: use --png OUT, --world or --enter");
+    ja1front::elog!("ja1-port: built without the gui feature: use --png OUT, --world or --enter");
     exit(2)
 }
 
@@ -2017,7 +2016,7 @@ fn window(_title: &str, _draw: &mut Draw, _sector: i32, _c0: i32, _r0: i32, _sec
 fn window(title: &str, draw: &mut Draw, mut sector: i32, mut c0: i32, mut r0: i32, sectors: bool) {
 
     let sdl = sdl2::init().unwrap_or_else(|e| {
-        eprintln!("ja1-port: SDL: {}", e);
+        ja1front::elog!("ja1-port: SDL: {}", e);
         exit(1)
     });
     let video = sdl.video().unwrap_or_else(|m| die(format!("SDL video: {}", m)));
@@ -2143,11 +2142,11 @@ fn control_panel_loop(cv: &mut Frame, tx: &mut sdl2::render::Texture,
         }
         if out.hide_marks {
             let n = ja1front::play::show_paths_off(w, host);
-            eprintln!("control panel marks {} -> {}", n, w.update.marks_n);
+            ja1front::elog!("control panel marks {} -> {}", n, w.update.marks_n);
             hide = true;
         }
         if let Some(k) = out.toggled {
-            eprintln!("control panel {} {}", k, ja1front::ctlpanel::get(w, k));
+            ja1front::elog!("control panel {} {}", k, ja1front::ctlpanel::get(w, k));
         }
         {
             let mut p = ja1front::panel::Painter { d: &d, buf: &mut img, table0: &mut table0, table29: ja1front::panel::table29(&c) };
@@ -2214,7 +2213,7 @@ fn help_card_loop(cv: &mut Frame, tx: &mut sdl2::render::Texture, ev: &mut sdl2:
                     let c = dos_key_of(k, keymod).unwrap().0;
                     if ja1front::sound::press_volume_key(c).is_some() {
                         let v = ja1front::sound::volumes();
-                        eprintln!("help card volume key {} music {} sound {}", c as char, v.music, v.sound);
+                        ja1front::elog!("help card volume key {} music {} sound {}", c as char, v.music, v.sound);
                         draw = true;
                     }
                 }
@@ -2253,7 +2252,7 @@ fn help_card_loop(cv: &mut Frame, tx: &mut sdl2::render::Texture, ev: &mut sdl2:
                         }
                     }
                     if card.drag.is_none() && card.hover_at(px, py) {
-                        eprintln!("help card hover row {:?} tab {:?}", card.hover, card.tab_hover);
+                        ja1front::elog!("help card hover row {:?} tab {:?}", card.hover, card.tab_hover);
                         draw = true;
                     }
                 }
@@ -2265,32 +2264,32 @@ fn help_card_loop(cv: &mut Frame, tx: &mut sdl2::render::Texture, ev: &mut sdl2:
         for a in acts {
             match a {
                 Act::Close => {
-                    eprintln!("help card closes page {}", helpcard::page_name(card.page));
+                    ja1front::elog!("help card closes page {}", helpcard::page_name(card.page));
                     card.closed();
                     return;
                 }
                 Act::Page(_) => {
                     draw = true;
-                    eprintln!("help card page {}", helpcard::page_name(card.page));
+                    ja1front::elog!("help card page {}", helpcard::page_name(card.page));
                 }
                 Act::Flip(k) => {
                     draw = true;
                     match helpcard::flip(k) {
-                        Some((v, file)) => eprintln!("help card switch {} {} file {}", helpcard::mod_keys()[k],
+                        Some((v, file)) => ja1front::elog!("help card switch {} {} file {}", helpcard::mod_keys()[k],
                                                       helpcard::mod_opt(k).values[v].0, file),
-                        None => eprintln!("help card switch {} setup only", helpcard::mod_keys()[k]),
+                        None => ja1front::elog!("help card switch {} setup only", helpcard::mod_keys()[k]),
                     }
                 }
                 Act::Redraw => draw = true,
                 Act::LogFlip(r) => {
                     draw = true;
-                    eprintln!("{}", helpcard::log_flip(r));
+                    ja1front::elog!("{}", helpcard::log_flip(r));
                 }
                 Act::Vol(j, k) => {
                     draw = true;
                     let v = helpcard::set_level(j, k);
                     let vs = ja1front::sound::volumes();
-                    eprintln!("help card volume {} level {} = {} music {} sound {} master {}", helpcard::VOL_NAMES[j], k,
+                    ja1front::elog!("help card volume {} level {} = {} music {} sound {} master {}", helpcard::VOL_NAMES[j], k,
                               v, vs.music, vs.sound, ja1front::sound::digital_master());
                 }
                 Act::None => {}
@@ -2341,7 +2340,7 @@ fn question_box_under(cv: &mut Frame, tx: &mut sdl2::render::Texture, ev: &mut s
     ja1front::pointer::mouse_save(at);
     if let Some((x, y)) = ja1front::confirm::open_warp(at) {
         warp_frame(&cv.window().subsystem().sdl().mouse(), cv, x, y);
-        eprintln!("question mouse {} {} from {} {}", x, y, at.0, at.1);
+        ja1front::elog!("question mouse {} {} from {} {}", x, y, at.0, at.1);
     }
     question_loop_under(cv, tx, ev, imgs, pal, None, under)
 }
@@ -2371,7 +2370,7 @@ fn question_loop_under(cv: &mut Frame, tx: &mut sdl2::render::Texture,
     let _restore = Restore(POINTER_WANT.with(|v| v.get()), POINTER_BOX.with(|v| v.get()));
     POINTER_BOX.with(|v| v.set(false));
     pointer_visible(true);
-    eprintln!("question pointer {}", POINTER_ON.with(|v| v.get()).unwrap_or(false) as u8);
+    ja1front::elog!("question pointer {}", POINTER_ON.with(|v| v.get()).unwrap_or(false) as u8);
     use sdl2::event::Event;
     use sdl2::keyboard::Keycode;
     use sdl2::mouse::MouseButton;
@@ -2419,7 +2418,7 @@ fn question_loop_under(cv: &mut Frame, tx: &mut sdl2::render::Texture,
             match e {
                 Event::KeyDown { keycode: Some(k), .. } => {
                     if let Some(yes) = question_key(k, down.is_some()) {
-                        eprintln!("question answer {}", yes as u8);
+                        ja1front::elog!("question answer {}", yes as u8);
                         return yes;
                     }
                 }
@@ -2440,7 +2439,7 @@ fn question_loop_under(cv: &mut Frame, tx: &mut sdl2::render::Texture,
                             hold_end(cv, hold);
                         }
                         ja1front::sound::screen_button_loaded(1);
-                        eprintln!("question answer {}", (k == 1) as u8);
+                        ja1front::elog!("question answer {}", (k == 1) as u8);
                         return k == 1;
                     }
                 }
@@ -2492,7 +2491,7 @@ fn raise_loop(cv: &mut Frame, tx: &mut sdl2::render::Texture,
                         b.face(k, false);
                         let r = b.press(k);
                         let o = b.offer();
-                        eprintln!("window raise press {} offer {}", k, o.cur);
+                        ja1front::elog!("window raise press {} offer {}", k, o.cur);
                         show(cv, tx, &b.img);
                         if let Some(v) = r {
                             return v;
@@ -2564,7 +2563,7 @@ impl ja1front::confirm::Host for WinConfirm<'_, '_> {
             if let Some(es) = keep {
                 for e in kept {
                     if let Event::KeyDown { keycode, .. } = &e {
-                        eprintln!("confirm kept key {}", keycode.map_or(0, |k| k.into_i32()));
+                        ja1front::elog!("confirm kept key {}", keycode.map_or(0, |k| k.into_i32()));
                     }
                     let _ = es.push_event(e);
                 }
@@ -2594,7 +2593,7 @@ impl ja1front::confirm::Host for WinConfirm<'_, '_> {
                 return false;
             }
             if !before {
-                eprintln!("confirm release wait");
+                ja1front::elog!("confirm release wait");
             }
         }
     }
@@ -2610,7 +2609,7 @@ impl ja1front::confirm::Host for WinConfirm<'_, '_> {
 fn map_kept_keys(map: &mut ja1front::mapui::MapUi, w: &mut ja1front::world::World, quit: &mut bool) -> bool {
     let mut start = false;
     for c in map.take_kept() {
-        eprintln!("map kept key {}", c);
+        ja1front::elog!("map kept key {}", c);
         if c == ja1front::mapui::KEPT_ALT_X {
             *quit |= map.alt_x(w).unwrap_or_else(|c| fail("map", c));
         } else {
@@ -2676,7 +2675,7 @@ impl CanvasCard {
     #[cfg(feature = "gui")]
     fn centred(name: &str, r: (i32, i32, i32, i32), out: Outside) -> Option<Self> {
         let at = frame::wide_src_layout().map(|l| ja1front::uirevamp::centre_card(&l, (r.2, r.3)))?;
-        eprintln!("wide card {} at {} {} {} {}", name, at.0, at.1, at.2, at.3);
+        ja1front::elog!("wide card {} at {} {} {} {}", name, at.0, at.1, at.2, at.3);
         Some(CanvasCard { at, org: (r.0, r.1), out })
     }
 
@@ -2739,12 +2738,12 @@ fn balloon_on_canvas(f: &[u8], idx: &[u8], n: usize) -> Vec<u8> {
         }
     }
     if n == 0 {
-        eprintln!("wide card balloon face at {} {} {} {}", fa.0, fa.1, fa.2, fa.3);
+        ja1front::elog!("wide card balloon face at {} {} {} {}", fa.0, fa.1, fa.2, fa.3);
     }
     if let (Some((r, tpx)), Some(ta)) = (text, ta) {
         cut_rect(&mut img, idx, r);
         if n == ja1front::balloon::SLIDE_IN.len() {
-            eprintln!("wide card balloon text at {} {} {} {}", ta.0, ta.1, ta.2, ta.3);
+            ja1front::elog!("wide card balloon text at {} {} {} {}", ta.0, ta.1, ta.2, ta.3);
         }
         frame::add_wide_clear_card(Some(ja1front::uirevamp::SurfaceId::BalloonText), ta, tpx);
     }
@@ -2829,14 +2828,14 @@ pub fn grab_last(path: &str) {
     let g = LAST_PIC.lock().unwrap_or_else(|e| e.into_inner());
     let n = (SW * SH) as usize;
     if g.len() != n + 768 {
-        eprintln!("input grab {}: no picture yet", path);
+        ja1front::elog!("input grab {}: no picture yet", path);
         return;
     }
     let mut pal = [0u8; 768];
     pal.copy_from_slice(&g[n..]);
     match write_png_wh(path, &g[..n], &pal, SW, SH) {
-        Ok(()) => eprintln!("input grab {} at frame {}", path, ja1front::testinput::frame_of(ja1front::dostime::test_ms())),
-        Err(e) => eprintln!("input grab {}: {}", path, e),
+        Ok(()) => ja1front::elog!("input grab {} at frame {}", path, ja1front::testinput::frame_of(ja1front::dostime::test_ms())),
+        Err(e) => ja1front::elog!("input grab {}: {}", path, e),
     }
 }
 
@@ -2872,7 +2871,7 @@ fn record_frame(idx: &[u8], pal: &[u8; 768]) {
 /// shoot or walk, keys 1..8 = choose a merc, D = end turn, arrow keys move the view.
 #[cfg(not(feature = "gui"))]
 fn menu_window(_iso: &str, _exe: &str, _dir: Option<std::path::PathBuf>) -> ! {
-    eprintln!("ja1-port: built without the gui feature: use --script menu SEED SCRIPT OUT");
+    ja1front::elog!("ja1-port: built without the gui feature: use --script menu SEED SCRIPT OUT");
     exit(2)
 }
 
@@ -2921,7 +2920,7 @@ fn continue_prompt(iso: &str, exe: &str, dir: Option<&std::path::PathBuf>, g: &m
     let yes = ja1front::quicksave::continue_prompt(&pal, &mut w);
     // The menu and the map do not switch the pointer on themselves.
     pointer_visible(true);
-    eprintln!("{}", if yes { "continue day yes" } else { "continue day no, day files deleted" });
+    ja1front::elog!("{}", if yes { "continue day yes" } else { "continue day no, day files deleted" });
     yes
 }
 
@@ -2988,9 +2987,9 @@ fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g: Gfx, worl
         if ja1front::config::read::title_films(std::env::var("JA1_TITLE_FILMS").ok().as_deref()) {
             title_window(iso, exe, ja1front::ctlpanel::sub_byte(ja1front::world::World::program_start_subtitles(exe) as u8), &mut g.canvas, &mut tex, &mut g.events);
         } else {
-            eprintln!("title films off");
+            ja1front::elog!("title films off");
         }
-        eprintln!("start mouse {} {}", start.mouse.0, start.mouse.1);
+        ja1front::elog!("start mouse {} {}", start.mouse.0, start.mouse.1);
         warp_frame(&g.sdl.mouse(), &g.canvas, start.mouse.0, start.mouse.1);
         pointer_visible(true);
     }
@@ -3041,13 +3040,13 @@ fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g: Gfx, worl
                 let left = seen_or_held(down, frame::mouse_now().left());
                 let o = m.poll(mouse.0, mouse.1, left, &mut keys);
                 for l in m.lines.drain(..) {
-                    eprintln!("{}", l);
+                    ja1front::elog!("{}", l);
                 }
                 // Insert #13553: config.rs intro = off (JA1_INTRO=0) skips the film; START NEW GAME goes on to Set
                 // Difficulty with the same fades and pointer shape 202.
                 let film = std::mem::take(&mut m.intro);
                 if film && !ja1front::config::read::intro(std::env::var("JA1_INTRO").ok().as_deref()) {
-                    eprintln!("intro off");
+                    ja1front::elog!("intro off");
                     pointer_shape(202);
                 } else if film {
                     let sub = world.as_ref().map_or_else(|| ja1front::ctlpanel::sub_byte(ja1front::world::World::program_start_subtitles(exe) as u8), |w| ja1front::ctlpanel::sub_byte(w.update.opt_step_text));
@@ -3253,11 +3252,15 @@ fn gfx(title: &str, iso: &str, exe: &str) -> Gfx {
     if virt {
         frame::AUDIO_TICK.set(virtual_audio_tick).ok();
         ja1front::music::DEVICE.store(true, std::sync::atomic::Ordering::Relaxed);
-        eprintln!("audio device on the test clock");
+        ja1front::elog!("audio device on the test clock");
     }
     if let Some(d) = music.as_ref() {
         ja1front::music::DEVICE.store(true, std::sync::atomic::Ordering::Relaxed);
         d.resume();
+    }
+    // Insert #15893 tests: JA1_CRASH_TEST crashes here, the game window open (the setup window's game child crashes).
+    if title != "JA1 Setup" {
+        ja1front::crashlog::test_point();
     }
     Gfx { sdl, canvas, events, music }
 }
@@ -3295,7 +3298,7 @@ fn pointer_visible(on: bool) {
 /// window_popup_pointer reads it for every popup (Insert #15179: a new modal screen or box prints it too).
 #[cfg(feature = "gui")]
 fn popup_pointer(name: &str) {
-    eprintln!("popup pointer {} {}", name, POINTER_ON.with(|v| v.get()).unwrap_or(false) as u8);
+    ja1front::elog!("popup pointer {} {}", name, POINTER_ON.with(|v| v.get()).unwrap_or(false) as u8);
 }
 
 /// HideMouse? 0x67368 in the window: the start of a hold in which the game draws by itself (a view slide, a speech balloon,
@@ -3303,7 +3306,7 @@ fn popup_pointer(name: &str) {
 #[cfg(feature = "gui")]
 fn pointer_hold_start(over_map: u8) -> bool {
     let off = ja1front::pointer::hide_mouse(!POINTER_WANT.with(|v| v.get()), over_map);
-    eprintln!("pointer hold off {}", (over_map == 0) as u8);
+    ja1front::elog!("pointer hold off {}", (over_map == 0) as u8);
     pointer_visible(!off);
     off
 }
@@ -3378,7 +3381,7 @@ fn pass_owes_ticks(locked: bool, in_pass: bool) -> bool {
 
 fn pointer_hold_end(off: bool, over_map: u8, ready: bool, held: bool) {
     let off = ja1front::pointer::mouse_redraw(off, over_map, ready);
-    eprintln!("pointer hold end {}", off as u8);
+    ja1front::elog!("pointer hold end {}", off as u8);
     if !off {
         POINTER_LEFT.with(|v| v.set(false));
     }
@@ -3409,7 +3412,7 @@ fn box_wait(events: &mut sdl2::EventPump, ms: u64, shown: &Instant, tick: &mut d
         let m = frame::mouse_now();
         let mut end = wait.step(mouse_bits(m.left(), m.right(), down as i32) as u8, key && !was);
         if !was && wait.in_release() {
-            eprintln!("box release wait");
+            ja1front::elog!("box release wait");
             end = wait.step(level(frame::mouse_now()), false);
         }
         if end {
@@ -3427,7 +3430,7 @@ fn box_wait(events: &mut sdl2::EventPump, ms: u64, shown: &Instant, tick: &mut d
 #[cfg(feature = "gui")]
 fn pointer_top(hide: bool) {
     if POINTER_TOP.with(|v| v.replace(hide)) != hide {
-        eprintln!("pointer top {}", hide as u8);
+        ja1front::elog!("pointer top {}", hide as u8);
     }
     pointer_apply();
 }
@@ -3437,7 +3440,7 @@ fn pointer_top(hide: bool) {
 #[cfg(feature = "gui")]
 fn pointer_left(off: bool) {
     if POINTER_LEFT.with(|v| v.replace(off)) != off {
-        eprintln!("pointer left {}", off as u8);
+        ja1front::elog!("pointer left {}", off as u8);
     }
     pointer_apply();
 }
@@ -3446,7 +3449,7 @@ fn pointer_left(off: bool) {
 #[cfg(feature = "gui")]
 fn pointer_log(over: bool) {
     if POINTER_LOG.with(|v| v.replace(over)) != over {
-        eprintln!("pointer log {}", over as u8);
+        ja1front::elog!("pointer log {}", over as u8);
         pointer_apply();
     }
 }
@@ -3456,7 +3459,7 @@ fn pointer_log(over: bool) {
 #[cfg(feature = "gui")]
 fn pointer_box(on: bool) {
     if POINTER_BOX.with(|v| v.replace(on)) != on {
-        eprintln!("pointer box {}", on as u8);
+        ja1front::elog!("pointer box {}", on as u8);
     }
     pointer_apply();
 }
@@ -3474,7 +3477,7 @@ fn pointer_apply() {
     }
     frame::dos_pointer(None, Some(on));
     if POINTER_ON.with(|v| v.replace(Some(on))) != Some(on) {
-        eprintln!("pointer visible {}", on as u8);
+        ja1front::elog!("pointer visible {}", on as u8);
     }
 }
 
@@ -3518,7 +3521,7 @@ fn pointer_shape(base: i32) {
             }
         });
         frame::dos_pointer(Some(pointer_index(base, held)), None);
-        eprintln!("pointer shape {}", base);
+        ja1front::elog!("pointer shape {}", base);
     }
 }
 
@@ -3582,7 +3585,7 @@ fn pointer_install(iso: &str, exe: &str) {
         1
     }
     unsafe { sdl2::sys::SDL_AddEventWatch(Some(watch), std::ptr::null_mut()) };
-    eprintln!("pointer shapes 0 200 202 203 201");
+    ja1front::elog!("pointer shapes 0 200 202 203 201");
 }
 
 /// The button number of the message box rule (0 = a button the game does not read).
@@ -3607,7 +3610,7 @@ fn anim_popups_show(canvas: &mut Frame, tex: &mut sdl2::render::Texture, events:
             Ok(f) => f,
             Err(_) => continue,
         };
-        eprintln!("window anim popup {} {} {}", slot, flag, f.len());
+        ja1front::elog!("window anim popup {} {} {}", slot, flag, f.len());
         for (i, fr) in f.iter().enumerate() {
             let mut img = base.to_vec();
             ja1front::popup::blit(fr, &mut img);
@@ -3616,7 +3619,7 @@ fn anim_popups_show(canvas: &mut Frame, tex: &mut sdl2::render::Texture, events:
             if let Some(l) = frame::wide_src_layout() {
                 let r = (fr.x, fr.y, fr.w, fr.h);
                 let at = ja1front::uirevamp::anim_popup_place(&l, *slot as usize, r);
-                eprintln!("wide card anim popup at {} {} {} {}", at.0, at.1, at.2, at.3);
+                ja1front::elog!("wide card anim popup at {} {} {} {}", at.0, at.1, at.2, at.3);
                 let px = cut_rect(&mut img, base, r);
                 frame::add_wide_card(Some(ja1front::uirevamp::SurfaceId::AnimPopup), at, px);
             }
@@ -3660,7 +3663,7 @@ fn door_films_show(canvas: &mut Frame, tex: &mut sdl2::render::Texture, events: 
         let (org, at) = if inside { ((0, 0), (*x, *y)) } else { ((*x, *y), (0, 0)) };
         let mut wide = frame::wide_view_window(org).and_then(|w| ja1front::flc::Flc::new(data).map(|g| (g, w)));
         if wide.is_some() {
-            eprintln!("wide door film {} on the shown view window at {} {}", m, org.0, org.1);
+            ja1front::elog!("wide door film {} on the shown view window at {} {}", m, org.0, org.1);
         }
         let ms = f.speed_ms.max(1) as u64;
         let start = Instant::now();
@@ -3698,7 +3701,7 @@ fn door_films_show(canvas: &mut Frame, tex: &mut sdl2::render::Texture, events: 
                 break;
             }
         }
-        eprintln!("window door film {} {} {} {}", m, x, y, k);
+        ja1front::elog!("window door film {} {} {} {}", m, x, y, k);
     }
     frame.clone_from(&shown_frame);
     open
@@ -3730,7 +3733,7 @@ fn queue_part(q: &sdl2::audio::AudioQueue<i16>, p: &[i16]) {
     };
     let ms = |b: u32| b as u64 * 1000 / (2 * ja1front::sound::RATE as u64);
     if ja1front::sound::queue_stale(size()) {
-        eprintln!("audio cleared {} ms", ms(size()));
+        ja1front::elog!("audio cleared {} ms", ms(size()));
         clear();
     }
     if muted() {
@@ -3750,7 +3753,7 @@ fn queue_part(q: &sdl2::audio::AudioQueue<i16>, p: &[i16]) {
     let (t0, max) = st.get_or_insert((ja1front::dostime::Instant::now(), 0));
     *max = (*max).max(size());
     if t0.elapsed().as_secs() >= 5 {
-        eprintln!("audio queue max {} ms", ms(*max));
+        ja1front::elog!("audio queue max {} ms", ms(*max));
         *st = Some((ja1front::dostime::Instant::now(), 0));
     }
 }
@@ -3888,7 +3891,7 @@ fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
                     }
                 });
                 if release_ms > 0 {
-                    eprintln!("balloon release start {}", release_ms);
+                    ja1front::elog!("balloon release start {}", release_ms);
                 }
             }
         }
@@ -3915,7 +3918,7 @@ fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
         let marks: &[(usize, u8)] = if let Some((_, _, _, _, _, m)) = &who { m } else { &[] };
         ja1front::sighting::show_marks(&mut e.world, marks, true);
         if !marks.is_empty() {
-            eprintln!("balloon marks {}", marks.len());
+            ja1front::elog!("balloon marks {}", marks.len());
         }
         // The frames get a held item one by one (`held_in_balloon_frame`): the picture under them has none.
         let held_was = play.held_off;
@@ -3928,11 +3931,11 @@ fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
         }
         let (mut v, wait) = match &who {
             Some((rec, q, _, nat, _, _)) => {
-                eprintln!("balloon {} {}{}", rec[0x17A], if *nat { "nat " } else { "" }, q);
+                ja1front::elog!("balloon {} {}{}", rec[0x17A], if *nat { "nat " } else { "" }, q);
                 ja1front::balloon::reaction_screens(iso, exe, rec, *q as i32, *nat, ja1front::ctlpanel::sub_byte(e.world.update.opt_step_text), &idx)
             }
             None => {
-                eprintln!("balloon santino");
+                ja1front::elog!("balloon santino");
                 ja1front::balloon::santino_screens(iso, exe, &ja1front::balloon::santino_text(iso, exe, 0), &idx)
             }
         }
@@ -3944,7 +3947,7 @@ fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
         if held_item {
             let over = screen.cursor.over_map;
             let shown: Vec<usize> = (0..v.len()).filter(|&n| ja1front::pointer::held_in_balloon_frame(n, over)).collect();
-            eprintln!("balloon held frames {:?} of {}", shown, v.len());
+            ja1front::elog!("balloon held frames {:?} of {}", shown, v.len());
             for &n in &shown {
                 if let Some((hx, hy)) = play.mouse_px.frame() {
                     ja1front::pointer::held_on_screen(iso, exe, &e.world, &mut v[n], hx, hy)
@@ -3970,7 +3973,7 @@ fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
                     }
                 });
                 if ms > 0 {
-                    eprintln!("balloon release middle {}", ms);
+                    ja1front::elog!("balloon release middle {}", ms);
                 }
             }
             let shown = Instant::now();
@@ -4026,10 +4029,10 @@ fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
                         cur.clone_from(f);
                         sw.face.spot.paint(&mut cur, sw.face.anim.e, sw.face.anim.m);
                         if step.text {
-                            eprintln!("balloon text {}", wtext);
+                            ja1front::elog!("balloon text {}", wtext);
                             ja1front::balloon::wait_text(iso, exe, &mut cur, &sw.face.spot, wtext.as_bytes()).unwrap_or_else(|c| fail("speech balloon", c));
                         } else if rules.has_text {
-                            eprintln!("balloon text off");
+                            ja1front::elog!("balloon text off");
                         }
                         blit_canvas(tex, &balloon_on_canvas(&cur, &idx, n), pal, SW, SH);
                         canvas.copy(tex, None, None).expect("copy");
@@ -4037,7 +4040,7 @@ fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
                     }
                     if step.end.is_some() {
                         right = step.end == Some(ja1front::faceanim::WaitEnd::Right);
-                        eprintln!("balloon wait end {:?} at {} quiet {:?} hold {}", step.end.unwrap(), input.now, sw.quiet_since(), hold);
+                        ja1front::elog!("balloon wait end {:?} at {} quiet {:?} hold {}", step.end.unwrap(), input.now, sw.quiet_since(), hold);
                         break 'wait;
                     }
                 } else if any_input(input.key, input.left, input.right) {
@@ -4069,11 +4072,11 @@ fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
                     }
                 });
                 if ms > 0 {
-                    eprintln!("balloon release end {}", ms);
+                    ja1front::elog!("balloon release end {}", ms);
                 }
             }
             let at = ja1front::pointer::game_place();
-            eprintln!("mouse at balloon end {} {}", at.0, at.1);
+            ja1front::elog!("mouse at balloon end {} {}", at.0, at.1);
         }
         frame::remove_wide_card(ja1front::uirevamp::SurfaceId::BalloonFace);
         frame::remove_wide_card(ja1front::uirevamp::SurfaceId::BalloonText);
@@ -4103,7 +4106,7 @@ fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
                     ja1front::focus::push_slide(sl);
                 }
             }
-            eprintln!("balloon view {} {} {} {} {}", if right && u.right_skips { "stays" } else { "moves" }, before.0, before.1, e.world.view_x, e.world.view_y);
+            ja1front::elog!("balloon view {} {} {} {} {}", if right && u.right_skips { "stays" } else { "moves" }, before.0, before.1, e.world.view_x, e.world.view_y);
             // Inside a pass the slide waits in the list: the window plays it after the pass.
             if !ja1front::balloon::goes_on_after_view_move(in_pass, || window_slides(iso, exe, e, screen, play, canvas, tex, events, pal, ticks_done)) {
                 return false;
@@ -4121,7 +4124,7 @@ fn window_slides(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
                  events: &mut sdl2::EventPump, pal: &[u8; 768], ticks_done: &mut u64) -> bool {
     let slides = ja1front::focus::take_slides();
     for sl in &slides {
-        eprintln!("window slide {} steps {} ticks", sl.steps, sl.ticks());
+        ja1front::elog!("window slide {} steps {} ticks", sl.steps, sl.ticks());
         let end = (e.world.view_x, e.world.view_y);
         // SlideViewToTile? 0x3F683: HideMouse?, MouseSavePos2?; the pointer stays off while the view slides.
         let hold = pointer_hold_start(screen.cursor.over_map);
@@ -4129,7 +4132,7 @@ fn window_slides(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
         // MouseSavePos2? 0x67E18 saves the game's place 0x229D00: the last MousePoll?, not the driver's place (#31 evidence).
         let mouse_at = ja1front::pointer::game_place();
         ja1front::pointer::mouse_save(mouse_at);
-        eprintln!("mouse saved {} {}", mouse_at.0, mouse_at.1);
+        ja1front::elog!("mouse saved {} {}", mouse_at.0, mouse_at.1);
         let first = sl.ticks() + 5 - 5 * sl.steps;
         // Plan D part 3 (#98 Insert #15658): on the ui_revamp canvas the shown view slides with the logic view, tile
         // by tile from its place at the start (kept in the sector plus the band), drawn by its own path; the frame
@@ -4164,7 +4167,7 @@ fn window_slides(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
                                                         play.host.banner.map(|b| (b.text, b.colour)))
                     .unwrap_or_else(|c| fail("wide view", c));
                 wide_marks(screen, &e.world, &wd, &mut v);
-                eprintln!("wide slide step {} corner {} {}", i, corner.0, corner.1);
+                ja1front::elog!("wide slide step {} corner {} {}", i, corner.0, corner.1);
                 frame::move_wide_view(wd, v);
             }
             // canvas: frame (view slide: the wide source's shown view moves with it, move_wide_view)
@@ -4177,13 +4180,13 @@ fn window_slides(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
         // 0x3F70E, 0x3F713: MouseRestorePos2? puts the mouse back to its place at the start, then MouseRedraw?.
         let ms = frame::mouse_now();
         if screen_pixel(canvas, ms.x(), ms.y()) != mouse_at && !unsafe { sdl2::sys::SDL_GetMouseFocus() }.is_null() {
-            eprintln!("mouse back {} {}", mouse_at.0, mouse_at.1);
+            ja1front::elog!("mouse back {} {}", mouse_at.0, mouse_at.1);
             play.mouse_px = mouse_at.into();
             play.mouse_warp = Some(mouse_at);
         }
         pointer_hold_end(hold, screen.cursor.over_map, e.world.update.screen_drawn != 0, ja1front::pointer::held_is_pointer(e.world.held[0]));
         held_gone(play, &e.world, false);
-        eprintln!("window slide end {} ms", t0.elapsed().as_millis());
+        ja1front::elog!("window slide end {} ms", t0.elapsed().as_millis());
     }
     play.slide_ticks(&mut e.world, &slides);
     true
@@ -4214,11 +4217,11 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
     let audio = match audio {
         Ok(q) => {
             q.resume();
-            eprintln!("audio on ({} Hz)", q.spec().freq);
+            ja1front::elog!("audio on ({} Hz)", q.spec().freq);
             Some(q)
         }
         Err(e) => {
-            eprintln!("audio off (no audio device: {})", e);
+            ja1front::elog!("audio off (no audio device: {})", e);
             None
         }
     };
@@ -4243,7 +4246,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
     let mut wide_zoom: u32 = std::env::var("JA1_MAP_ZOOM").ok().and_then(|v| v.parse().ok())
         .or_else(ja1front::daylog::zoom)
         .unwrap_or_else(ja1front::config::map_zoom);
-    eprintln!("map zoom pick {}", wide_zoom);
+    ja1front::elog!("map zoom pick {}", wide_zoom);
     // Insert #15732 B26: the zoom message ("ZOOM N", the message box look on its canvas place) and when it started.
     let mut zoom_msg: Option<(u32, Instant)> = None;
     let mut zoom_msg_said: Option<u32> = None;
@@ -4361,7 +4364,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     (*plp).host.scene_closed = true;
                 }
                 let v = world_view(&(*ep).world);
-                eprintln!("balloon in pass view {} {}", v.view_x, v.view_y);
+                ja1front::elog!("balloon in pass view {} {}", v.view_x, v.view_y);
                 ((*cw).view_x, (*cw).view_y, (*cw).show_timer, (*cw).view_tile) = (v.view_x, v.view_y, v.show_timer, v.view_tile);
                 ((*cw).spotted, (*cw).focus_slot, (*cw).focus_last, (*cw).shown_slot) = (v.spotted, v.focus_slot, v.focus_last, v.shown_slot);
                 *lf = play_frame(&iso_b, &exe_b, &mut *ep, &mut *sp, c0, r0, &mut *plp, false);
@@ -4398,7 +4401,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // SAFETY: as for disarm_win below: the pass runs inside this function's loop.
             unsafe {
                 let pops = std::mem::take(&mut (*plp).host.popups);
-                eprintln!("window popup in pass");
+                ja1front::elog!("window popup in pass");
                 let begin = Instant::now();
                 let cw = (*plp).host.world;
                 (*cw).store(&mut (*ep).world);
@@ -4433,7 +4436,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let imgs = ja1front::question::face_screens_chance(&iso_s, &exe_s, text, prof, nick, "PANEL_P.PCC", &*lf,
                                                                     (*plp).host.disarm_chance)
                     .unwrap_or_else(|c| fail("question box", c));
-                eprintln!("window disarm asks (profile {})", prof);
+                ja1front::elog!("window disarm asks (profile {})", prof);
                 // #36 B: YesNoPrompt 0x28C84 calls ShowMouse (0x673AC) before its wait, so the game pointer shows
                 // in the box; the tactical map hides the system pointer (the tile cursor shows the mouse there).
                 pointer_visible(true);
@@ -4547,7 +4550,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
         // world_load.md section 12 "Continue last day in progress?": the day goes on from QUICK.SAV (Quick Restore
         // steps 2..7 with no question). Restart this day and Abort this day take the day files of the save folder.
         match play.continue_day(&mut e.world, iso, exe) {
-            Ok(t) => eprintln!("quick restore day {} sector {} theme {}", e.world.day, e.world.cur_sector, t),
+            Ok(t) => ja1front::elog!("quick restore day {} sector {} theme {}", e.world.day, e.world.cur_sector, t),
             Err(m) => die(m),
         }
         // #83 enemy_row: a load starts the row memory again (Insert #14253 item 2; a restore with a sector move also makes a new Screen).
@@ -4564,10 +4567,10 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
         let (miso, mexe) = (iso.to_string(), exe.to_string());
         let (tp, mp) = (&pal as *const [u8; 768], &map.pal as *const [u8; 768]);
         ja1front::question::set_merge_wait(Some(Box::new(move |base, items, on_map| -> bool {
-            eprintln!("merge asks");
+            ja1front::elog!("merge asks");
             let label = ja1front::question::merge_label_shown();
             if let Some((c, t)) = &label {
-                eprintln!("merge chance {} shown {}", c, String::from_utf8_lossy(t));
+                ja1front::elog!("merge chance {} shown {}", c, String::from_utf8_lossy(t));
             }
             let imgs = ja1front::question::merge_screens(&miso, &mexe, base, &items, label.as_ref().map(|l| &l.1[..]))
                 .unwrap_or_else(|c| fail("question box", c));
@@ -4575,7 +4578,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             unsafe {
                 let p = if on_map { *mp } else { *tp };
                 let yes = question_box(&mut *cv, &mut *tx, &mut *ev, &imgs, &p);
-                eprintln!("merge answer {}", yes as i32);
+                ja1front::elog!("merge answer {}", yes as i32);
                 yes
             }
         })));
@@ -4630,7 +4633,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
         }
         if map_press && (!left_held || play.wait.is_some() || play.drag.is_some()) {
             map_press = false;
-            eprintln!("map press hold 0");
+            ja1front::elog!("map press hold 0");
         }
         // The button is a level: a box in the click can take the release event (live in the original, tac60).
         if std::mem::take(&mut play.face_press) {
@@ -4638,13 +4641,13 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
         }
         if play.host.wait_up != 0 {
             strip_wait = std::mem::take(&mut play.host.wait_up);
-            eprintln!("strip wait {}", strip_wait);
+            ja1front::elog!("strip wait {}", strip_wait);
         }
         if strip_wait != 0 {
             let ms = frame::mouse_now();
             if !(if strip_wait == 1 { ms.left() } else { ms.right() }) {
                 strip_wait = 0;
-                eprintln!("strip wait 0");
+                ja1front::elog!("strip wait 0");
             }
         }
         let map_press_now = map_press || strip_wait != 0;
@@ -4658,7 +4661,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             && !evq.iter().any(|ev| matches!(ev, Event::MouseButtonUp { mouse_btn: MouseButton::Right, .. })) {
             let (ww, wh) = canvas.window().size();
             let (x, y) = frame::window_of_px(ww, wh, play.mouse_px).unwrap_or((-1, -1));
-            eprintln!("right up by level");
+            ja1front::elog!("right up by level");
             evq.push(Event::MouseButtonUp { timestamp: 0, window_id: 0, which: 0, mouse_btn: MouseButton::Right, clicks: 1, x, y });
         }
         if turn_press {
@@ -4673,7 +4676,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 turn_press = false;
                 let (ww, wh) = canvas.window().size();
                 let (x, y) = frame::window_of_px(ww, wh, play.mouse_px).unwrap_or((-1, -1));
-                eprintln!("turn press at {} {}", play.mouse_px.frame_or_out().0, play.mouse_px.frame_or_out().1);
+                ja1front::elog!("turn press at {} {}", play.mouse_px.frame_or_out().0, play.mouse_px.frame_or_out().1);
                 evq.push(Event::MouseButtonDown { timestamp: 0, window_id: 0, which: 0, mouse_btn: MouseButton::Left, clicks: 1, x, y });
             }
         }
@@ -4713,7 +4716,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 if let Some(code) = key.and_then(|b| b.key().map(|c| (b, c))) {
                     let (b, code) = code;
                     let k = if code == 13 { Keycode::Return } else { Keycode::Space };
-                    eprintln!("ui act {} key {}", b.label(), code);
+                    ja1front::elog!("ui act {} key {}", b.label(), code);
                     for down in [true, false] {
                         out.push(if down {
                             Event::KeyDown { timestamp: 0, window_id: 0, keycode: Some(k), scancode: None, keymod: Mod::NOMOD, repeat: false }
@@ -4742,9 +4745,9 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             way => {
                                 HELD_EAT.with(|c| c.set(c.get() | if *b == MouseButton::Right { 2 } else { 1 }));
                                 if way == HeldPress::Back && ja1front::play::Session::new(&mut e.world, &mut play.host).cursor_back() {
-                                    eprintln!("held item back (right press {} {})", x, y);
+                                    ja1front::elog!("held item back (right press {} {})", x, y);
                                 } else {
-                                    eprintln!("held press refused {} {}", x, y);
+                                    ja1front::elog!("held press refused {} {}", x, y);
                                 }
                                 continue;
                             }
@@ -4756,10 +4759,10 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     Event::KeyDown { keycode: Some(k), repeat, .. } => {
                         if *k == Keycode::Escape && !*repeat {
                             if ja1front::play::Session::new(&mut e.world, &mut play.host).cursor_back() {
-                                eprintln!("held item back (Esc)");
+                                ja1front::elog!("held item back (Esc)");
                             }
                         } else if !matches!(*k, Keycode::LShift | Keycode::RShift | Keycode::LCtrl | Keycode::RCtrl | Keycode::LAlt | Keycode::RAlt) {
-                            eprintln!("held key refused {}", k.name());
+                            ja1front::elog!("held key refused {}", k.name());
                         }
                         continue;
                     }
@@ -4788,10 +4791,10 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     Event::MouseButtonDown { x, y, mouse_btn, .. } if tab(*x, *y) => {
                         if *mouse_btn == MouseButton::Left && log_hold == 0 {
                             match on(*x, *y) {
-                                Some(Sid::TabLog) => eprintln!("ui tab LOG: {}", ja1front::eventlog::toggle_key()),
-                                Some(Sid::TabMap) => eprintln!("ui tab MAP: {}", ja1front::uirevamp::mini_map_toggle()),
-                                Some(Sid::TabAct) => eprintln!("ui tab ACT: {}", ja1front::uirevamp::act_bar_toggle()),
-                                Some(Sid::PocketButton) => eprintln!("ui pockets: {}", ja1front::uirevamp::pockets_toggle()),
+                                Some(Sid::TabLog) => ja1front::elog!("ui tab LOG: {}", ja1front::eventlog::toggle_key()),
+                                Some(Sid::TabMap) => ja1front::elog!("ui tab MAP: {}", ja1front::uirevamp::mini_map_toggle()),
+                                Some(Sid::TabAct) => ja1front::elog!("ui tab ACT: {}", ja1front::uirevamp::act_bar_toggle()),
+                                Some(Sid::PocketButton) => ja1front::elog!("ui pockets: {}", ja1front::uirevamp::pockets_toggle()),
                                 // MAX AIM / RSV PTS = the switch of the selected merc's switch view (panel.md "The switch
                                 // view"): its press (flip + press sound) and its release (sound, Reserve AP), when the
                                 // view could open on that slot.
@@ -4801,7 +4804,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                     if play.wait.is_none() && ja1front::screen::switch_can_open(&e.world, sel) {
                                         play.switch_press(&mut e.world, sel, i);
                                         play.switch_release(&mut e.world, sel, i);
-                                        eprintln!("ui act {} switch {} = {}", b.label(), i, e.world.soldiers[sel as usize * ja1front::soldier::REC + 0x16A + i]);
+                                        ja1front::elog!("ui act {} switch {} = {}", b.label(), i, e.world.soldiers[sel as usize * ja1front::soldier::REC + 0x16A + i]);
                                     }
                                 }
                                 // The CROUCH button = an Alt + left press on the selected merc's tile, through the same
@@ -4812,7 +4815,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                     let tile = ja1front::play::soldier_tile(&e.world, sel) as i32;
                                     if !play.left && play.wait.is_none() && sel < 8 && (0..3136).contains(&tile)
                                         && ja1front::slotmouse::pass_runs(e.world.update.screen_drawn) {
-                                        eprintln!("ui act CROUCH tile {}", tile);
+                                        ja1front::elog!("ui act CROUCH tile {}", tile);
                                         if play.cursor.mode == 1 || e.world.opt_onscreen == 0 {
                                             play.cursor = screen.cursor;
                                             let walks = play.press_walks(&mut e.world, tile, false, true);
@@ -4827,13 +4830,13 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                 }
                                 // SNEAK = the Shift latch for the walk presses on the map (see `sneak_shift`).
                                 Some(Sid::ActButton(k)) if ja1front::uirevamp::ACT_BUTTONS.get(k as usize) == Some(&ja1front::uirevamp::ActButton::Sneak) => {
-                                    eprintln!("ui act SNEAK {}", ja1front::uirevamp::sneak_toggle() as u8);
+                                    ja1front::elog!("ui act SNEAK {}", ja1front::uirevamp::sneak_toggle() as u8);
                                 }
                                 // SWAP = a right press on the last bottom strip box (StripClick box 6: the hands
                                 // swap), the same Input::Strip as that press; not in a wait.
                                 Some(Sid::ActButton(k)) if ja1front::uirevamp::ACT_BUTTONS.get(k as usize) == Some(&ja1front::uirevamp::ActButton::Swap) => {
                                     if !play.left && play.wait.is_none() && e.world.selected < 8 {
-                                        eprintln!("ui act SWAP strip x {}", ja1front::uirevamp::SWAP_X);
+                                        ja1front::elog!("ui act SWAP strip x {}", ja1front::uirevamp::SWAP_X);
                                         inputs.push(Input::Strip { x: ja1front::uirevamp::SWAP_X, right: true, ctrl: false });
                                     }
                                 }
@@ -4843,7 +4846,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                     let b = ja1front::uirevamp::ACT_BUTTONS[k as usize];
                                     let (sel, kind) = (e.world.selected as usize, b.item_kind().unwrap_or(0));
                                     if !play.left && play.wait.is_none() && ja1front::uirevamp::item_possible(&e.world.soldiers, sel, e.world.held[0], kind) {
-                                        eprintln!("ui act {} item {}", b.label(), kind);
+                                        ja1front::elog!("ui act {} item {}", b.label(), kind);
                                         inputs.push(Input::ActItem(kind));
                                     }
                                 }
@@ -4855,7 +4858,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                     let tile = ja1front::play::soldier_tile(&e.world, sel) as i32;
                                     if !play.left && play.wait.is_none() && sel < 8 && (0..3136).contains(&tile) && right_press.is_none()
                                         && ja1front::uirevamp::look_possible(play.cursor.mode, play.cursor.value, e.world.opt_onscreen) {
-                                        eprintln!("ui act LOOK tile {}", tile);
+                                        ja1front::elog!("ui act LOOK tile {}", tile);
                                         let y = 100;
                                         inputs.push(Input::RHold { tile, shift: false, alt: false, y });
                                         inputs.push(Input::Poll { left: false, right: true, y: y + 11 });
@@ -4865,7 +4868,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                 Some(Sid::MiniMap) => {
                                     if let Some(t) = frame::mini_tile_at(ww, wh, *x, *y) {
                                         ja1front::uirevamp::mini_jump_set(t);
-                                        eprintln!("ui minimap jump {} {}", t.0, t.1);
+                                        ja1front::elog!("ui minimap jump {} {}", t.0, t.1);
                                     }
                                 }
                                 _ => {}
@@ -4896,7 +4899,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 match &mut ev {
                     Event::MouseWheel { y, .. } if over(ms.x(), ms.y()) => {
                         ja1front::eventlog::wheel(*y < 0);
-                        eprintln!("event log wheel {}", if *y < 0 { "down" } else { "up" });
+                        ja1front::elog!("event log wheel {}", if *y < 0 { "down" } else { "up" });
                         continue;
                     }
                     Event::MouseButtonDown { x, y, mouse_btn: MouseButton::Left, .. } if log_hold == 0
@@ -4904,27 +4907,27 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         let (dy, h) = frame::log_bar_at(ww, wh, *x, *y).unwrap();
                         let b = ja1front::eventlog::bar_press(dy, h);
                         match b {
-                            Some((o, n, pg)) => eprintln!("event log bar press {} back {} to {} page {}", dy, o, n, pg),
-                            None => eprintln!("event log bar press {} thumb", dy),
+                            Some((o, n, pg)) => ja1front::elog!("event log bar press {} back {} to {} page {}", dy, o, n, pg),
+                            None => ja1front::elog!("event log bar press {} thumb", dy),
                         }
                         continue;   // Insert #15789: the log takes the press, the game gets none
                     }
                     Event::MouseButtonDown { x, y, mouse_btn: MouseButton::Left, .. } if log_hold == 0
                         && frame::log_point(ww, wh, *x, *y).and_then(|(_, dy, _, h)| ja1front::eventlog::new_press(dy, h)).is_some() => {
-                        eprintln!("event log new press: to the end");
+                        ja1front::elog!("event log new press: to the end");
                         continue;   // Insert #15789: the log takes the press, the game gets none
                     }
                     Event::MouseButtonDown { x, y, mouse_btn: MouseButton::Left, .. } if log_hold == 0
                         && frame::log_point(ww, wh, *x, *y).is_some() => {
                         let (dx, dy, _, _) = frame::log_point(ww, wh, *x, *y).unwrap();
                         if let Some(t) = ja1front::eventlog::name_press(dx, dy) {
-                            eprintln!("event log merc filter {}", t);
+                            ja1front::elog!("event log merc filter {}", t);
                         }
                         continue;   // Insert #15789: the log takes the press, the game gets none
                     }
                     Event::MouseMotion { x, y, .. } | Event::MouseButtonUp { x, y, .. } if over(*x, *y) && log_hold != 0 => {
                         if !log_kept {
-                            eprintln!("event log hold kept at {} {}", log_last.0, log_last.1);
+                            ja1front::elog!("event log hold kept at {} {}", log_last.0, log_last.1);
                             log_kept = true;
                         }
                         (*x, *y) = log_last;
@@ -4994,8 +4997,8 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     if std::env::var_os("JA1_CLICK_LOG").is_some() {
                         // Plan D part 4 (a): a map point outside the 1.13b view logs as `press at map (VX, VY)`.
                         match game_px(&canvas, x, y) {
-                            GamePx::Frame(fx, fy) => eprintln!("press at ({}, {})", fx, fy),
-                            GamePx::Map(vx, vy) => eprintln!("press at map ({}, {})", vx, vy),
+                            GamePx::Frame(fx, fy) => ja1front::elog!("press at ({}, {})", fx, fy),
+                            GamePx::Map(vx, vy) => ja1front::elog!("press at map ({}, {})", vx, vy),
                         }
                     }
                     play.mouse_held = true;
@@ -5012,7 +5015,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             if stat_keys.is_some() {
                 if stat_wait.event(&ev) {
                     stat_keys = None;
-                    eprintln!("window stat popups end");
+                    ja1front::elog!("window stat popups end");
                     let now = ja1front::dostime::game_ticks(start.elapsed());
                     play.locked_ticks(&mut e.world, true, now.saturating_sub(ticks_done), false);
                     ticks_done = now;
@@ -5043,7 +5046,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     Event::MouseButtonUp { mouse_btn: MouseButton::Right, .. } if sw.step == SwStep::WaitRight => {
                         sw.step = SwStep::Close;
                         sw.t = Instant::now();
-                        eprintln!("switch {} closed flags {:?}", sw.k,
+                        ja1front::elog!("switch {} closed flags {:?}", sw.k,
                                   &e.world.soldiers[sw.k as usize * ja1front::soldier::REC + 0x16A..sw.k as usize * ja1front::soldier::REC + 0x16D]);
                     }
                     Event::MouseMotion { x, y, .. } => {
@@ -5088,21 +5091,21 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         ja1front::holdhint::Dir::None
                     };
                     if dir == ja1front::holdhint::Dir::Right {
-                        eprintln!("hold action right rel {} {}", hold_rel.0, hold_rel.1);
+                        ja1front::elog!("hold action right rel {} {}", hold_rel.0, hold_rel.1);
                         inputs.push(Input::HoldRight { y: py });
                         right_press = None;
                         polled = true;
                         continue;
                     }
                     if dir == ja1front::holdhint::Dir::Up {
-                        eprintln!("hold action up rel {} {}", hold_rel.0, hold_rel.1);
+                        ja1front::elog!("hold action up rel {} {}", hold_rel.0, hold_rel.1);
                         inputs.push(Input::HoldUp { y: py });
                         right_press = None;
                         polled = true;
                         continue;
                     }
                     if std::env::var_os("JA1_CLICK_LOG").is_some() {
-                        eprintln!("hold poll y {} right {}", py, !hold_right_up as u8);
+                        ja1front::elog!("hold poll y {} right {}", py, !hold_right_up as u8);
                     }
                     inputs.push(Input::Poll { left: left_held, right: !hold_right_up, y: py });
                     // A right release with the left button down: the hold goes on until the left release.
@@ -5117,7 +5120,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 Event::KeyDown { .. } if map.open && map.box_shown() => {
                     // ShowMessage? 0x27C70 reads with KeyOrClick?: byte 0x95DC3 takes the key.
                     note_last_key(&ev);
-                    eprintln!("map box key, last key {}", LAST_KEY.with(|v| v.get()));
+                    ja1front::elog!("map box key, last key {}", LAST_KEY.with(|v| v.get()));
                     map.box_input(BoxInput::Key).unwrap_or_else(|c| fail("message box", c));
                 }
                 Event::MouseButtonDown { mouse_btn, .. } if map.open && map.box_shown() => {
@@ -5134,7 +5137,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 Event::KeyDown { keycode: Some(Keycode::Escape | Keycode::Return | Keycode::KpEnter), repeat: false, .. }
                     if map.open && gwin.is_some() =>
                 {
-                    eprintln!("guardwin exit test");
+                    ja1front::elog!("guardwin exit test");
                     map.key(&mut e.world, 13).unwrap_or_else(|c| fail("map key", c));
                 }
                 // Rule 2: a title-row drag moves the window (kept on the canvas); else the mouse place on the island
@@ -5164,10 +5167,10 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             ja1front::guardwin::Hit::Title if left => gw.live.drag = Some((c, gw.live.pos)),
                             ja1front::guardwin::Hit::Button(k @ (0 | 1)) if left => {
                                 gw.live.mode = if k == 0 { ja1front::guardwin::Mode::Guards } else { ja1front::guardwin::Mode::Sector };
-                                eprintln!("guardwin mode {}", ja1front::guardwin::LABELS[k]);
+                                ja1front::elog!("guardwin mode {}", ja1front::guardwin::LABELS[k]);
                             }
                             ja1front::guardwin::Hit::Button(2) if left => {
-                                eprintln!("guardwin exit test");
+                                ja1front::elog!("guardwin exit test");
                                 map.key(&mut e.world, 13).unwrap_or_else(|c| fail("map key", c));
                             }
                             ja1front::guardwin::Hit::Map(mx, my) if gw.live.mode == ja1front::guardwin::Mode::Guards => {
@@ -5178,13 +5181,13 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                 map.click(&mut e.world, buttons).unwrap_or_else(|c| fail("map click", c));
                                 map.warp = None;
                                 gw.live.map_down |= buttons;
-                                eprintln!("guardwin click {} at {} {}", buttons, mx, my);
+                                ja1front::elog!("guardwin click {} at {} {}", buttons, mx, my);
                             }
                             ja1front::guardwin::Hit::Map(mx, my) if left => {
                                 let s = ja1front::island::sector_at(mx, my);
                                 if (0..60).contains(&s) {
                                     gw.live.lock = Some(s);
-                                    eprintln!("guardwin lock {}", s + 1);
+                                    ja1front::elog!("guardwin lock {}", s + 1);
                                 }
                             }
                             _ => {}
@@ -5198,7 +5201,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     if let Some(gw) = gwin.as_mut() {
                         let c = gw.canvas_px(canvas.window().size(), x, y);
                         if b == 1 && gw.live.drag.take().is_some() {
-                            eprintln!("guardwin at {} {}", gw.live.pos.0, gw.live.pos.1);
+                            ja1front::elog!("guardwin at {} {}", gw.live.pos.0, gw.live.pos.1);
                         } else if gw.live.map_down & b != 0 {
                             gw.live.map_down &= !b;
                             map.track(&mut e.world, ja1front::guardwin::map_mouse(ja1front::guardwin::hit(gw.live.pos, c)))
@@ -5217,7 +5220,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 Event::KeyDown { keycode: Some(k), .. } if map.open && frame::desk_scale().is_some() && desk.is_some() && desk_key(k) != 0 => {
                     if let Some(d) = desk.as_mut() {
                         d.key(desk_key(k));
-                        eprintln!("desk tool {}", ja1front::mapdesk::TOOLS[d.tool]);
+                        ja1front::elog!("desk tool {}", ja1front::mapdesk::TOOLS[d.tool]);
                     }
                 }
                 // The map view (key M): T / P / G = mode 0 / 1 / 2, Enter = start the day, M or Escape = leave.
@@ -5235,7 +5238,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 Event::MouseWheel { y: dy, direction, .. } if map.open && dy != 0 => {
                     let down = wheel_down(dy, direction);
                     if map.wheel(&mut e.world, down).unwrap_or_else(|c| fail("map wheel", c)) {
-                        eprintln!("map wheel {}", if down { 1 } else { -1 });
+                        ja1front::elog!("map wheel {}", if down { 1 } else { -1 });
                     }
                 }
                 // #98 Insert #15468 rule 2: Ctrl + wheel = the map zoom (wheel up = closer), kept on the tile under the
@@ -5258,7 +5261,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     let shift = sdl.keyboard().mod_state().intersects(sdl2::keyboard::Mod::LSHIFTMOD | sdl2::keyboard::Mod::RSHIFTMOD);
                     let down = wheel_down(dy, direction);
                     let scan = match (shift, down) { (false, false) => 0x48, (false, true) => 0x50, (true, false) => 0x4B, (true, true) => 0x4D };
-                    eprintln!("wide wheel {:#x}", scan);
+                    ja1front::elog!("wide wheel {:#x}", scan);
                     inputs.push(Input::Arrow(scan));
                 }
                 Event::MouseMotion { x, y, .. } if map.open => {
@@ -5276,13 +5279,13 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         match d.press(cx, cy, btn == MouseButton::Left) {
                             ja1front::mapdesk::Press::Tool => {
                                 ja1front::sound::screen_button(iso, exe, 0);
-                                eprintln!("desk tool {}", ja1front::mapdesk::TOOLS[d.tool]);
+                                ja1front::elog!("desk tool {}", ja1front::mapdesk::TOOLS[d.tool]);
                             }
-                            ja1front::mapdesk::Press::Select => eprintln!("desk select {}", d.selected.map_or(0, |s| s + 1)),
+                            ja1front::mapdesk::Press::Select => ja1front::elog!("desk select {}", d.selected.map_or(0, |s| s + 1)),
                             ja1front::mapdesk::Press::Count { mode, plus } if !map.map_held() && !map.box_shown() => {
                                 let s = d.selected.or((e.world.cur_sector < 60).then_some(e.world.cur_sector as i32));
                                 if let Some((s, (mode, buttons))) = s.and_then(|s| ja1front::mapdesk::count_click(&e.world.sector_state, s, mode, plus).map(|c| (s, c))) {
-                                    eprintln!("desk count {} mode {} buttons {}", s + 1, mode, buttons);
+                                    ja1front::elog!("desk count {} mode {} buttons {}", s + 1, mode, buttons);
                                     desk_mode_back.get_or_insert(map.mode());
                                     map.set_mode(mode);
                                     map.track(&mut e.world, ja1front::mapdesk::cell_pixel(s)).unwrap_or_else(|c| fail("map mouse", c));
@@ -5293,7 +5296,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                     map.keys = (shift_down(ms), ctrl_down(ms));
                                     map.click(&mut e.world, buttons).unwrap_or_else(|c| fail("map click", c));
                                     let (t, g) = (ja1front::mapdesk::count_of(&e.world.sector_state, s, 0).0, ja1front::mapdesk::count_of(&e.world.sector_state, s, 1).0);
-                                    eprintln!("desk count {} tappers {} guards {} msg {}", s + 1, t, g, map.last_click_msg());
+                                    ja1front::elog!("desk count {} tappers {} guards {} msg {}", s + 1, t, g, map.last_click_msg());
                                     map.warp = None;
                                     if map.day {
                                         play.host.rng.seed = map.rng().seed;
@@ -5332,7 +5335,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     map.start_down = false;
                     hold_end(&canvas, strip_hold.take());
                     ja1front::sound::screen_button(iso, exe, 1);
-                    eprintln!("map start button up");
+                    ja1front::elog!("map start button up");
                     start_day = true;
                     start_button = 1;
                 }
@@ -5383,7 +5386,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 // (the key does not reach the game).
                 Event::KeyDown { keycode: Some(Keycode::Escape), .. } if key_way(true, play.left, play.wait.is_some()) == KeyWay::Tactical
                     && ja1front::eventlog::shown() && ja1front::eventlog::clear_merc() => {
-                    eprintln!("event log merc filter off (Esc)");
+                    ja1front::elog!("event log merc filter off (Esc)");
                 }
                 // #98 Insert #15468 rules 2 + 3: with the wide canvas PgUp = zoom out, PgDn = closer, kept on the
                 // centre tile; the 1.13b view modes (opt_onscreen) no longer change by these keys.
@@ -5411,7 +5414,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         e.world.update.view_tile = 0xC41;
                     }
                     let route = tactkeys::route(first, second, &g);
-                    eprintln!("window key {:#x} {:#x} route {:?}", first, second, route);
+                    ja1front::elog!("window key {:#x} {:#x} route {:?}", first, second, route);
                     let fan67 = ja1logic::fanfix::on(67);
                     if route.back_fan(fan67) {
                         ja1front::play::Session::new(&mut e.world, &mut play.host).cursor_back();
@@ -5425,19 +5428,19 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         // c14249; Ctrl+B stays the debug toggle).
                         Route::None if k == Keycode::B && ja1front::panel::spotted_eye_on()
                             && !keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD) => {
-                            eprintln!("{}", ja1front::panel::marks_key(keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD)));
+                            ja1front::elog!("{}", ja1front::panel::marks_key(keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD)));
                         }
                         // #81 item ping (mod on): R rings the seen ground items (1.13b: no arm for R).
                         Route::None if k == Keycode::R && ja1front::cursor::item_ping_on()
                             && !keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD) => {
                             if ja1front::cursor::ping_key(&e.world, true) {
-                                eprintln!("{}", ja1front::cursor::ping_report(&e.world));
+                                ja1front::elog!("{}", ja1front::cursor::ping_report(&e.world));
                             }
                         }
                         // #107 event log (mod on): plain J shows / hides the log window (1.13b: no arm for J).
                         Route::None if k == Keycode::J && ja1front::eventlog::on()
                             && !keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD | Mod::LSHIFTMOD | Mod::RSHIFTMOD) => {
-                            eprintln!("{}", ja1front::eventlog::toggle_key());
+                            ja1front::elog!("{}", ja1front::eventlog::toggle_key());
                         }
                         // #82 help card (switch on): plain H opens it (1.13b: no arm for H, helpcard.rs).
                         // Insert #15806 part 3: help card off = the MODS page alone while a mod owns a MODS-only row.
@@ -5455,7 +5458,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         // flag step 0x1409B writes after the key: the Alt state of the previous pass, not of this key.
                         Route::Merc(n) => {
                             let alt = play.key_latches.alt;
-                            eprintln!("window merc {} alt {}", n, alt as u8);
+                            ja1front::elog!("window merc {} alt {}", n, alt as u8);
                             inputs.push(Input::Merc(n, alt))
                         }
                         Route::SeesLine => inputs.push(Input::SeesLine),
@@ -5473,7 +5476,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             let rows = screen.enemy_track.entries(&e.world.soldiers);
                             if let Some(i) = ja1front::enemyrow::next_grey(&rows, row_grey_last) {
                                 let t = ja1front::enemyrow::target_tile(&rows[i], &e.world.soldiers);
-                                eprintln!("enemy row shift enter {} slot {} tile {}", i, rows[i].slot, t);
+                                ja1front::elog!("enemy row shift enter {} slot {} tile {}", i, rows[i].slot, t);
                                 row_grey_last = Some(rows[i].slot);
                                 row_show = Some((rows[i].slot, ja1front::dostime::Instant::now(), false));
                                 inputs.push(Input::ViewTo(t));
@@ -5491,12 +5494,12 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             inputs.push(Input::NextEnemy)
                         }
                         Route::Escape => {
-                            eprintln!("key escape");
+                            ja1front::elog!("key escape");
                             inputs.push(Input::Escape);
                         }
                         Route::NextMerc => inputs.push(Input::NextMerc),
                         Route::Volume(c) => {
-                            eprintln!("window volume key {}", c as char);
+                            ja1front::elog!("window volume key {}", c as char);
                             inputs.push(Input::Volume(c))
                         }
                         Route::Abort => ask_abort = true,
@@ -5509,10 +5512,10 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         Route::Pause => inputs.push(Input::Pause),
                         Route::StatPopups => {
                             stat_wait = WindowWaitKey::new();
-                            eprintln!("window stat popups");
+                            ja1front::elog!("window stat popups");
                             stat_keys = Some(ja1front::screen::key_s(&e.world.soldiers, &mut play.cursor.over_map));
                             pointer_visible(true);
-                            eprintln!("window stat popups pointer {}", POINTER_ON.with(|v| v.get()).unwrap_or(false) as u8);
+                            ja1front::elog!("window stat popups pointer {}", POINTER_ON.with(|v| v.get()).unwrap_or(false) as u8);
                         }
                         Route::Traverse => ask_trav = Some((ja1front::strips::TRAV_KEY_CORNER, true)),
                         Route::Version => inputs.push(Input::Version),
@@ -5560,7 +5563,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     // Insert #14397 todo 1: a late desktop event on the strip beside the map (made before the margin
                     // move) is dropped, and the mouse goes to the margin place again.
                     if let Some((mx, my)) = margin_late_at(&e.world, margin_wait, px, py).filter(|_| !from_log) {
-                        eprintln!("margin late {} {} to {} {}", px, py, mx, my);
+                        ja1front::elog!("margin late {} {} to {} {}", px, py, mx, my);
                         warp_frame(&sdl.mouse(), &canvas, mx, my);
                         continue;
                     }
@@ -5612,13 +5615,13 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         let mode = ja1front::uirevamp::middle_mode();
                         let c = wd.middle_pixel(canvas.window().size(), x, y, mode);
                         let tile0 = (e.world.view_x / ja1front::uirevamp::TILE_W, e.world.view_y / ja1front::uirevamp::TILE_H);
-                        eprintln!("wide middle {:?} at {} {} tile {} {}", mode, c.0, c.1, tile0.0, tile0.1);
+                        ja1front::elog!("wide middle {:?} at {} {} tile {} {}", mode, c.0, c.1, tile0.0, tile0.1);
                         mid_hold = Some(ja1front::uirevamp::MiddleHold::press(mode, c, tile0));
                     }
                 }
                 Event::MouseButtonUp { mouse_btn: MouseButton::Middle, .. } if mid_hold.is_some() => {
                     mid_hold = None;
-                    eprintln!("wide middle up");
+                    ja1front::elog!("wide middle up");
                 }
                 // Insert #14170 (qol_keys): a middle click on a portrait selects the merc as a left click does and
                 // centres the view on them (1.13b does nothing with the middle button); Insert #14362 middle_click
@@ -5637,11 +5640,11 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         && ja1front::slotmouse::pass_runs(e.world.update.screen_drawn)
                         && row_target(screen, &e.world, screen_pixel(&canvas, x, y)).is_some() => {
                     row_press = row_target(screen, &e.world, screen_pixel(&canvas, x, y));
-                    eprintln!("enemy row press tile {}", row_press.unwrap_or(-1));
+                    ja1front::elog!("enemy row press tile {}", row_press.unwrap_or(-1));
                 }
                 Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } if row_press.is_some() => {
                     if let Some(t) = row_press.take() {
-                        eprintln!("enemy row view to {}", t);
+                        ja1front::elog!("enemy row view to {}", t);
                         inputs.push(Input::ViewTo(t));
                     }
                 }
@@ -5665,7 +5668,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     // left button is up; the action follows on release.
                     if let Some(i) = ja1front::menubar::strip_button_at(px, py).filter(|_| strip_takes) {
                         if let Some(a) = ja1front::strips::button_action(i, &strip_click_env(&e.world)) {
-                            eprintln!("strip press {}", i);
+                            ja1front::elog!("strip press {}", i);
                             screen.pressed = Some(i);
                             strip_hold = Some(ja1front::pointer::ButtonHold::press((px, py)));
                             // sound.md "Button sounds": the press sound with the pressed face.
@@ -5676,7 +5679,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     }
                     // panel.md "Clicks on the top strip": the sector box (286, 3, 306, 11) pauses the game.
                     if strip_takes && (286..=306).contains(&px) && (3..=11).contains(&py) {
-                        eprintln!("sector box press");
+                        ja1front::elog!("sector box press");
                         inputs.push(Input::Pause);
                         continue;
                     }
@@ -5709,8 +5712,8 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                 play.cursor = screen.cursor;
                                 let walks = play.press_walks(&mut e.world, tile, shift, alt);
                                 screen.cursor = play.cursor;
-                                eprintln!("left press {} walks {}", tile, walks as u8);
-                                eprintln!("press shift {}", shift as u8);
+                                ja1front::elog!("left press {} walks {}", tile, walks as u8);
+                                ja1front::elog!("press shift {}", shift as u8);
                                 if walks {
                                     play.drag_press(tile, g.sum(ja1front::viewmode::world_window(&e.world).2, ja1front::viewmode::world_window(&e.world).3), shift, alt, play.cursor.value, play.cursor.tile);
                                 } else {
@@ -5723,7 +5726,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                 inputs.push(Input::Click { tile, shift, alt });
                             }
                             if map_press {
-                                eprintln!("map press hold 1");
+                                ja1front::elog!("map press hold 1");
                             }
                         }
                     }
@@ -5748,7 +5751,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     if let (Spot::Slot(k) | Spot::Bars(k), false) = (at, left_held) {
                         if play.wait.is_none() && ja1front::screen::switch_can_open(&e.world, k) {
                             switch_ui = Some(SwitchUi { k, step: SwStep::Open, t: Instant::now() });
-                            eprintln!("switch {} open", k);
+                            ja1front::elog!("switch {} open", k);
                         }
                         continue;
                     }
@@ -5809,7 +5812,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // (the mouse state of SDL holds a late event too: the motion step above drops it and moves the mouse back)
             let late = margin_late_at(&e.world, margin_wait, px, py).is_some() && !from_log;
             if let Some((nx, ny)) = margin_to(&e.world, play.cursor.over_map != 0 || from_log, px, py).filter(|_| !late) {
-                eprintln!("margin mouse {} {}", nx, ny);
+                ja1front::elog!("margin mouse {} {}", nx, ny);
                 warp_frame(&sdl.mouse(), &canvas, nx, ny);
                 margin_wait = Some(((nx, ny), ja1front::dostime::Instant::now()));
             }
@@ -5958,7 +5961,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             }
             let (r, _) = control_panel_loop(&mut canvas, &mut tex, &mut events, iso, exe, &base, &pal, &mut e.world,
                                                &mut play.host, restore, &sdl.mouse());
-            eprintln!("control panel closes {}", r);
+            ja1front::elog!("control panel closes {}", r);
             if let Some(save) = ja1front::ctlpanel::after_close(r) {
                 quick_key = Some(save);
             }
@@ -5973,17 +5976,17 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                                      play.pause.paused, e.world.update.time_compress != 0) {
             let base = play_frame(iso, exe, e, screen, c0, r0, &mut play, false);
             let sum = help_world_sum(&e.world);
-            eprintln!("help card opens world {:016x} clock {}:{:02}", sum, e.world.clock.hour, e.world.clock.minute);
+            ja1front::elog!("help card opens world {:016x} clock {}:{:02}", sum, e.world.clock.hour, e.world.clock.minute);
             pointer_visible(true);
             popup_pointer("help card");
             ja1front::helpcard::set_alone(!ja1front::helpcard::help_card_on());
             if !ja1front::helpcard::help_card_on() {
-                eprintln!("help card opens MODS alone");
+                ja1front::elog!("help card opens MODS alone");
             }
             help_card_loop(&mut canvas, &mut tex, &mut events, iso, exe, &base, &pal, e.world.selected);
             pointer_visible(ja1front::pointer::tactical_pointer_shows(play.mouse.is_some(), e.world.held[0], play.host.mouse_hold, e.world.combat));
             let sum2 = help_world_sum(&e.world);
-            eprintln!("help card closed world {:016x} clock {}:{:02}", sum2, e.world.clock.hour, e.world.clock.minute);
+            ja1front::elog!("help card closed world {:016x} clock {}:{:02}", sum2, e.world.clock.hour, e.world.clock.minute);
             ticks_done = ja1front::dostime::game_ticks(start.elapsed());
         }
         if let Some(save) = quick_key {
@@ -6005,12 +6008,12 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 canvas.present();
                 if save {
                     match play.quick_save(&mut e.world) {
-                        Ok(n) => eprintln!("quick save {} bytes", n),
-                        Err(m) => eprintln!("quick save: {}", m),
+                        Ok(n) => ja1front::elog!("quick save {} bytes", n),
+                        Err(m) => ja1front::elog!("quick save: {}", m),
                     }
                 } else {
                     match play.quick_restore(&mut e.world) {
-                        Ok(t) => eprintln!("quick restore day {} sector {} theme {}", e.world.day, e.world.cur_sector, t),
+                        Ok(t) => ja1front::elog!("quick restore day {} sector {} theme {}", e.world.day, e.world.cur_sector, t),
                         Err(m) => die(m),
                     }
                     // #83 enemy_row: a load starts the row memory again (Insert #14253 item 2; a restore with a sector move also makes a new Screen).
@@ -6027,12 +6030,12 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 .map(|p| map.question_img(&e.world, text, Some(pic), p).unwrap_or_else(|c| fail("map", c))).collect();
             map.redraw(&e.world).unwrap_or_else(|c| fail("map", c));
             let mpal = map.pal;
-            eprintln!("map ask exit");
+            ja1front::elog!("map ask exit");
             if question_box(&mut canvas, &mut tex, &mut events, &imgs, &mpal) {
                 exit_dos = true;
                 exit_zero = true;
             } else {
-                eprintln!("map answer no");
+                ja1front::elog!("map answer no");
             }
             ticks_done = ja1front::dostime::game_ticks(start.elapsed());
         }
@@ -6040,9 +6043,9 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // The tactical Quick Save (quick_key) ran above.
             let (deleted, line) = ja1front::question::exit_finish(!exit_zero, play.day.save_dir.as_deref(), exe, &mut play.host.rng, || {});
             if deleted {
-                eprintln!("exit to dos: day files deleted");
+                ja1front::elog!("exit to dos: day files deleted");
             }
-            eprintln!("exit to dos {}", String::from_utf8_lossy(&line));
+            ja1front::elog!("exit to dos {}", String::from_utf8_lossy(&line));
             println!("{}\n", String::from_utf8_lossy(&line));
             break 'outer;
         }
@@ -6099,13 +6102,13 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // The move: the new sector loads, the window shows it. TraverseMove 0x3169A: MouseSetPos(159, 99); the other
             // roads to a new picture (Squad lost, Quick Restore) have no such call.
             play.traverse_move(&mut e.world, out).unwrap_or_else(|m| die(m));
-            eprintln!("trav sector {}", e.world.cur_sector);
+            ja1front::elog!("trav sector {}", e.world.cur_sector);
             warp_frame(&sdl.mouse(), &canvas, 159, 99);
             true
         } else if std::mem::take(&mut play.moved) {
             // soldier_update.md "Squad lost": the pass loaded sector 59. Quick Restore (0x2C898) also comes here.
             if !std::mem::take(&mut play.quick_restored) {
-                eprintln!("squad lost sector {}", e.world.cur_sector);
+                ja1front::elog!("squad lost sector {}", e.world.cur_sector);
             }
             true
         } else {
@@ -6128,7 +6131,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 // canvas: fade (frame)
                 fade_show8(&mut canvas, &mut tex, &idx, &pal, fade_steps, 0, 256, Show::Canvas);
             }
-            eprintln!("sector move faded in {}", fade_steps);
+            ja1front::elog!("sector move faded in {}", fade_steps);
             if traversed {
                 play.traverse_theme(&mut e.world);
             }
@@ -6151,11 +6154,11 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             play.host.guide_ask = Some(Box::new(move |p: i32| -> bool {
                 if p != gp as i32 {
                     // SPEC GAP front-end: the pictures are made for guides_hired + 60 before the steps.
-                    eprintln!("guide offer for profile {} (pictures for {}): no", p, gp);
+                    ja1front::elog!("guide offer for profile {} (pictures for {}): no", p, gp);
                     return false;
                 }
                 // The day ended (smoke_play asserts this line: the box waits for an answer).
-                eprintln!("guide offer asks (profile {})", p);
+                ja1front::elog!("guide offer asks (profile {})", p);
                 // SAFETY: as for the day start question below (day_steps runs inside this round of the loop).
                 unsafe {
                     prompt_mouse(&*cv, &*ev, ja1front::ctlpanel::subtitles(&*gw));
@@ -6176,7 +6179,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             play.host.mouse_limit = Some(Box::new(move |l| {
                 frame::set_limit(l);
                 if limit_was != Some(l) {
-                    eprintln!("mouse limit {} {} {} {}", l.0, l.1, l.2, l.3);
+                    ja1front::elog!("mouse limit {} {} {} {}", l.0, l.1, l.2, l.3);
                     limit_was = Some(l);
                 }
             }));
@@ -6185,7 +6188,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 // SAFETY: as for pay_win below.
                 let c = unsafe { &*cv };
                 warp_frame(&place_mouse, c, x, y);
-                eprintln!("mouse place {} {}", x, y);
+                ja1front::elog!("mouse place {} {}", x, y);
             }));
             play.host.payroll_show = Some(Box::new(move |under: Option<&[u8]>| {
                 // SAFETY: as for pay_win below.
@@ -6223,10 +6226,10 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     // strategic.md "The day-end screen": 24 steps, 256 -> 0, in the POSTPAN.PCC palette.
                     if let Some((pic, pal)) = shot {
                         fade_show8(cv, tx, pic, pal, 24, 256, 0, Show::Window);
-                        eprintln!("day-end faded out (replay screen)");
+                        ja1front::elog!("day-end faded out (replay screen)");
                     } else if let Some(pic) = last.borrow_mut().take() {
                         fade_show8(cv, tx, &pic, &dpal, 24, 256, 0, Show::Window);
-                        eprintln!("day-end faded out");
+                        ja1front::elog!("day-end faded out");
                     }
                 }));
             }
@@ -6246,14 +6249,14 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     },
                 };
                 ja1front::dayloop::dayend_ok_face(&mut s, &diso, &dexe, b, false);
-                eprintln!("day-end wait {}", b);
+                ja1front::elog!("day-end wait {}", b);
                 let mut host = DayEndWin { question: None, cv, tx, ev, map, w, s, pal, iso: &diso, exe: &dexe, b, at: (0, 0), buttons: 0,
                                            keys: Default::default(), tip: Default::default() };
                 host.show();
                 match ja1front::dayend::wait(&mut host, b) {
                     ja1front::dayend::End::Exit => 3,
                     _ => {
-                        eprintln!("day-end ok {}", b);
+                        ja1front::elog!("day-end ok {}", b);
                         if b == 16 {
                             *last.borrow_mut() = Some(host.s.clone());
                         }
@@ -6300,7 +6303,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         }
                         // panel.md "Message box": a key, a new press or 25 s close it.
                         ja1front::xpcount::Out::Message(sc, text) => {
-                            eprintln!("window msgbox 25000 {}", text);
+                            ja1front::elog!("window msgbox 25000 {}", text);
                             // ShowMessage? 0x27BBE, 0x27CC0: no pointer while the level box shows.
                             pointer_box(true);
                             // The payroll screen: the floating window (plan D part 1), as the payroll it counts on.
@@ -6310,7 +6313,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             let shown = Instant::now();
                             // SAFETY: as for esc above. (A close of the window here ends the box only, as before.)
                             box_wait(unsafe { &mut *evr }, 25000, &shown, &mut |_| {});
-                            eprintln!("window msgbox end 25000");
+                            ja1front::elog!("window msgbox end 25000");
                             pointer_box(false);
                         }
                     });
@@ -6331,7 +6334,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let (cv, tx, ev, map, w) = unsafe { (&mut *cv, &mut *tx, &mut *ev, &*mp, &*wp) };
                 if redraw || shown.as_ref().map(|s| (s.0.as_slice(), &s.1)) != Some((msgs, view)) {
                     if shown.as_ref().map(|s| s.0.as_slice()) != Some(msgs) || view.end {
-                        eprintln!("pay dialog shows {:?}{}", msgs, if view.end { " end" } else { "" });
+                        ja1front::elog!("pay dialog shows {:?}{}", msgs, if view.end { " end" } else { "" });
                     }
                     let text = ja1front::dayloop::pay_box_text(msgs);
                     let img = map.payday_img(w, text.as_deref(), view).unwrap_or_else(|c| fail("map", c));
@@ -6381,7 +6384,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             play.host.pay_ask = Some(Box::new(move |k: i32, family: i32| -> bool {
                 // SAFETY: as for pay_win.
                 let (cv, tx, ev, map, w) = unsafe { (&mut *cv, &mut *tx, &mut *ev, &*mp, &*wp) };
-                eprintln!("pay dialog asks (slot {} family {})", k, family);
+                ja1front::elog!("pay dialog asks (slot {} family {})", k, family);
                 let under = map.payday_img(w, None, &pv_ask.borrow()).unwrap_or_else(|c| fail("map", c));
                 let imgs: Vec<Vec<u8>> = [None, Some(0), Some(1)].into_iter()
                     .map(|pr| map.payday_ask_img(w, &under, k.clamp(0, 7) as usize, family, pr).unwrap_or_else(|c| fail("map", c)))
@@ -6395,7 +6398,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             play.host.corpse_win = Some(Box::new(move |cost: i32, can: bool| -> bool {
                 // SAFETY: as for pay_win.
                 let (cv, tx, ev, map, w) = unsafe { (&mut *cv, &mut *tx, &mut *ev, &*mp, &*wp) };
-                eprintln!("corpse export asks ({} can pay {})", cost, can as u8);
+                ja1front::elog!("corpse export asks ({} can pay {})", cost, can as u8);
                 let under = map.payday_img(w, None, &pv_corpse.borrow()).unwrap_or_else(|c| fail("map", c));
                 // panel.md "The travel animation": the wait row in the box, then the row of the answer.
                 let (wr, yr, nr) = ja1front::dayloop::corpse_rows(can);
@@ -6408,7 +6411,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             play.host.raise_win = Some(Box::new(move |prof: u8, nick: &[u8], start: i16| -> i16 {
                 // SAFETY: as for pay_win.
                 let (cv, tx, ev, map, w) = unsafe { (&mut *cv, &mut *tx, &mut *ev, &*mp, &*wp) };
-                eprintln!("window raise asks (profile {} start {})", prof, start);
+                ja1front::elog!("window raise asks (profile {} start {})", prof, start);
                 let under = map.payday_img(w, None, &pv_raise.borrow()).unwrap_or_else(|c| fail("map", c));
                 let mut b = ja1front::salary::Screen::new(&riso, &rexe, prof, nick, start, &under)
                     .unwrap_or_else(|c| fail("salary box", c));
@@ -6432,11 +6435,11 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let mut o = match ja1front::office::Office::new(&oiso, &oexe, w) {
                     Ok(o) => o,
                     Err(c) => {
-                        eprintln!("office: error {}", c);
+                        ja1front::elog!("office: error {}", c);
                         return 0;
                     }
                 };
-                eprintln!("office opens");
+                ja1front::elog!("office opens");
                 let _pointer = OfficePointer::new();
                 // strategic.md "Fades of the office": the room fades in (24 steps).
                 fade_show(cv, tx, &o.picture(), &o.pal, 24, 0, 256, Show::Window);
@@ -6470,7 +6473,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     }
                     // strategic.md "The office": Alt+X fades out (24 steps), the program ends with "Normal exit.".
                     if exit {
-                        eprintln!("office exit");
+                        ja1front::elog!("office exit");
                         ja1front::music::with(|m| m.set_volume(0, 1200));
                         fade_show(cv, tx, &o.picture(), &o.pal, 24, 256, 0, Show::Window);
                         println!("{}\n", ja1front::office::NORMAL_EXIT);
@@ -6497,7 +6500,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         o.pal = pal;
                     }
                     if let Some(k) = p.click {
-                        eprintln!("office click {}", k);
+                        ja1front::elog!("office click {}", k);
                     }
                     if p.ledger {
                         // strategic.md "The team ledger": open until a left or right press, Return, Escape or Space.
@@ -6510,7 +6513,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         };
                         fades(cv, tx, &o.picture(), &o.pal, true);
                         o.open_ledger(w);
-                        eprintln!("office ledger");
+                        ja1front::elog!("office ledger");
                         // DrawOfficeLedger: the page shows shape 0, shape 202 again at its close.
                         pointer_shape(0);
                         fades(cv, tx, &o.picture(), &o.pal, false);
@@ -6531,10 +6534,10 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                     }
                                     Event::KeyDown { keycode: Some(Keycode::L), .. } => {
                                         if let Ok(Some((k, _))) = o.ledger_again(&oiso, &oexe, w) {
-                                            eprintln!("office ledger again {}", k);
+                                            ja1front::elog!("office ledger again {}", k);
                                             if let Some((x, y)) = ja1front::question::prompt_warp(ja1front::ctlpanel::subtitles(w), mouse) {
                                                 warp_frame(&cv.window().subsystem().sdl().mouse(), cv, x, y);
-                                                eprintln!("prompt mouse {} {}", x, y);
+                                                ja1front::elog!("prompt mouse {} {}", x, y);
                                             }
                                             show(cv, tx, &o.picture(), &o.pal);
                                         }
@@ -6545,7 +6548,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         }
                         fades(cv, tx, &o.picture(), &o.pal, true);
                         o.close_ledger();
-                        eprintln!("office ledger closed");
+                        ja1front::elog!("office ledger closed");
                         pointer_shape(202);
                         fades(cv, tx, &o.picture(), &o.pal, false);
                     }
@@ -6575,9 +6578,9 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             }
                         };
                         let steps = o.open_switchbox(w);
-                        eprintln!("office switchbox");
+                        ja1front::elog!("office switchbox");
                         // Test line (window_gameover_switches): the switch values that the box shows.
-                        eprintln!("switches {}", (0..16).map(|k| ja1front::ctlpanel::get(w, k).to_string()).collect::<Vec<_>>().join(" "));
+                        ja1front::elog!("switches {}", (0..16).map(|k| ja1front::ctlpanel::get(w, k).to_string()).collect::<Vec<_>>().join(" "));
                         play_steps(cv, tx, &steps, &o.pal);
                         'sbox: loop {
                             ja1front::dostime::pause(Duration::from_millis(10));
@@ -6598,12 +6601,12 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                 let (t, closed) = o.switchbox_press(w, x, y, &mut steps);
                                 play_steps(cv, tx, &steps, &o.pal);
                                 for (k, v) in t {
-                                    eprintln!("switchbox {} {}", k, v);
+                                    ja1front::elog!("switchbox {} {}", k, v);
                                 }
                                 let fx_off = ja1front::ctlpanel::fx_off(w);
                                 ja1front::sound::screen(|s| s.fx_off = fx_off);
                                 if closed {
-                                    eprintln!("switchbox closed");
+                                    ja1front::elog!("switchbox closed");
                                     break 'sbox;
                                 }
                             }
@@ -6613,7 +6616,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         // strategic.md "Save Game and Restore Game": the slot list reads the buttons held and the
                         // typed keys until it ends.
                         o.open_slots(m, sdir.as_deref(), w);
-                        eprintln!("slots open {}", m);
+                        ja1front::elog!("slots open {}", m);
                         loop {
                             ja1front::dostime::pause(Duration::from_millis(10));
                             let mut keys: Vec<u8> = vec![];
@@ -6660,7 +6663,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             show(cv, tx, &o.picture(), &o.pal);
                             match r {
                                 Some(ja1front::saveslots::Outcome::NoSaves) => {
-                                    eprintln!("slots none");
+                                    ja1front::elog!("slots none");
                                     break;
                                 }
                                 Some(out) => {
@@ -6669,11 +6672,11 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                         show(cv, tx, &o.busy_picture(t), &o.pal);
                                     }
                                     let line = ja1front::saveslots::finish(w, &sl, out, sdir.as_deref(), &oiso, &oexe);
-                                    eprintln!("{}", line);
+                                    ja1front::elog!("{}", line);
                                     if line.starts_with("slots restored") {
                                         match ja1front::office::Office::new(&oiso, &oexe, w) {
                                             Ok(n) => o = n,
-                                            Err(c) => eprintln!("office: error {}", c),
+                                            Err(c) => ja1front::elog!("office: error {}", c),
                                         }
                                     }
                                     break;
@@ -6699,7 +6702,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                 a.timed = true;
                                 *seed = a.rng.seed;
                                 for l in lines {
-                                    eprintln!("{}", l);
+                                    ja1front::elog!("{}", l);
                                 }
                                 // "The A.I.M. screen", Fades: the screen fades in (24 steps).
                                 fade_show(cv, tx, &a.picture(), &a.pal, 24, 0, 256, Show::Window);
@@ -6744,7 +6747,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                         warp_frame(&omouse, cv, x, y);
                                     }
                                     for l in &r.lines {
-                                        eprintln!("{}", l);
+                                        ja1front::elog!("{}", l);
                                     }
                                     // strategic.md "Firing a merc": the fired A.I.M. merc's quote balloon at its face.
                                     if let Some((fa, under)) = r.fire.as_ref() {
@@ -6761,7 +6764,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                     if let Some(line) = r.quit.as_ref() {
                                         if let Some(d) = sdir.as_ref() {
                                             if ja1front::question::exit_deletes(d) {
-                                                eprintln!("aim quit: day files deleted");
+                                                ja1front::elog!("aim quit: day files deleted");
                                             }
                                         }
                                         println!("{}\n", String::from_utf8_lossy(line));
@@ -6786,19 +6789,19 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                 // The link, the team and the faces changed: the office is drawn again and fades in.
                                 match ja1front::office::Office::new(&oiso, &oexe, w) {
                                     Ok(n) => o = n,
-                                    Err(c) => eprintln!("office: error {}", c),
+                                    Err(c) => ja1front::elog!("office: error {}", c),
                                 }
                                 // The mouse stays where the A.I.M. screen left it: the office redraws without a
                                 // move, so no hot spot highlights until the mouse moves (OfficeScreen 0x4F2C1).
                                 o.set_mouse(mouse.0, mouse.1);
                                 fade_show(cv, tx, &o.picture(), &o.pal, 24, 0, 256, Show::Window);
                             }
-                            Err(c) => eprintln!("aim: error {}", c),
+                            Err(c) => ja1front::elog!("aim: error {}", c),
                         }
                     }
                     show(cv, tx, &o.picture(), &o.pal);
                     if p.sleep {
-                        eprintln!("office sleep");
+                        ja1front::elog!("office sleep");
         ja1front::music::with(|m| m.set_volume(0, 2400));
                         // "Fades of the office": 700 ms (a key or a click ends it early), then out over 56 steps.
                         if window_wait_ms(ev, 700, |_| {}).is_none() {
@@ -6808,7 +6811,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         return 0;
                     }
                     if p.leave {
-                        eprintln!("office leave");
+                        ja1front::elog!("office leave");
                         ja1front::music::with(|m| m.set_volume(0, 1200));
                         fade_show(cv, tx, &o.picture(), &o.pal, 56, 256, 0, Show::Window);
                         return 2;
@@ -6877,12 +6880,12 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 break 'outer;
             }
             if let Some(r) = play.day.verdict {
-                eprintln!("verdict {} rating {}", r, play.day.rating.map(ja1front::dayloop::rating_word).unwrap_or("-"));
+                ja1front::elog!("verdict {} rating {}", r, play.day.rating.map(ja1front::dayloop::rating_word).unwrap_or("-"));
             }
             if let Some(r) = play.day.game_over {
                 // ending.md "Game end": the end show of the code, the game-over screen, a new game with the same
                 // difficulty, the main sound bank again; then the main menu.
-                eprintln!("game over {}", r);
+                ja1front::elog!("game over {}", r);
                 if r == 1 {
                     // End code 1: the win sequence and the credits, the rating text, then the program ends.
                     let (v, score) = {
@@ -6906,13 +6909,13 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 to_menu = true;
                 break 'outer;
             }
-            eprintln!("day morning {} day {}", m.map(|m| m.to_string()).unwrap_or("-".into()), d);
+            ja1front::elog!("day morning {} day {}", m.map(|m| m.to_string()).unwrap_or("-".into()), d);
             ja1front::dgvoice::reroll(); // #43 dg_voices: new picks for the new day (after the morning's quotes)
             // DayEndMercUpdate? 0x44197 (StrategicScreen, before the guide): the island map fades in over 24 steps.
             map.redraw(&e.world).unwrap_or_else(|c| fail("map", c));
             let mpal = map.pal;
             fade_show8(&mut canvas, &mut tex, &map.img, &mpal, 24, 0, 256, Show::Window);
-            eprintln!("island map faded in");
+            ja1front::elog!("island map faded in");
             // panel.md "The guide's and Brenda's balloons": the quotes of the day's steps over the island map.
             // SPEC GAP (front-end): the verdict's quote shows over the map too (the port draws no verdict screen).
             let said = std::mem::take(&mut play.host.guide_said);
@@ -6974,7 +6977,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 yes as u32
             });
             let (m, r) = play.day_map_start(&mut e.world, start_button, ask);
-            eprintln!("start {} {}", m, r.map(|r| r.to_string()).unwrap_or("-".into()));
+            ja1front::elog!("start {} {}", m, r.map(|r| r.to_string()).unwrap_or("-".into()));
             map.set_msg(&e.world, m).unwrap_or_else(|c| fail("map", c));
             if r == Some(1) {
                 // StrategicScreen 0x43E9E: the music volume, the 24 step fade of the map, the stop.
@@ -6991,7 +6994,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 // LoadTacticalSector? 0x2B21C (EAX 0): the new sector fades in over 24 steps, and FlushKeys 0x2B239 drops
                 // what came meanwhile. A Quick Restore does neither. The timer starts only after the load (0x107F5).
                 let idx = play_frame(iso, exe, e, screen, c0, r0, &mut play, false);
-                eprintln!("sector fade in");
+                ja1front::elog!("sector fade in");
                 if canvas_takes(&canvas, wide_on, wide_pick) {
                     fade_in_due = Some((24, 0, 256));
                 } else {
@@ -7001,7 +7004,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 if events.poll_iter().fold(false, |q, ev| q || matches!(ev, Event::Quit { .. })) {
                     break 'outer;
                 }
-                eprintln!("tactical ready day {} sector {}", e.world.day, e.world.cur_sector);
+                ja1front::elog!("tactical ready day {} sector {}", e.world.day, e.world.cur_sector);
                 map.open = false;
                 map.day = false;
                 drawn_left = false;
@@ -7047,16 +7050,16 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             }
             frame::set_wide_src(None);
             if map.guard_open(&mut e.world).unwrap_or_else(|c| fail("guard screen", c)) && gw_bg.is_some() {
-                eprintln!("guard screen open");
+                ja1front::elog!("guard screen open");
                 let (wide, bg) = gw_bg.unwrap_or_else(|| unreachable!());
                 let gw = GwOpen { live: ja1front::guardwin::Live::open((wide.l.w, wide.l.h), gwin_last_pos), wide, bg };
-                eprintln!("guardwin open at {} {} canvas {} {} scale {}", gw.live.pos.0, gw.live.pos.1, wide.l.w, wide.l.h, wide.s);
+                ja1front::elog!("guardwin open at {} {} canvas {} {} scale {}", gw.live.pos.0, gw.live.pos.1, wide.l.w, wide.l.h, wide.s);
                 map.set_desk(true).unwrap_or_else(|c| fail("map", c));
                 // GuardAssignScreen? 0x4290C: the mouse moves to the cell of cur_sector (here in the window).
                 if let Some(m) = map.warp.take() {
                     let (wx, wy) = gw.window_px(canvas.window().size(), ja1front::guardwin::map_canvas(gw.live.pos, m));
                     // Insert #15513 part 1: the ui_revamp window keeps the pointer where the hand put it.
-                    eprintln!("warp drop guard_window to {} {}", wx, wy);
+                    ja1front::elog!("warp drop guard_window to {} {}", wx, wy);
                 }
                 gwin = Some(gw);
                 gwin_last = None;
@@ -7064,14 +7067,14 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 pointer_visible(true);
                 popup_pointer("guard screen");
             } else if map.guarding() {
-                eprintln!("guard screen open");
+                ja1front::elog!("guard screen open");
                 if let Some((sx, sy)) = map.warp.take() {
                     warp_frame(&sdl.mouse(), &canvas, sx, sy);
                 }
                 // GuardAssignScreen? 0x4290C: the mouse moves, then the screen fades in, then the first pass.
                 let mpal = map.pal;
                 fade_show8(&mut canvas, &mut tex, &map.img, &mpal, 24, 0, 256, Show::Window);
-                eprintln!("guard screen faded in");
+                ja1front::elog!("guard screen faded in");
                 map.guard_pass(&mut e.world).unwrap_or_else(|c| fail("guard screen", c));
                 pointer_visible(true);
                 popup_pointer("guard screen");
@@ -7106,9 +7109,9 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             let mouse = screen_pixel(&canvas, ms.x(), ms.y());
             let mut input = WinInput { sdl_mouse: sdl.mouse(), canvas: &mut canvas, tex: &mut tex, events: &mut events, pal: &pal, buttons: 0, release: 0, mouse,
                                        arrow: None, audio: audio.as_ref(), clock: None };
-            eprintln!("inv screen open");
+            ja1front::elog!("inv screen open");
             let r = play.inventory(&mut e.world, iso, exe, e.tileset, &screen.faces, &mut screen.table0, &mut input);
-            eprintln!("inv screen closed");
+            ja1front::elog!("inv screen closed");
             // Back on the map: the tile cursor (pointer hidden) or the pointer, as the mouse stands.
             pointer_visible(ja1front::pointer::tactical_pointer_shows(play.mouse.is_some(), e.world.held[0], play.host.mouse_hold, e.world.combat));
             if r == Some(1) {
@@ -7128,25 +7131,25 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 gwin_last_pos = Some(gw.live.pos);
                 gw_closed = true;
                 map.set_desk(false).unwrap_or_else(|c| fail("map", c));
-                eprintln!("guardwin closed at {} {}", gw.live.pos.0, gw.live.pos.1);
+                ja1front::elog!("guardwin closed at {} {}", gw.live.pos.0, gw.live.pos.1);
             } else {
                 // GuardAssignScreen? 0x431E5: the pointer goes, then the screen fades out.
                 pointer_visible(false);
                 let mpal = map.pal;
                 fade_show8(&mut canvas, &mut tex, &map.img, &mpal, 24, 256, 0, Show::Window);
-                eprintln!("guard screen faded out");
+                ja1front::elog!("guard screen faded out");
             }
             let sent: i32 = g.moves_n.iter().map(|&n| n as i32).sum();
             play.guard_close(&mut e.world, &mut g);
             // The limit of the last guard pass stays (1.13b, #2 row 70); with port fix P25 it is the full screen.
             frame::set_limit(map.limit);
-            eprintln!("guard screen closed: {} guards sent, {} here", sent, g.here);
+            ja1front::elog!("guard screen closed: {} guards sent, {} here", sent, g.here);
             // #103 guard window click parity: the world's sector table and the screen state after Close (FNV-1a).
             let fnv = |h: u64, b: &[u8]| b.iter().fold(h, |h, &v| (h ^ v as u64).wrapping_mul(0x100000001b3));
             let moves_n: Vec<u8> = g.moves_n.iter().map(|&v| v as u8).collect();
             let h = fnv(fnv(fnv(0xcbf29ce484222325, &e.world.sector_state), &g.moves), &moves_n);
-            eprintln!("guard screen state {:016x} here {} moving {} all {} day log {}", h, g.here, g.moving, g.all, ja1front::daylog::get().lines.len());
-            eprintln!("guard screen limit {:?}", map.limit);
+            ja1front::elog!("guard screen state {:016x} here {} moving {} all {} day log {}", h, g.here, g.moving, g.all, ja1front::daylog::get().lines.len());
+            ja1front::elog!("guard screen limit {:?}", map.limit);
             guard_leave = true;
             inputs.clear();
             ticks_done = ja1front::dostime::game_ticks(start.elapsed());
@@ -7163,7 +7166,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         // canvas: fade (frame)
                         fade_show8(&mut canvas, &mut tex, &idx, &pal, n, f, t, Show::Canvas);
                     }
-                    eprintln!("guard screen fade in");
+                    ja1front::elog!("guard screen fade in");
                 }
             }
             // GuardScreenFromTactical 0x1331B: the timer flag 0x92DE1 stays on through this fade, so its time is not game time.
@@ -7181,7 +7184,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // callers hide it), shape 201 through the slide-in, shape 0 again at its end (0x47BD2, 0x47CE4).
             let ap = map.anim_pointer();
             if POINTER_FLIP.with(|f| f.replace(ap == Some(-1))) != (ap == Some(-1)) {
-                eprintln!("pointer flip {}", (ap == Some(-1)) as u8);
+                ja1front::elog!("pointer flip {}", (ap == Some(-1)) as u8);
             }
             if ap == Some(201) {
                 pointer_shape(201);
@@ -7191,7 +7194,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // #20 D: the assignment screen draws a held item with its hand at the mouse; the system arrow is off then.
             let over = map.pointer_off_over_map();
             if POINTER_MAP.with(|f| f.replace(over)) != over {
-                eprintln!("pointer map {}", over as u8);
+                ja1front::elog!("pointer map {}", over as u8);
             }
             pointer_visible(ja1front::pointer::map_pointer_shows(map.item_pointer(&e.world), ap, over));
             // The island map: the game stops; the time that passes meanwhile does not count.
@@ -7221,7 +7224,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             map.guard_pass(&mut e.world).unwrap_or_else(|c| fail("guard screen", c));
             map.after_hold(&mut e.world).unwrap_or_else(|c| fail("map mouse", c));
             if map.cycle(ja1front::dostime::now_ms()) {
-                eprintln!("map water cycle");
+                ja1front::elog!("map water cycle");
             }
             if let Ok(png) = std::env::var("JA1_MAP_PNG") {
                 write_png_wh(&png, &map.img, &map.pal, SW, SH).unwrap_or_else(|m| die(format!("{}: {}", png, m)));
@@ -7246,11 +7249,11 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             map.set_desk(desk_s.is_some() || gwin.is_some()).unwrap_or_else(|c| fail("map", c));
             if desk_s.is_some() {
                 let d = desk.get_or_insert_with(|| {
-                    eprintln!("desk open");
+                    ja1front::elog!("desk open");
                     ja1front::mapdesk::Desk::open(e.world.cur_sector, e.world.team_on_duty)
                 });
                 if d.follow(e.world.cur_sector) {
-                    eprintln!("desk tool {}", ja1front::mapdesk::TOOLS[d.tool]);
+                    ja1front::elog!("desk tool {}", ja1front::mapdesk::TOOLS[d.tool]);
                 }
                 if let Some(m0) = desk_mode_back.filter(|_| desk_release.is_none() && !map.map_held() && !map.box_shown()) {
                     // Rule 6: the - / + map click ended: the map mode goes back (SELECT keeps the mode it had).
@@ -7281,9 +7284,9 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     match map.faces(&e.world) {
                         Ok(f) => ja1front::mapdesk::draw_squad(&mut pic, &map.pal, fonts, iso, exe, &e.world.soldiers,
                                                                ja1front::office::team_size(&e.world), e.world.tileset, &f),
-                        Err(c) => eprintln!("desk squad faces error {}", c),
+                        Err(c) => ja1front::elog!("desk squad faces error {}", c),
                     }
-                    eprintln!("desk wage {} lit {}", i32::from_le_bytes(e.world.accounts[0x54..0x58].try_into().unwrap_or([0; 4])), map.wage_pressed() as u8);
+                    ja1front::elog!("desk wage {} lit {}", i32::from_le_bytes(e.world.accounts[0x54..0x58].try_into().unwrap_or([0; 4])), map.wage_pressed() as u8);
                     if let Some(sel) = d.selected.filter(|_| !map.wage_busy()) {
                         ja1front::mapdesk::mark_sector(&mut pic, &map.pal, sel);
                     }
@@ -7291,7 +7294,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     if let Some(t) = map.status_text() {
                         ja1front::mapdesk::draw_status(&mut pic, cv.0.max(ja1front::mapdesk::SCREEN.0), cv.1.max(ja1front::mapdesk::SCREEN.1), at,
                                                        &map.pal, fonts, t);
-                        eprintln!("desk status {}", t);
+                        ja1front::elog!("desk status {}", t);
                     }
                     if desk_tex.query().width != cv.0 as u32 || desk_tex.query().height != cv.1 as u32 {
                         desk_tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, cv.0 as u32, cv.1 as u32).expect("texture");
@@ -7311,7 +7314,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let key: GwKey = (map.shown().to_vec(), map.pal.to_vec(), gw.live, s0, status.clone(), g.cloned());
                 if gwin_last.as_ref() != Some(&key) {
                     if gwin_last.as_ref().is_none_or(|k| (k.2.mode, k.2.lock, k.3, &k.4) != (gw.live.mode, gw.live.lock, s0, &status)) {
-                        eprintln!("guardwin show {:?} sector {} lock {} status {:?}", gw.live.mode, s0.map_or(0, |s| s + 1),
+                        ja1front::elog!("guardwin show {:?} sector {} lock {} status {:?}", gw.live.mode, s0.map_or(0, |s| s + 1),
                                   gw.live.lock.map_or(0, |s| s + 1), status);
                     }
                     let pic = GW_QUIET.with(|q| { q.set(true); let p = guard_window_pic(iso, exe, fonts, art, map.shown(), map.plain_map(), &map.pal, g, &e.world,
@@ -7383,17 +7386,17 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             let go = play.drag_step(&mut e.world, mx, my, buttons);
             screen.cursor = play.cursor;
             for l in play.day.lines[lines0..].iter().filter(|l| l.starts_with("allmove")) {
-                eprintln!("{}", l);
+                ja1front::elog!("{}", l);
             }
             inputs.extend(go);
         }
         if shown_selected != e.world.selected {
             shown_selected = e.world.selected;
-            eprintln!("selected {}", shown_selected);
+            ja1front::elog!("selected {}", shown_selected);
         }
         if shown_view != e.world.opt_onscreen {
             shown_view = e.world.opt_onscreen;
-            eprintln!("view mode {}", shown_view);
+            ja1front::elog!("view mode {}", shown_view);
         }
         // A button press draws its face in one pass, then only the timer runs.
         let face_waits = face_waits(screen.pressed.is_some(), strip_face_shown);
@@ -7453,7 +7456,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // At most 10 ticks per pass; the rest run in the next passes.
             let n = due.saturating_sub(ticks_done).min(10);
             if std::mem::take(&mut after_guard) {
-                eprintln!("ticks after guard screen {}", n);
+                ja1front::elog!("ticks after guard screen {}", n);
             }
             if let Some(eod) = play.host.eod.as_mut() {
                 // SAFETY: the sink's pointers stay valid during this pass; the pass is the only user meanwhile.
@@ -7507,7 +7510,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 }
                 if let Some(h) = mid_hold.as_mut() {
                     for k in h.arrows((e.world.view_x / ja1front::uirevamp::TILE_W, e.world.view_y / ja1front::uirevamp::TILE_H)) {
-                        eprintln!("wide middle arrow {:#x}", k);
+                        ja1front::elog!("wide middle arrow {:#x}", k);
                         inputs.push(Input::Arrow(k));
                     }
                 }
@@ -7515,7 +7518,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 play.pass(&mut e.world, &inputs, n as u32);
                 // The right hold lines of the pass (window tests: the posture confirm, Insert #14188).
                 for l in play.day.lines.get(lines0..).unwrap_or(&[]).iter().filter(|l| l.starts_with("hold ")) {
-                    eprintln!("{}", l);
+                    ja1front::elog!("{}", l);
                 }
                 // The ticks of the balloons that waited inside the pass (balloon_win).
                 play.host.balloon_shown = false;
@@ -7526,10 +7529,10 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 if let Some(held) = held {
                     play.locked_ticks_ui(&mut e.world, held);
                     // The view that the library's world held at the end of the pass, after the balloon's wait.
-                    eprintln!("pass end view {} {}", e.world.view_x, e.world.view_y);
+                    ja1front::elog!("pass end view {} {}", e.world.view_x, e.world.view_y);
                 }
                 if play.cursor.mode != old {
-                    eprintln!("cursor mode {} value {:#x}", play.cursor.mode, play.cursor.value);
+                    ja1front::elog!("cursor mode {} value {:#x}", play.cursor.mode, play.cursor.value);
                 }
             }
             screen.cursor = play.cursor;
@@ -7544,7 +7547,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let edge_px = play.mouse_px.frame().is_some_and(|(mx, my)| mx < 1 || mx > 318 || my < 1 || my > 198);
                 let at_edge = play.edge_out.is_some() || play.edge_band.is_some() || (!play.mouse_out && edge_px);
                 if at_edge || inputs.iter().any(|i| matches!(i, Input::Arrow(_))) {
-                    eprintln!("window scroll x {} y {}", e.world.view_x, e.world.view_y);
+                    ja1front::elog!("window scroll x {} y {}", e.world.view_x, e.world.view_y);
                 }
             }
             // End of a turn (0x121D8): the pointer is off and the mouse does not count until the next turn (op 157).
@@ -7565,11 +7568,11 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 play.host.mouse_hold = false;
                 let ms = frame::mouse_now();
                 play.mouse_px = game_px(&canvas, ms.x(), ms.y());
-                eprintln!("mouse after combat {} {}", play.mouse_px.frame_or_out().0, play.mouse_px.frame_or_out().1);
+                ja1front::elog!("mouse after combat {} {}", play.mouse_px.frame_or_out().0, play.mouse_px.frame_or_out().1);
             }
             if tile_log && tile_seen != Some(play.cursor.tile) {
                 tile_seen = Some(play.cursor.tile);
-                eprintln!("cursor tile {}", play.cursor.tile);
+                ja1front::elog!("cursor tile {}", play.cursor.tile);
             }
             // The first MousePoll? after 0x92DCC comes back reads the driver's place, unless a mouse move of the game comes first.
             let reads = ja1front::slotmouse::pass_runs(e.world.update.screen_drawn);
@@ -7583,9 +7586,9 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 // original gave the proof on #31 comment 11937 (build/probe/live_turns3.py).
                 if turn_sight_aid(reads, std::env::var_os("JA1_TURN_SIGHT").is_some()) {
                     play.host.sight = ja1front::sighting::Sight { slot: e.world.selected, how: 0, near: 0x40 };
-                    eprintln!("turn sight {}", e.world.selected);
+                    ja1front::elog!("turn sight {}", e.world.selected);
                 }
-                eprintln!("mouse reads {} at {} {}", reads as u8, play.mouse_px.frame_or_out().0, play.mouse_px.frame_or_out().1);
+                ja1front::elog!("mouse reads {} at {} {}", reads as u8, play.mouse_px.frame_or_out().0, play.mouse_px.frame_or_out().1);
             }
             let mut warp = play.mouse_warp.take().map(GamePx::from);
             // the maintainer 12-04: the place of a 1.13b pointer jump that the port leaves out (see cursor::jump_left_out).
@@ -7603,7 +7606,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // a pass that turns the mouse reads on took the real place above). Only a cursor tile that is up can go stale.
             let refresh = std::mem::take(&mut play.mouse_refresh) && warp.is_none() && play.mouse.is_some();
             if refresh {
-                eprintln!("turn refresh {} {}", play.mouse_px.frame_or_out().0, play.mouse_px.frame_or_out().1);
+                ja1front::elog!("turn refresh {} {}", play.mouse_px.frame_or_out().0, play.mouse_px.frame_or_out().1);
                 // 1.13b op 157 sends the pointer to the saved place.
                 left_out = Some(ja1front::pointer::mouse_saved().into());
             }
@@ -7620,7 +7623,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 if let Some(j) = left_out {
                     if ja1front::cursor::jump_left_out(&mut screen.cursor, tile_at(j), now) {
                         play.cursor = screen.cursor;
-                        eprintln!("jump left out: cursor box off");
+                        ja1front::elog!("jump left out: cursor box off");
                     }
                 }
                 if !hold_now {
@@ -7655,7 +7658,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         ja1front::pointer::mouse_save(ja1front::pointer::game_place());
                         ja1front::focus::push_slide(sl);
                     }
-                    eprintln!("slide test tile {} slides {}", t, ja1front::focus::slide_count());
+                    ja1front::elog!("slide test tile {} slides {}", t, ja1front::focus::slide_count());
                 } else {
                     let to = (e.world.view_x, e.world.view_y);
                     let steps = (to.0 / 16).min(25);
@@ -7676,13 +7679,13 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let k = (e.world.selected as usize).min(47);
                 let t = ja1front::play::soldier_tile(&e.world, k);
                 if last_tile != Some((k, t)) {
-                    eprintln!("speed {} {} {}", start.elapsed().as_millis(), k, t);
+                    ja1front::elog!("speed {} {} {}", start.elapsed().as_millis(), k, t);
                     last_tile = Some((k, t));
                 }
                 // `speed clock MS MINUTES COMPRESS` when the day clock moves (validate/gate_speed.py times a day
                 // with Time compression: one turn of 5 minutes per 200 ms).
                 if last_clock != Some(e.world.clock.minutes) {
-                    eprintln!("speed clock {} {} {}", start.elapsed().as_millis(), e.world.clock.minutes, e.world.update.time_compress);
+                    ja1front::elog!("speed clock {} {} {}", start.elapsed().as_millis(), e.world.clock.minutes, e.world.update.time_compress);
                     last_clock = Some(e.world.clock.minutes);
                 }
                 // `speed hover_ap MS TILE AP`: the AP number of the path marks shows MS after the mouse came to the
@@ -7692,13 +7695,13 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     hover_seen = (ct, start.elapsed().as_millis(), false);
                 }
                 if screen.cursor.ap != 0 && !hover_seen.2 {
-                    eprintln!("speed hover_ap {} {} {}", start.elapsed().as_millis() - hover_seen.1, ct, screen.cursor.ap);
+                    ja1front::elog!("speed hover_ap {} {} {}", start.elapsed().as_millis() - hover_seen.1, ct, screen.cursor.ap);
                     hover_seen.2 = true;
                 }
                 // `speed ap_blink MS PHASE FG` when the drawn AP number's blink phase changes (#29 H: a cost above
                 // the merc's AP flashes, fg 1 / 0xFF every 200 ms, cursor.md "Cursor sprite").
                 if screen.cursor.ap != 0 && last_blink != Some(screen.cursor.blink_phase) {
-                    eprintln!("speed ap_blink {} {} {}", start.elapsed().as_millis(), screen.cursor.blink_phase, screen.cursor.ap_fg);
+                    ja1front::elog!("speed ap_blink {} {} {}", start.elapsed().as_millis(), screen.cursor.blink_phase, screen.cursor.ap_fg);
                     last_blink = Some(screen.cursor.blink_phase);
                 }
             }
@@ -7720,7 +7723,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let dark = play.left && held.is_none();
                 let black = [0u8; 768];
                 let show_pal = if dark { &black } else { &pal };
-                eprintln!("window battle {} steps{}", show.len(), if dark { " dark" } else { "" });
+                ja1front::elog!("window battle {} steps{}", show.len(), if dark { " dark" } else { "" });
                 let base = play_frame(iso, exe, e, screen, c0, r0, &mut play, false);
                 let mut shown_box = base.clone();
                 'show: for ev in show {
@@ -7763,14 +7766,14 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             None => break 'outer,
                             Some(true) => {
                                 play.host.sound.speech_stop();
-                                eprintln!("show escape");
+                                ja1front::elog!("show escape");
                                 break 'show;
                             }
-                            Some(false) => eprintln!("show wait end {} ms", ms),
+                            Some(false) => ja1front::elog!("show wait end {} ms", ms),
                         }
                     }
                 }
-                eprintln!("window battle end");
+                ja1front::elog!("window battle end");
                 frame::remove_wide_card(ja1front::uirevamp::SurfaceId::Battle);
                 if let (Some((n, from, to)), Some(f)) = (held, play.host.fade_win.as_mut()) {
                     last_frame.clone_from(&shown_box);
@@ -7800,7 +7803,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         blit_canvas(&mut tex, &idx, &pal, SW, SH);
                         canvas.copy(&tex, None, None).expect("copy");
                         canvas.present();
-                        eprintln!("window morph {} {}", k, i);
+                        ja1front::elog!("window morph {} {}", k, i);
                         // The first frame's CopySlotToScreen 0x33204 ends in MouseRedraw? 0x67398: off the map the pointer and a
                         // held item are back for the frames (live, #31). The redraw after the "is dead!" text finds them on.
                         if i == 0 {
@@ -7815,7 +7818,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             feed_audio(audio.as_ref(), &mut play.host.sound);
                         }
                     }
-                    eprintln!("window death mix {} ms", mixed * 10);
+                    ja1front::elog!("window death mix {} ms", mixed * 10);
                     let now = ja1front::dostime::game_ticks(start.elapsed());
                     play.locked_ticks(&mut e.world, false, now.saturating_sub(ticks_done), true);
                     ticks_done = now;
@@ -7826,7 +7829,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     play.host.msg_box = Some((play.host.msg_more.remove(0), 25000));
                 }
                 if let Some((text, ms)) = play.host.msg_box.take() {
-                    eprintln!("window msgbox {} {}", ms, text);
+                    ja1front::elog!("window msgbox {} {}", ms, text);
                     ja1front::events::out(&format!("ev msg {}", text));
                     pointer_top(false);
                     pointer_left(false);
@@ -7861,15 +7864,15 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     if closed {
                         break 'outer;
                     }
-                    eprintln!("window msgbox end {}", ms);
+                    ja1front::elog!("window msgbox end {}", ms);
                     frame::remove_wide_card(ja1front::uirevamp::SurfaceId::Message);
-                    eprintln!("window box mix {} ms", mixed * 10);
+                    ja1front::elog!("window box mix {} ms", mixed * 10);
                     pointer_box(false);
                     // ShowMessage? 0x27CCF: the cursor tile 0x229D2C goes to 0xC41 at the end of the box.
                     play.cursor.tile = 0xC41;
-                    eprintln!("msgbox tile {}", play.cursor.tile);
+                    ja1front::elog!("msgbox tile {}", play.cursor.tile);
                     if speed_log {
-                        eprintln!("speed msgbox {} ms {}", shown.elapsed().as_millis(), ms);
+                        ja1front::elog!("speed msgbox {} ms {}", shown.elapsed().as_millis(), ms);
                     }
                     // panel.md "Other users of Lock": the box Locked the game while it showed.
                     let now = ja1front::dostime::game_ticks(start.elapsed());
@@ -7884,7 +7887,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // as it is now (pages 1 and 2: the map view, also in the overview); a key or a click shows the next one
             // and does nothing else. The game does not run meanwhile.
             if let Some(k) = play.host.debug_pages.take() {
-                eprintln!("window pages {}", k);
+                ja1front::elog!("window pages {}", k);
                 for page in ja1front::debugpage::pages_of(&e.world, k) {
                     let mode = e.world.opt_onscreen;
                     if page.map_view && mode == 0 {
@@ -7915,7 +7918,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         ja1front::dostime::pause(Duration::from_millis(10));
                     }
                 }
-                eprintln!("window pages end");
+                ja1front::elog!("window pages end");
                 frame::remove_wide_card(ja1front::uirevamp::SurfaceId::Debug);
                 ticks_done = ja1front::dostime::game_ticks(start.elapsed());
             }
@@ -7924,7 +7927,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             if std::mem::take(&mut play.again) {
                 let base = play_frame(iso, exe, e, screen, c0, r0, &mut play, false);
                 let shown = ja1front::balloon::say_again(iso, exe, &e.world, "PANEL_P.PCC", &base).unwrap_or_else(|c| fail("say again", c));
-                eprintln!("window again {:?}", e.world.last_quote);
+                ja1front::elog!("window again {:?}", e.world.last_quote);
                 if let Some((mut img, _)) = shown {
                     prompt_mouse(&canvas, &events, ja1front::ctlpanel::subtitles(&e.world));
                     // Plan D part 2 (#98 Insert #15658): on the ui_revamp canvas the face box is a card centred on the
@@ -7947,7 +7950,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         }
                         ja1front::dostime::pause(Duration::from_millis(10));
                     }
-                    eprintln!("window again end");
+                    ja1front::elog!("window again end");
                     frame::remove_wide_card(ja1front::uirevamp::SurfaceId::Question);
                 }
                 ticks_done = ja1front::dostime::game_ticks(start.elapsed());
@@ -7956,7 +7959,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             // right button up, the key Z for a key or a click. The game does not run meanwhile.
             if let Some((t, key)) = play.popup.take() {
                 if let Some(p) = ja1front::play::popup_of(&e.world, t) {
-                    eprintln!("window popup {} {:?}", t, p);
+                    ja1front::elog!("window popup {} {:?}", t, p);
                     let (v, wait) = popup_screens(iso, exe, e, screen, c0, r0, &mut play, &p);
                     let wide = {
                         let over = screen.cursor.over_map;
@@ -7966,7 +7969,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         popup_wide(iso, exe, &clean, &p)
                     };
                     if let Some((org, _)) = &wide {
-                        eprintln!("wide popup {} on the shown view window at {} {}", t, org.0, org.1);
+                        ja1front::elog!("wide popup {} on the shown view window at {} {}", t, org.0, org.1);
                     }
                     'pop: for (n, f) in v.iter().enumerate() {
                         if let Some(w) = wide.as_ref().and_then(|(org, w)| w.get(n).map(|w| (*org, w))) {
@@ -8001,7 +8004,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                             }
                         }
                     }
-                    eprintln!("window popup end");
+                    ja1front::elog!("window popup end");
                     ticks_done = ja1front::dostime::game_ticks(start.elapsed());
                 }
             }
@@ -8021,7 +8024,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     }
                     ja1front::wipe::open(&last_frame, &view, r)
                 };
-                eprintln!("window wipe {} {}", if k == 0 { "close" } else { "open" }, v.len());
+                ja1front::elog!("window wipe {} {}", if k == 0 { "close" } else { "open" }, v.len());
                 // Plan D part 3 (#98 Insert #15658, B14): on the ui_revamp canvas the wipe covers the whole shown view
                 // (the wide source's picture), in the 1.13b step count and step wait; the surfaces stay on top. The
                 // open wipe brings in the new shown view at the same place (the next frame follows the logic view).
@@ -8042,7 +8045,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 if let Some((pw, ph, w)) = &wide {
                     let at = |i: usize| w.get(i).map(|p| ja1front::wipe::black_sides(p, *pw, *ph)).unwrap_or((0, 0));
                     let n = w.len();
-                    eprintln!("wide wipe {} {} view {} {} black {:?} {:?} {:?}", if k == 0 { "close" } else { "open" }, n, pw, ph,
+                    ja1front::elog!("wide wipe {} {} view {} {} black {:?} {:?} {:?}", if k == 0 { "close" } else { "open" }, n, pw, ph,
                               at(0), at(n / 2), at(n.saturating_sub(1)));
                 }
                 for (n, f) in v.iter().enumerate() {
@@ -8107,7 +8110,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     play.mouse_refresh = true;
                 } else {
                     let p = ja1front::pointer::mouse_saved();
-                    eprintln!("balloon mouse back {} {}", p.0, p.1);
+                    ja1front::elog!("balloon mouse back {} {}", p.0, p.1);
                     play.mouse_px = p.into();
                     play.mouse_warp = Some(p);
                     ja1front::pointer::mouse_poll(p);
@@ -8125,7 +8128,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             }
             if let Some(restart) = play.aborted.take() {
                 play.abort_day(&mut e.world, restart).unwrap_or_else(|m| die(m));
-                eprintln!("abort {} day {} sector {}", restart as u8, e.world.day, e.world.cur_sector);
+                ja1front::elog!("abort {} day {} sector {}", restart as u8, e.world.day, e.world.cur_sector);
                 if !play.left {
                     // Restart: the sector entry ran again; the window shows the new entry.
                     e.tileset = play.day.tileset;
@@ -8161,7 +8164,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 if dz != zoom_seen {
                     zoom_seen = dz;
                     if let Some(z) = dz.filter(|&z| z != wide_zoom && std::env::var_os("JA1_MAP_ZOOM").is_none()) {
-                        eprintln!("map zoom restored {} -> {}", wide_zoom, z);
+                        ja1front::elog!("map zoom restored {} -> {}", wide_zoom, z);
                         wide_zoom = z;
                     }
                 }
@@ -8181,7 +8184,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         src = "minimap";
                         let s = ja1front::uirevamp::mini_jump_corner(&wd.m, t);
                         let (cols, rows) = wd.m.view_tiles();
-                        eprintln!("ui minimap view {} {} shown {} {} tiles {} {}", t.0, t.1, s.0, s.1, cols, rows);
+                        ja1front::elog!("ui minimap view {} {} shown {} {} tiles {} {}", t.0, t.1, s.0, s.1, cols, rows);
                         s
                     }
                     // Insert #15468 rule 5: a zoom step sets the corner (the kept tile); the logic view follows.
@@ -8209,11 +8212,11 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let o = (nv.0 / 16, nv.1 / 14);
                 if wide_last.is_none_or(|(s0, _)| s0 != s) {
                     // B15: one line a view move of the shown view, with what moved it.
-                    eprintln!("view {} to {},{} tiles {} {}", src, s.0, s.1, wd.m.view_tiles().0, wd.m.view_tiles().1);
-                    eprintln!("wide shown {} {} logic {} {} {} {}", s.0, s.1, o.0, o.1, nv.2 / 16, nv.3 / 14);
+                    ja1front::elog!("view {} to {},{} tiles {} {}", src, s.0, s.1, wd.m.view_tiles().0, wd.m.view_tiles().1);
+                    ja1front::elog!("wide shown {} {} logic {} {} {} {}", s.0, s.1, o.0, o.1, nv.2 / 16, nv.3 / 14);
                     if std::env::var_os("JA1_CLICK_LOG").is_some() {
                         let f: Vec<String> = focus.iter().map(|t| format!("{},{}", t.0, t.1)).collect();
-                        eprintln!("wide focus {}{}", if entry { "entry " } else { "" }, f.join(" "));
+                        ja1front::elog!("wide focus {}{}", if entry { "entry " } else { "" }, f.join(" "));
                     }
                 }
                 // Rule 7 smooth: a step of the shown view (at most one tile per axis) starts a pan from where the
@@ -8240,7 +8243,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     if wd.pan == (0, 0) {
                         wide_pan = None;
                     } else {
-                        eprintln!("wide pan {} {}", wd.pan.0, wd.pan.1);
+                        ja1front::elog!("wide pan {} {}", wd.pan.0, wd.pan.1);
                     }
                 }
                 // Insert #15658 part 5 (hover sweep): a view move (edge scroll, arrow key) moves the map or the edge
@@ -8265,7 +8268,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         play.set_mouse(None);
                     }
                     if play.mouse.is_some() != was {
-                        eprintln!("view move mouse {}", if was { "off map" } else { "map" });
+                        ja1front::elog!("view move mouse {}", if was { "off map" } else { "map" });
                     }
                 }
                 wd
@@ -8283,7 +8286,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             ja1front::uirevamp::take_band_push();
             ja1front::uirevamp::take_mini_jump();
             wide_pan = None;
-            eprintln!("wide off view {} {}", c0, r0);
+            ja1front::elog!("wide off view {} {}", c0, r0);
         }
         let mut idx = play_frame(iso, exe, e, screen, c0, r0, &mut play, blink_step);
         // #20 B: the frame draws a held item at the mouse; the system pointer is off then (and over the map).
@@ -8325,7 +8328,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             stat_card(&mut idx, keep, k, r, &mut wide_cards);
         }
         if stat_now != stat_said {
-            stat_now.iter().for_each(|l| eprintln!("{l}"));
+            stat_now.iter().for_each(|l| ja1front::elog!("{l}"));
             stat_said = stat_now;
         }
         // #79 Insert #14238 item 10: the long-hover card of a mark socket (mod spotted_eye; no card while the stat card,
@@ -8340,7 +8343,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
         };
         if over.map(|m| (m.slot, m.x, m.y)) != mark_hover.map(|h| (h.0.slot, h.0.x, h.0.y)) {
             // Insert #14376: the hover changes go to stderr (smoke window_mark_card keeps the log of a rare second card).
-            eprintln!("mark hover {:?} mouse {:?} shut {} held {}", over.map(|m| (m.slot, m.x, m.y)), play.mouse_px, mark_shut, play.mouse_held);
+            ja1front::elog!("mark hover {:?} mouse {:?} shut {} held {}", over.map(|m| (m.slot, m.x, m.y)), play.mouse_px, mark_shut, play.mouse_held);
             mark_hover = over.map(|m| (m, ja1front::dostime::Instant::now()));
             mark_shut = false;
             mark_open = false;
@@ -8362,7 +8365,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 if !mark_open {
                     mark_open = true;
                     let rows = ja1front::panel::slot_marks(&e.world.soldiers, &e.world.knowledge, &e.world.tiles, m.slot).len();
-                    eprintln!("mark card {} rows {} after {}", m.slot, rows, ms);
+                    ja1front::elog!("mark card {} rows {} after {}", m.slot, rows, ms);
                 }
                 // Insert #15263 part 2b: on the ui_revamp canvas the card opens above its slot (a canvas card); the
                 // 320 x 200 frame keeps only the hover frame round the socket (the slot reaches the canvas).
@@ -8374,7 +8377,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     let at = ja1front::uirevamp::mark_card_place(&wd.l, m.slot, (r.2, r.3));
                     if !mark_wide_said {
                         mark_wide_said = true;
-                        eprintln!("wide card mark {} at {} {} {} {}", m.slot, at.0, at.1, at.2, at.3);
+                        ja1front::elog!("wide card mark {} at {} {} {} {}", m.slot, at.0, at.1, at.2, at.3);
                     }
                     wide_cards.push((Some(ja1front::uirevamp::SurfaceId::Mark), at, px));
                 }
@@ -8394,7 +8397,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 row_hover = over.map(|i| (i, rows[i].slot, ja1front::dostime::Instant::now()));
                 row_wide_said = false;
                 if row_card {
-                    eprintln!("enemy hover card closed");
+                    ja1front::elog!("enemy hover card closed");
                 }
                 row_card = false;
             }
@@ -8406,7 +8409,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 if card_ok && ms >= ja1front::enemyrow::CARD_MS {
                     if !row_card {
                         row_card = true;
-                        eprintln!("enemy hover card {} slot {} seen {} hp {} ago {} after {}", i, rows[i].slot, rows[i].seen as u8, rows[i].hp, rows[i].ago, ms);
+                        ja1front::elog!("enemy hover card {} slot {} seen {} hp {} ago {} after {}", i, rows[i].slot, rows[i].seen as u8, rows[i].hp, rows[i].ago, ms);
                     }
                     // Insert #15263 part 2b: on the ui_revamp canvas the card goes under its socket of the canvas
                     // strip (a canvas card); the frame keeps the hover frame round the socket (the strip reaches it).
@@ -8419,7 +8422,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         let at = ja1front::uirevamp::strip_card_place(&wd.l, pl.socket_x(i), r);
                         if !row_wide_said {
                             row_wide_said = true;
-                            eprintln!("wide card enemy {} at {} {} {} {}", i, at.0, at.1, at.2, at.3);
+                            ja1front::elog!("wide card enemy {} at {} {} {} {}", i, at.0, at.1, at.2, at.3);
                         }
                         wide_cards.push((Some(ja1front::uirevamp::SurfaceId::Enemy), at, px));
                     }
@@ -8440,7 +8443,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             }
             if wide_row_said != Some((rows.len(), wd.l.w)) {
                 wide_row_said = Some((rows.len(), wd.l.w));
-                eprintln!("wide enemy corner {} at {} {}", rows.len(), x0, y0);
+                ja1front::elog!("wide enemy corner {} at {} {}", rows.len(), x0, y0);
             }
         }
         // Insert #15732 B22: the blinking pause clock (key P, panel.md "Pause (key P) and the clock") on the canvas;
@@ -8452,7 +8455,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             wide_clock = Some(((x, y, ja1front::pause::CLOCK_W, ja1front::pause::CLOCK_H), px));
             if wide_clock_said != Some((h, m)) {
                 wide_clock_said = Some((h, m));
-                eprintln!("wide pause clock {h}:{m:02} at {x} {y}");
+                ja1front::elog!("wide pause clock {h}:{m:02} at {x} {y}");
             }
         } else {
             wide_clock_said = None;
@@ -8467,7 +8470,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 Some(i) if ja1front::enemyrow::on() && matches!(e.world.opt_onscreen, 1 | 2) && !map.open
                     && ms < ja1front::enemyrow::SHOW_MS => {
                     if !said {
-                        eprintln!("enemy frame {} slot {} seen {} hp {} ago {}", i, rows[i].slot, rows[i].seen as u8, rows[i].hp, rows[i].ago);
+                        ja1front::elog!("enemy frame {} slot {} seen {} hp {} ago {}", i, rows[i].slot, rows[i].seen as u8, rows[i].hp, rows[i].ago);
                         row_show = Some((slot, t0, true));
                     }
                     if card_ok && corner_wide {
@@ -8481,7 +8484,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 }
                 _ => {
                     if said {
-                        eprintln!("enemy frame gone after {}", ms);
+                        ja1front::elog!("enemy frame gone after {}", ms);
                     }
                     row_show = None;
                 }
@@ -8512,7 +8515,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let view = ja1front::holdhint::view_rect(e.world.opt_onscreen, e.world.opt_onscreen == 3 && e.world.view_h == 14 * 13);
                 if !hint_shown {
                     hint_shown = true;
-                    eprintln!("hold hint at {} {} after {} rows {}", press.0, press.1, ms,
+                    ja1front::elog!("hold hint at {} {} after {} rows {}", press.0, press.1, ms,
                               rows.iter().map(|r| format!("{}={}", r.key, r.word)).collect::<Vec<_>>().join(","));
                 }
                 if let (Some(wd), Some(cp)) = (wide_wd, hint_canvas) {
@@ -8527,7 +8530,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     let at = ja1front::holdhint::box_rect(cp, (r.2, r.3), ja1front::uirevamp::hint_view(&wd.l));
                     if !hint_wide_said {
                         hint_wide_said = true;
-                        eprintln!("wide card hint at {} {} {} {} press {} {}", at.0, at.1, at.2, at.3, cp.0, cp.1);
+                        ja1front::elog!("wide card hint at {} {} {} {} press {} {}", at.0, at.1, at.2, at.3, cp.0, cp.1);
                     }
                     wide_cards.push((Some(ja1front::uirevamp::SurfaceId::Hint), at, px));
                 } else {
@@ -8557,7 +8560,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 let n = wide_marks(screen, &e.world, &wd, &mut v);
                 if wide_marks_said.as_ref() != Some(&(n.clone(), wd.old)) {
                     if !n.is_empty() {
-                        eprintln!("wide enemy marks {} at {:?} old view {} {}", n.len(), n, wd.old.0, wd.old.1);
+                        ja1front::elog!("wide enemy marks {} at {:?} old view {} {}", n.len(), n, wd.old.0, wd.old.1);
                     }
                     wide_marks_said = Some((n, wd.old));
                 }
@@ -8631,7 +8634,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     let view = e.world.opt_onscreen;
                     let sneak = e.world.soldiers.get(sel * ja1front::soldier::REC + 0x1A8).copied().unwrap_or(0);
                     if act_label != Some((label, sel, ap, hands, view, sneak)) {
-                        eprintln!("ui act label {} merc {} hands {} {} view {} sneak {} anim {} ap {}", label, sel, hands[0], hands[1], view,
+                        ja1front::elog!("ui act label {} merc {} hands {} {} view {} sneak {} anim {} ap {}", label, sel, hands[0], hands[1], view,
                                   sneak, ja1front::uirevamp::anim_word(&e.world.soldiers, sel), ap);
                         act_label = Some((label, sel, ap, hands, view, sneak));
                     }
@@ -8674,14 +8677,14 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         frame::add_wide_dark_card(Some(ja1front::uirevamp::SurfaceId::Message), cc.at, card.1, card.2);
                         if zoom_msg_said != Some(z) {
                             zoom_msg_said = Some(z);
-                            eprintln!("zoom message ZOOM {} at {} {}", z, cc.at.0, cc.at.1);
+                            ja1front::elog!("zoom message ZOOM {} at {} {}", z, cc.at.0, cc.at.1);
                         }
                     }
                 }
                 Some(_) => {
                     zoom_msg = None;
                     zoom_msg_said = None;
-                    eprintln!("zoom message end");
+                    ja1front::elog!("zoom message end");
                 }
                 None => {}
             }
@@ -8689,7 +8692,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
         // After the Leave path's fade out the palette stays black until the next screen fades in.
         if let Some((n, f, t)) = fade_in_due.take() {
             // Insert #15732 B20: the fade in that waited for this frame, on the canvas of the new view.
-            eprintln!("canvas fade in {}", n);
+            ja1front::elog!("canvas fade in {}", n);
             // canvas: fade (frame)
             fade_show8(&mut canvas, &mut tex, &idx, &pal, n, f, t, Show::Canvas);
             if events.poll_iter().fold(false, |q, ev| q || matches!(ev, Event::Quit { .. })) {
@@ -8771,7 +8774,7 @@ fn trav_choose(canvas: &mut Frame, tex: &mut sdl2::render::Texture,
             } else {
                 ja1front::uirevamp::centre_card(&l, (r.2, r.3))
             };
-            eprintln!("wide card trav at {} {} {} {} corner {} {} from {} {}", at.0, at.1, at.2, at.3, x0, y0, r.0, r.1);
+            ja1front::elog!("wide card trav at {} {} {} {} corner {} {} from {} {}", at.0, at.1, at.2, at.3, x0, y0, r.0, r.1);
             wide_at = Some((at, r));
         }
     }
@@ -8806,7 +8809,7 @@ fn trav_choose(canvas: &mut Frame, tex: &mut sdl2::render::Texture,
                 first = false;
                 let mut f = base.to_vec();
                 screen.trav_popup(iso, exe, x0, y0, s.lit, &mut f).unwrap_or_else(|c| fail("traverse popup", c));
-                eprintln!("trav popup lit {:?}", s.lit);
+                ja1front::elog!("trav popup lit {:?}", s.lit);
                 if let Some((at, r)) = wide_at {
                     let px = cut_rect(&mut f.clone(), &f, r);
                     frame::add_wide_card(Some(ja1front::uirevamp::SurfaceId::Trav), at, px);
@@ -8839,7 +8842,7 @@ fn trav_choose(canvas: &mut Frame, tex: &mut sdl2::render::Texture,
         }
         ja1front::dostime::pause(std::time::Duration::from_millis(10));
     }
-    eprintln!("trav popup close {:?}", pick);
+    ja1front::elog!("trav popup close {:?}", pick);
     (pick, at)
 }
 
@@ -8878,7 +8881,7 @@ fn menu_choose(canvas: &mut Frame, tex: &mut sdl2::render::Texture, events: &mut
                -> (Option<ja1front::menubar::Item>, (i32, i32)) {
     let mut list = ja1front::menubar::List::new(grey);
     let (mut pick, mut at);
-    eprintln!("menu list open grey {:?}", grey);
+    ja1front::elog!("menu list open grey {:?}", grey);
     popup_pointer("menu list");
     // Insert #15513 part 3 (rule 1): on the ui_revamp canvas the list (its plate hangs over the old 1.13b view patch,
     // which the canvas does not show) is a card under the canvas strip, at its 1.13b place to the strip; a canvas pixel
@@ -8886,7 +8889,7 @@ fn menu_choose(canvas: &mut Frame, tex: &mut sdl2::render::Texture, events: &mut
     let pl = ja1front::menubar::PLATE;
     let wide_at = frame::wide_src_layout().map(|l| (l.strip.0 + pl.0, l.strip.1 + pl.1, pl.2, pl.3));
     if let Some(at) = wide_at {
-        eprintln!("wide card menu list at {} {} {} {}", at.0, at.1, at.2, at.3);
+        ja1front::elog!("wide card menu list at {} {} {} {}", at.0, at.1, at.2, at.3);
     }
     let ccard = wide_at.map(|at| CanvasCard { at, org: (pl.0, pl.1), out: Outside::Canvas });
     let screen_pixel = |cv: &Frame, x: i32, y: i32| card_pixel(cv, ccard, x, y);
@@ -8920,7 +8923,7 @@ fn menu_choose(canvas: &mut Frame, tex: &mut sdl2::render::Texture, events: &mut
                 blit_canvas(tex, &f, pal, SW, SH);
                 canvas.copy(tex, None, None).expect("copy");
                 canvas.present();
-                eprintln!("menu list lit {:?}", s.lit.map(|k| ja1front::menubar::ITEMS[k].name()));
+                ja1front::elog!("menu list lit {:?}", s.lit.map(|k| ja1front::menubar::ITEMS[k].name()));
             }
             if s.done {
                 break 'outer;
@@ -8948,7 +8951,7 @@ fn menu_choose(canvas: &mut Frame, tex: &mut sdl2::render::Texture, events: &mut
     // Plan D part 2: the list closed, so its card leaves the canvas (the popup of the pick, e.g. the OPT panel under
     // its shade, opens over the view with no list).
     frame::remove_wide_card(ja1front::uirevamp::SurfaceId::MenuList);
-    eprintln!("menu list close {}", pick.map_or("none", |p| p.name()));
+    ja1front::elog!("menu list close {}", pick.map_or("none", |p| p.name()));
     (pick, at)
 }
 
@@ -8986,7 +8989,7 @@ impl ja1front::invscreen::InvInput for WinInput<'_, '_> {
         if self.arrow != Some(arrow) {
             self.arrow = Some(arrow);
             pointer_visible(arrow);
-            eprintln!("inv pointer {}", if arrow { "arrow" } else { "item" });
+            ja1front::elog!("inv pointer {}", if arrow { "arrow" } else { "item" });
         }
     }
     fn pointer_box(&mut self, on: bool) {
@@ -9307,7 +9310,7 @@ fn game_px(canvas: &Frame, x: i32, y: i32) -> GamePx {
 #[cfg(feature = "gui")]
 fn hold_end(canvas: &Frame, hold: Option<ja1front::pointer::ButtonHold>) {
     if let Some((x, y)) = hold.and_then(|h| h.step(0)) {
-        eprintln!("mouse back {} {}", x, y);
+        ja1front::elog!("mouse back {} {}", x, y);
         warp_kept(canvas, x, y, "hold_end");
     }
 }
@@ -9319,7 +9322,7 @@ fn prompt_mouse(cv: &Frame, ev: &sdl2::EventPump, sub: bool) {
     let ms = frame::mouse_now();
     if let Some((x, y)) = ja1front::question::prompt_warp(sub, screen_pixel(cv, ms.x(), ms.y())) {
         warp_frame(&cv.window().subsystem().sdl().mouse(), cv, x, y);
-        eprintln!("prompt mouse {} {}", x, y);
+        ja1front::elog!("prompt mouse {} {}", x, y);
     }
 }
 
@@ -9349,7 +9352,7 @@ fn warp_frame(_mouse: &sdl2::mouse::MouseUtil, canvas: &Frame, x: i32, y: i32) -
     let at = std::panic::Location::caller();
     let src = format!("main.rs:{}", at.line());
     if frame::wide().is_some() {
-        eprintln!("warp drop {} to {} {}", src, x, y);
+        ja1front::elog!("warp drop {} to {} {}", src, x, y);
         return false;
     }
     warp_to(canvas, x, y, &src)
@@ -9363,7 +9366,7 @@ fn warp_kept(canvas: &Frame, x: i32, y: i32, src: &str) -> bool {
 fn warp_to(canvas: &Frame, x: i32, y: i32, src: &str) -> bool {
     let (ww, wh) = canvas.window().size();
     let Some((wx, wy)) = frame::window_at(ww, wh, x, y) else {
-        eprintln!("warp none {} to {} {}", src, x, y);
+        ja1front::elog!("warp none {} to {} {}", src, x, y);
         return false;
     };
     frame::warp_window(canvas.window().raw(), wx, wy, src);
@@ -9461,7 +9464,7 @@ impl ja1front::sab::SabIo for WinSab<'_, '_> {
         // Site 0x66ADA of the credits: a key or a click ends the wait, and the answer is not used.
         let pal = ja1front::ending::dac_rgb(&s.dac);
         let (canvas, tex) = (&mut *self.canvas, &mut *self.tex);
-        eprintln!("credits last wait");
+        ja1front::elog!("credits last wait");
         if window_wait_ms(self.events, ms as u64, |_| {
             blit(tex, &s.screen, &pal, SW, SH);
             canvas.copy(tex, None, None).expect("copy");
@@ -9469,7 +9472,7 @@ impl ja1front::sab::SabIo for WinSab<'_, '_> {
         }).is_none() {
             self.quit = true;
         }
-        eprintln!("credits last wait end");
+        ja1front::elog!("credits last wait end");
     }
     fn timer_start(&mut self) {
         self.t0 = Instant::now();
@@ -9506,7 +9509,7 @@ impl ja1front::sab::SabIo for WinSab<'_, '_> {
         // (with the film flag every key, else Escape; both set the abort flag). Loops 0 = until a key.
         let Some(data) = s.graphic(name).map(|d| d.to_vec()) else { return };
         s.play_film(self, &data, x, y, flag, loops);
-        eprintln!("film end {}", name);
+        ja1front::elog!("film end {}", name);
     }
     fn film_wait(&mut self, start: Instant, after_ms: u64) {
         let due = start + Duration::from_millis(after_ms);
@@ -9595,7 +9598,7 @@ fn guide_balloon(iso: &str, exe: &str, op: i32, a: &[i32], sub: bool, base: &[u8
                 }
                 s.cat_quote(ja1front::sound::CATS[c], who, q);
             });
-            eprintln!("balloon {} box {}", ja1front::balloon::npc_name(op), q);
+            ja1front::elog!("balloon {} box {}", ja1front::balloon::npc_name(op), q);
             let shown = if tactical {
                 sub_box_frames(&scr, wait, base, pal, canvas, tex, events)
             } else {
@@ -9609,9 +9612,9 @@ fn guide_balloon(iso: &str, exe: &str, op: i32, a: &[i32], sub: bool, base: &[u8
     }
     // The voices start with the balloon (PlayHost / MapHost voice_later); `speech C Q TEXT` per part.
     for l in ja1front::sound::npc_say(Some((iso, exe)), op, a) {
-        eprintln!("{}", l);
+        ja1front::elog!("{}", l);
     }
-    eprintln!("balloon {}", ja1front::balloon::npc_name(op));
+    ja1front::elog!("balloon {}", ja1front::balloon::npc_name(op));
     let (v, _) = ja1front::balloon::npc_screens(iso, exe, op, a, base).unwrap_or_else(|c| fail("speech balloon", c));
     // SpeechBalloon? 0x29544: one SpeechWait? per part; the first part's voice plays alone, the second part's voice
     // starts after the first wait ended (its hold of 1000 ms passed with the face quiet, or a key ended it).
@@ -9641,7 +9644,7 @@ fn pay_balloon(iso: &str, exe: &str, k: i32, x0: i32, p: i32, nick: &[u8], sub: 
         }
         s.cat_quote("PST", p as u8, 0);
     });
-    eprintln!("balloon pay {} {} {}", k, x0, p);
+    ja1front::elog!("balloon pay {} {} {}", k, x0, p);
     let (v, wait) = ja1front::balloon::pay_screens(iso, exe, x0, p as u8, nick, sub, base).unwrap_or_else(|c| fail("speech balloon", c));
     balloon_frames(&v, wait, if sub { 0 } else { 4 }, pal, canvas, tex, events)
 }
@@ -9673,18 +9676,18 @@ fn merc_balloons(iso: &str, exe: &str, s: ja1front::play::MercSay, w: &ja1front:
                 c.load_main();
             }
             if let Some((p, m)) = ja1front::play::name_voice(&s, q) {
-                eprintln!("voice name {} {}", p, m);
+                ja1front::elog!("voice name {} {}", p, m);
                 c.name_voice(p, m);
             }
             // Insert #15349: the Murderer warning about another merc than Ivan has no voice (text only).
             if q == 6 && ja1front::balloon::murder_warning(s.p, s.m, &ja1front::balloon::profile_nick(&w.profiles, s.m)).is_some() {
-                eprintln!("voice none murder {} {}", s.p, s.m);
+                ja1front::elog!("voice none murder {} {}", s.p, s.m);
             } else {
-                eprintln!("voice quote {} {}", s.p, q);
+                ja1front::elog!("voice quote {} {}", s.p, q);
                 c.cat_quote("PST", s.p as u8, q);
             }
         });
-        eprintln!("balloon merc {} {} {} quote {}", s.k, s.x0, s.p, q);
+        ja1front::elog!("balloon merc {} {} {} quote {}", s.k, s.x0, s.p, q);
         let (v, wait) = ja1front::balloon::text_screens(iso, exe, s.x0, s.p as u8, &nick, s.sub, text, base)
             .unwrap_or_else(|c| fail("speech balloon", c));
         if !balloon_frames(&v, wait, if s.sub { 0 } else { 4 }, pal, canvas, tex, events) {
@@ -9786,7 +9789,7 @@ impl ja1front::dayend::Host for DayEndWin<'_> {
         let (text, pic) = ja1front::question::EXIT;
         let imgs = ja1front::question::screens(self.iso, self.exe, text, Some(pic), &self.s)
             .unwrap_or_else(|c| fail("question", c));
-        eprintln!("day-end ask exit");
+        ja1front::elog!("day-end ask exit");
         let pal = self.pal;
         let yes = question_box(self.cv, self.tx, self.ev, &imgs, &pal);
         if !yes {
@@ -9797,16 +9800,16 @@ impl ja1front::dayend::Host for DayEndWin<'_> {
     fn say_again(&mut self) {
         match ja1front::balloon::say_again(self.iso, self.exe, self.w, "PANEL_P.PCC", &self.s) {
             Ok(Some((img, _))) => {
-                eprintln!("day-end again");
+                ja1front::elog!("day-end again");
                 prompt_mouse(self.cv, self.ev, ja1front::ctlpanel::subtitles(self.w));
                 blit(self.tx, &img, &self.pal, SW, SH);
                 self.cv.copy(self.tx, None, None).expect("copy");
                 self.cv.present();
                 self.wait_key();
-                eprintln!("day-end box end");
+                ja1front::elog!("day-end box end");
                 self.show();
             }
-            Ok(None) => eprintln!("day-end again none"),
+            Ok(None) => ja1front::elog!("day-end again none"),
             Err(c) => fail("say again", c),
         }
     }
@@ -9814,14 +9817,14 @@ impl ja1front::dayend::Host for DayEndWin<'_> {
         let v = ja1front::ctlpanel::get(self.w, 5) ^ 1;
         ja1front::ctlpanel::set(self.w, 5, v);
         let text = if v != 0 { "Text  on" } else { "Text  off" };
-        eprintln!("day-end msg {}", text);
+        ja1front::elog!("day-end msg {}", text);
         let img = self.map.msg_img(&self.s, text.as_bytes()).unwrap_or_else(|c| fail("message box", c));
         blit(self.tx, &img, &self.pal, SW, SH);
         self.cv.copy(self.tx, None, None).expect("copy");
         self.cv.present();
         // ShowMessage? 0x27BF4: the start flags come from the button level; 25 s, a key or a click ends the wait.
         window_wait_from(self.ev, 25_000, self.buttons, |_| {});
-        eprintln!("day-end box end");
+        ja1front::elog!("day-end box end");
         self.show();
     }
     fn button_sound(&mut self, which: u8) {
@@ -9848,19 +9851,19 @@ impl ja1front::dayend::Host for DayEndWin<'_> {
     fn tip(&mut self, k: Option<usize>) {
         // ShowTooltip with the shown number and HideTooltip with none shown change nothing.
         if k.map_or(0, |k| k as u8 + 1) != self.tip.n {
-            eprintln!("day-end tip {}", k.map_or(0, |k| k + 1));
+            ja1front::elog!("day-end tip {}", k.map_or(0, |k| k + 1));
             self.map.payroll_tip(&mut self.s, &mut self.tip, k).unwrap_or_else(|c| fail("payroll", c));
             self.show();
         }
     }
     fn ask_fire(&mut self, k: usize) -> bool {
         let imgs = self.map.payroll_fire_imgs(self.w, k, &self.s).unwrap_or_else(|c| fail("payroll", c));
-        eprintln!("day-end ask fire {}", k);
+        ja1front::elog!("day-end ask fire {}", k);
         let pal = self.pal;
         prompt_mouse(self.cv, self.ev, ja1front::ctlpanel::subtitles(self.w));
         let yes = question_loop(self.cv, self.tx, self.ev, &imgs, &pal, None);
         if !yes {
-            eprintln!("day-end fire {} no", k);
+            ja1front::elog!("day-end fire {} no", k);
         }
         self.read_input();
         self.question = imgs.into_iter().next();
@@ -9877,8 +9880,8 @@ impl ja1front::dayend::Host for DayEndWin<'_> {
             .copied().take_while(|&c| c != 0).collect();
         let sub = ja1front::ctlpanel::subtitles(self.w);
         let said = self.map.payroll_fire(self.w, k);
-        eprintln!("day-end fire {}", k);
-        eprintln!("day-end quote over the question {}", self.question.is_some() as u8);
+        ja1front::elog!("day-end fire {}", k);
+        ja1front::elog!("day-end quote over the question {}", self.question.is_some() as u8);
         if let Some(a) = said {
             // 0x65E1E: with Subtitles on, the quote shows over the question box.
             let (s, pal) = (self.question.take().unwrap_or_else(|| self.s.clone()), self.pal);
@@ -9905,7 +9908,7 @@ fn fire_balloon(iso: &str, exe: &str, a: &[i32], nick: &[u8], sub: bool, base: &
         }
         s.cat_quote("AIM", p as u8, 9);
     });
-    eprintln!("balloon fire {} {} {}{}", k, x0, p, if sub { " box" } else { "" });
+    ja1front::elog!("balloon fire {} {} {}{}", k, x0, p, if sub { " box" } else { "" });
     let (v, wait) = ja1front::balloon::fire_screens(iso, exe, x0, y0, p as u8, nick, sub, base).unwrap_or_else(|c| fail("speech balloon", c));
     balloon_frames(&v, wait, if sub { 0 } else { 4 }, pal, canvas, tex, events)
 }
@@ -9989,13 +9992,13 @@ fn balloon_frames_inner(v: &[Vec<u8>], parts: &[(u32, i64)], hold: usize, next: 
         if fw.release {
             let ms = speech_buttons_up(canvas, events, true, false, |_| {});
             if ms > 0 {
-                eprintln!("balloon release middle {}", ms);
+                ja1front::elog!("balloon release middle {}", ms);
             }
         }
         for (k, &(wait, hold_ms)) in parts.iter().enumerate().take(if n == hold { parts.len() } else { 1 }) {
             if ja1front::balloon::part_restarts(k) {
                 next(k);
-                eprintln!("balloon part {}", k);
+                ja1front::elog!("balloon part {}", k);
                 blit_on(show, tex, &on(f, n), pal, SW, SH);
                 canvas.copy(tex, None, None).expect("copy");
                 canvas.present();
@@ -10064,12 +10067,12 @@ fn balloon_frames_inner(v: &[Vec<u8>], parts: &[(u32, i64)], hold: usize, next: 
             if fw.release {
                 let ms = speech_buttons_up(canvas, events, true, true, |_| {});
                 if ms > 0 {
-                    eprintln!("balloon release end {}", ms);
+                    ja1front::elog!("balloon release end {}", ms);
                 }
             }
         }
     }
-    eprintln!("balloon end");
+    ja1front::elog!("balloon end");
     true
 }
 
@@ -10077,7 +10080,7 @@ fn balloon_frames_inner(v: &[Vec<u8>], parts: &[(u32, i64)], hold: usize, next: 
 #[cfg(feature = "gui")]
 fn face_note(face: &Option<ja1front::faceanim::WaitFace>) {
     if let Some(wf) = face {
-        eprintln!("face anim {}", wf.redraws);
+        ja1front::elog!("face anim {}", wf.redraws);
     }
 }
 
@@ -10091,7 +10094,7 @@ fn title_window(iso: &str, exe: &str, subtitles: bool, canvas: &mut Frame,
     ja1front::sound::screen_files(iso, exe);
     let mut s = ja1front::sab::Sab::new();
     let stop = ja1front::ending::title(&mut io, &mut s, &mut ja1front::ending::credits_draw(iso, exe));
-    eprintln!("title stop {}", stop as i32);
+    ja1front::elog!("title stop {}", stop as i32);
     ja1front::music::with(|m| m.stop_theme());
     ja1front::sound::screen(|s| s.stop_all());
     if io.quit {
@@ -10113,8 +10116,8 @@ fn win_window(iso: &str, exe: &str, subtitles: bool, v: [i16; 4], text: &str, ca
         ja1front::dostime::pause(Duration::from_millis(10));
     }
     let (r, stop) = ja1front::ending::win(&mut io, &mut s, v, &mut ja1front::ending::credits_draw(iso, exe));
-    eprintln!("end show WINGAME.SAB {}", r);
-    eprintln!("credits stop {}", stop as i32);
+    ja1front::elog!("end show WINGAME.SAB {}", r);
+    ja1front::elog!("credits stop {}", stop as i32);
     ja1front::music::with(|m| m.stop_theme());
     ja1front::sound::screen(|s| s.stop_all());
     // The DOS text screen: the text at the top left, white on black (font 2).
@@ -10126,7 +10129,7 @@ fn win_window(iso: &str, exe: &str, subtitles: bool, v: [i16; 4], text: &str, ca
         let mut p = ja1front::panel::Painter { d: &d, buf: &mut buf, table0: &mut t0, table29: ja1front::panel::table29(&c) };
         p.text(text.as_bytes(), 4, 4, false, 0xFF, 0, 2);
     }
-    eprintln!("rating {}", text);
+    ja1front::elog!("rating {}", text);
     while !io.quit {
         io.show(&buf, &dac);
         let mut hit = false;
@@ -10154,12 +10157,12 @@ fn intro_window(iso: &str, exe: &str, subtitles: bool, canvas: &mut Frame,
     ja1front::sound::screen_files(iso, exe);
     let t0 = Instant::now();
     match ja1front::ending::play_intro(&mut io, &dir) {
-        Some((_, r)) => eprintln!("intro island.SAB {}", r),
-        None => eprintln!("intro none"),
+        Some((_, r)) => ja1front::elog!("intro island.SAB {}", r),
+        None => ja1front::elog!("intro none"),
     }
     // JA1_SPEED_LOG=1 (world_load.md "Game speed"): the intro's time from START NEW GAME to its end
     if std::env::var("JA1_SPEED_LOG").is_ok_and(|v| v == "1") {
-        eprintln!("speed intro {} ms", t0.elapsed().as_millis());
+        ja1front::elog!("speed intro {} ms", t0.elapsed().as_millis());
     }
     use ja1front::sab::SabIo;
     io.samples_end();
@@ -10179,7 +10182,7 @@ fn end_window(iso: &str, exe: &str, subtitles: bool, code: i32, canvas: &mut Fra
     let mut io = WinSab { canvas, tex, events, dir, iso: iso.to_string(), t0: Instant::now(), quit: false, subtitles };
     ja1front::sound::screen_files(iso, exe);
     if let Some((_, r)) = ja1front::ending::play_show(&mut io, code) {
-        eprintln!("end show {} {}", ja1front::ending::show_member(code).unwrap_or("-"), r);
+        ja1front::elog!("end show {} {}", ja1front::ending::show_member(code).unwrap_or("-"), r);
     }
     // Step 1 of the game-over screen: the music and every sound stop.
     ja1front::music::with(|m| m.stop_theme());
@@ -10194,7 +10197,7 @@ fn end_window(iso: &str, exe: &str, subtitles: bool, code: i32, canvas: &mut Fra
     s.screen = buf;
     use ja1front::sab::SabIo;
     io.fade(&mut s, slot, 24, 0, 256);
-    eprintln!("game over screen");
+    ja1front::elog!("game over screen");
     while !io.quit {
         let mut hit = false;
         for ev in io.events.poll_iter() {

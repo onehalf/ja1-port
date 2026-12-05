@@ -108,7 +108,7 @@ fn start_kept(m: Option<i32>, d: Option<i32>) {
     VOL_CHANGED.store(false, Ordering::Relaxed);
     if m.is_some() || d.is_some() {
         let v = volumes();
-        eprintln!("volume kept music {} sound {} master {} {}", v.music, v.sound, crate::music::with(|mu| mu.master()), digital_master());
+        crate::elog!("volume kept music {} sound {} master {} {}", v.music, v.sound, crate::music::with(|mu| mu.master()), digital_master());
     }
 }
 
@@ -121,7 +121,7 @@ pub fn save_kept_volumes() {
     if VOL_CHANGED.swap(false, Ordering::Relaxed) {
         let v = volumes();
         if let Err(e) = crate::config::set_volumes_in_file(v.music, v.sound) {
-            eprintln!("config: volume not kept: {}", e);
+            crate::elog!("config: volume not kept: {}", e);
         }
     }
 }
@@ -1038,7 +1038,7 @@ impl Sound {
         };
         if crate::datacache::slow_ms() > 0 {
             // Insert #15454 test aid (smoke window_slow_read): a voice that the preload read waits on no disk call here.
-            eprintln!("voice {} {} {} disk calls {}", cat, p, q, crate::datacache::disk_calls() - n0);
+            crate::elog!("voice {} {} {} disk calls {}", cat, p, q, crate::datacache::disk_calls() - n0);
         }
         // A before B: the last size stays the one of the last half the speech wait seeks (SpeechSeek? 0x5C16C for B).
         let whole = self.seek_member(&arc, &format!("{}.8", base));
@@ -1215,7 +1215,7 @@ impl Sound {
                 static SHOW: OnceLock<bool> = OnceLock::new();
                 if *SHOW.get_or_init(|| std::env::var_os("JA1_DUMMY_SCREEN_AUDIO").is_some() && !crate::dostime::test_clock()) {
                     let wall = now.duration_since(*t0).as_millis() as i64;
-                    eprintln!("speech drift {} ms", wall - (*n * 1000 / RATE as u64) as i64);
+                    crate::elog!("speech drift {} ms", wall - (*n * 1000 / RATE as u64) as i64);
                 }
                 self.speech_clock = None;
             } else {
@@ -1438,14 +1438,14 @@ pub fn screen_button(iso: &str, exe: &str, fx: i32) {
         }
         s.button(fx);
     });
-    eprintln!("screen sound {}", main_name(fx));
+    crate::elog!("screen sound {}", main_name(fx));
 }
 
 /// A button sound on the screen sound when it holds the game's files (a question box over a screen that loaded the
 /// main bank); prints `screen sound NAME` on stderr.
 pub fn screen_button_loaded(fx: i32) {
     if screen(|s| { let f = s.has_files(); if f { s.button(fx); } f }) {
-        eprintln!("screen sound {}", main_name(fx));
+        crate::elog!("screen sound {}", main_name(fx));
     }
 }
 
@@ -1460,8 +1460,8 @@ pub fn screen_sfx(iso: &str, exe: &str, (fx, rate, vol, n): (i32, i32, i32, i32)
         s.sfx(fx, rate, vol, n);
         s.chans.iter().flatten().count()
     });
-    eprintln!("screen sound {}", main_name(fx));
-    eprintln!("screen chans {}", busy);
+    crate::elog!("screen sound {}", main_name(fx));
+    crate::elog!("screen chans {}", busy);
 }
 
 pub fn wav_bytes(pcm: &[i16]) -> Vec<u8> {

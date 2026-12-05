@@ -1471,7 +1471,7 @@ impl<'a> Hover<'a> {
                 let low = |k: i32| self.tb(k, 3) <= 0x50;
                 if low(t) || (d == -2 && low(t - 112)) || (d != -2 && low(t - 1)) {
                     self.st.wobble = 550;
-                    eprintln!("cursor door picture {}", t);
+                    crate::elog!("cursor door picture {}", t);
                 }
             } else {
                 self.st.wobble = wobble_count(self.st.wobble, self.st.mode);
@@ -2409,7 +2409,7 @@ impl<'a> Hover<'a> {
                 o
             }
         };
-        eprintln!("hold action up {:?} tile {}", a, t);
+        crate::elog!("hold action up {:?} tile {}", a, t);
         self.range_test();
         if out.wait.is_none() {
             out.ended = Some(g);

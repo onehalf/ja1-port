@@ -231,7 +231,7 @@ pub(crate) fn word_folder(kept: &Path, ns: u128, word: &str) -> (String, String)
 fn prune(dir: &Path) {
     for k in list(dir).into_iter().filter(|k| k.auto && k.reason.rolls()).skip(KEEP_AUTO) {
         if let Err(e) = std::fs::remove_dir_all(&k.folder) {
-            eprintln!("quick saves: {}: {}", k.folder.display(), e);
+            crate::elog!("quick saves: {}: {}", k.folder.display(), e);
         }
     }
 }
@@ -252,7 +252,7 @@ fn auto_keep_at(dir: &Path, reason: Reason, ns: u128) -> Option<PathBuf> {
             p
         }
         Err(e) => {
-            eprintln!("quick saves: keep {}: {}", folder, e);
+            crate::elog!("quick saves: keep {}: {}", folder, e);
             None
         }
     }

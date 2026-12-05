@@ -511,7 +511,7 @@ impl<'a> InvScreen<'a> {
                 let mut add = crate::progview::tip_rows(r, &prog, base.as_ref(), self.progress, hover);
                 let line = add.iter().map(|(l, v, _)| format!("{l} {v}")).collect::<Vec<_>>().join(" | ");
                 if line != self.prog_tip {
-                    eprintln!("stat progress tip {line}");
+                    crate::elog!("stat progress tip {line}");
                     self.prog_tip = line;
                 }
                 add.append(&mut rows);
@@ -552,7 +552,7 @@ impl<'a> InvScreen<'a> {
         // Insert #14242 quiet_pickup: no box (Item Info as off) and no voice; a picture item keeps its picture and
         // its waits, an other item returns at once (no wait for a voice that does not play).
         if quiet {
-            eprintln!("pick up quiet {}", if shown == crate::iteminfo::Shown::Picture { "picture" } else { "no box" });
+            crate::elog!("pick up quiet {}", if shown == crate::iteminfo::Shown::Picture { "picture" } else { "no box" });
             if shown == crate::iteminfo::Shown::Nothing {
                 return Ok(0);
             }
@@ -561,7 +561,7 @@ impl<'a> InvScreen<'a> {
         // nothing plays, so the screen goes on at once as for a quiet pick-up (no wait for a voice that never plays).
         let voiced = crate::iteminfo::item_voice_on();
         if !quiet && !voiced {
-            eprintln!("item voice off");
+            crate::elog!("item voice off");
             if shown == crate::iteminfo::Shown::Nothing {
                 return Ok(0);
             }
@@ -572,7 +572,7 @@ impl<'a> InvScreen<'a> {
         self.input.sound_restart();
         let names = snd.item_voice(voice.as_deref().unwrap_or(&[]));
         if host.log && !quiet && voiced {
-            eprintln!("item voice {}", if voice.is_none() { "none".to_string() } else { names.join(" ") });
+            crate::elog!("item voice {}", if voice.is_none() { "none".to_string() } else { names.join(" ") });
         }
         if shown == crate::iteminfo::Shown::Nothing {
             // Item Info off (not a picture item): no box; the wait ends when the voice is done (never without a
@@ -602,7 +602,7 @@ impl<'a> InvScreen<'a> {
         let text_box = shown != crate::iteminfo::Shown::Picture;
         let moved = if text_box { crate::iteminfo::mouse_open_for(&i, &id, m, self.mouse) } else { None };
         if let Some(at) = moved {
-            eprintln!("item box mouse {} {}", at.0, at.1);
+            crate::elog!("item box mouse {} {}", at.0, at.1);
             self.input.warp(at);
             self.mouse = at;
         }
@@ -624,7 +624,7 @@ impl<'a> InvScreen<'a> {
                     if let (Some(on), Some(st)) = (crate::iteminfo::steel_hover(&d.fonts, &i, &id, self.mouse), i.stats.as_mut()) {
                         if on != st.steel {
                             st.steel = on;
-                            eprintln!("steel preview {}", if on { "on" } else { "off" });
+                            crate::elog!("steel preview {}", if on { "on" } else { "off" });
                             let mut p = Painter { d: &d, buf: &mut self.frame, table0: self.table0, table29: panel::table29(&c) };
                             crate::iteminfo::draw(&mut p, &id, i);
                         }
@@ -637,12 +637,12 @@ impl<'a> InvScreen<'a> {
             // the button went down: the voice stops (every sound); stderr: the sound time of the wait
             if down {
                 if let Some(at) = crate::iteminfo::mouse_close(m && text_box, after, self.mouse) {
-                    eprintln!("item box mouse back {} {}", at.0, at.1);
+                    crate::elog!("item box mouse back {} {}", at.0, at.1);
                     self.input.warp(at);
                     self.mouse = at;
                 }
                 if !quiet {
-                    eprintln!("item voice ticks {}", host.sound.ticks() - t0);
+                    crate::elog!("item voice ticks {}", host.sound.ticks() - t0);
                 }
                 host.sound.stop_all();
             }
@@ -666,7 +666,7 @@ impl<'a> InvScreen<'a> {
         let live = crate::invextra::run(&mut io, member, text, subtitles, start)?;
         let (boxed, t0, shown, box_ran, tail_t0, end_at) = (io.boxed.take(), io.t0, io.shown, io.box_ran, io.tail_t0, io.end_at);
         if let Some(t) = tail_t0 {
-            eprintln!("inv extra tail {}", host.sound.ticks() - t);
+            crate::elog!("inv extra tail {}", host.sound.ticks() - t);
         }
         // ShowMessage? 0x27CCF: the cursor tile goes to 0xC41 at the end of the box.
         host.marker_clear |= box_ran;
@@ -674,7 +674,7 @@ impl<'a> InvScreen<'a> {
             host.inv_box_end = Some(t);
         }
         let box_ticks = if boxed.is_some() { (host.sound.ticks() - t0) as i64 } else { shown };
-        eprintln!("inv extra {} {} box {}", if member.is_empty() { "-" } else { member }, if text.is_empty() { "-" } else { text }, box_ticks);
+        crate::elog!("inv extra {} {} box {}", if member.is_empty() { "-" } else { member }, if text.is_empty() { "-" } else { text }, box_ticks);
         if !live {
             // the input stopped: in the box, the frame keeps the box (a play script's PNG shows it)
             if let Some(b) = boxed {
@@ -711,7 +711,7 @@ impl<'a> InvScreen<'a> {
                 let left = p.buttons & 1 != 0;
                 if left && !self.left_down && empty && crate::progview::on() && crate::progview::hit(p.x, p.y) {
                     self.progress = !self.progress;
-                    eprintln!("stat progress view {} rec {} bars {}", self.progress as u8, self.shown, self.bars_text(wd));
+                    crate::elog!("stat progress view {} rec {} bars {}", self.progress as u8, self.shown, self.bars_text(wd));
                 }
                 self.left_down = left;
                 let on = crate::screen::stat_tips_on() && empty && panel::inv_tip_hit(p.x, p.y);

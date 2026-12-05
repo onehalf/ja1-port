@@ -101,15 +101,39 @@ impl Ai {
     pub(super) fn step_cost_of(&self, k: usize, t: i32, sneak: u8, b177: u8, alt: u8) -> i32 {
         let code = self.u_move_code(t);
         let mut c = crate::step_ap(code, sneak, b177, alt);
-        if code != crate::WALL && self.native_guide_of(k) {
+        if code != crate::WALL && (self.native_guide_of(k) || self.bare_surgeon_of(k, code)) {
             let x = crate::step_extra(code);
             c = (c - x + crate::perks::native_extra(x)) as i8 as i32;
+        }
+        // Mod merc_perks (Insert #15906 part 2 rule 3, addendum #15919): Raffi with an empty vest place pays half on a
+        // swim tile (the step 11 swim picture 0x3A: class >= 8, not wading, t0 >= 0x9A).
+        if code != crate::WALL && crate::perks::merc_perks_on() && k < 8 && self.swim_tile(t) {
+            if crate::perks::swim_surgeon(k, self.rd8_of(k, 0x179), self.rd8_of(k, 0x48)) {
+                c = crate::perks::swim_ap(c);
+            }
         }
         if code == 25300 && crate::fanfix::on(68) && water_tile(self.tb(t, 0), self.tb(t, 1)) {
             (c + 11) as i8 as i32
         } else {
             c
         }
+    }
+    /// Mod merc_perks (Insert #15906 part 2 rule 2): is record `k` Raffi with no armour on a rough ground step (move
+    /// code extra above 2)? Then he pays the Native price (perks::native_extra). Mod off: false, with no read.
+    fn bare_surgeon_of(&self, k: usize, code: u16) -> bool {
+        crate::perks::merc_perks_on()
+            && k < 8
+            && crate::step_extra(code) > 2
+            && self.rd8_of(k, 0x179) == crate::perks::RAFFI
+            && crate::perks::bare_surgeon(k, self.rd8_of(k, 0x179), self.armour_worn(k))
+    }
+    /// A swim tile: the step 11 swim picture 0x3A (ground class >= 8, t1 not 1..0x20 = not wading, t0 >= 0x9A).
+    pub(super) fn swim_tile(&self, t: i32) -> bool {
+        if !(0..TILES as i32).contains(&t) {
+            return false;
+        }
+        let (t0, t1) = (self.tb(t, 0), self.tb(t, 1));
+        t0 >= 0x9A && !(1..0x21).contains(&t1) && self.t0_class(t0) >= 8
     }
     /// #70 F68 (1.15m EffectHit? 0x174E0 -> cave 0x54CB1, after LoadExplodeDat): every code 25300 on a water tile
     /// with no 25400 among its 8 neighbours gets +200 (25500, no way in). Tiles 0xC3F down to 0.
@@ -1716,9 +1740,17 @@ impl Ai {
         // 3.
         if self.s8(0x183) >= 15 {
             self.stand_up();
+            // Mod merc_perks (Speck rework 2026-12-04): a team merc's alone quote waits for the Nervous Alone bonus
+            // (ALONE_TURNS turn ends alone at Rank I, at once from Steady Alone), so the line and the + AP start
+            // together (the mod's count of mercs who can act). Mod off or slot 8+: the retail op 124 test.
+            let perk_line = crate::perks::merc_perks_on() && self.s < 8;
             if self.rd8(0x19C) == 4
                 && unsafe { (*self.w).alone_warned } == 0
-                && (self.call(op::NEAREST_MERC, &[slot, edx]) as i32) > 5
+                && {
+                    // The op 124 call stays (retail order; the event line's ` near D`), the mod only adds the gate.
+                    let far = (self.call(op::NEAREST_MERC, &[slot, edx]) as i32) > 5;
+                    if perk_line { self.perk_alone(self.s) } else { far }
+                }
             {
                 self.call(op::MERC_MESSAGE, &[slot, 4, 0x40, 0, 1]);
                 unsafe { (*self.w).alone_warned = 1 };

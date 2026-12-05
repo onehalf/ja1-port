@@ -856,12 +856,12 @@ pub fn load_into_env() {
     let mut bad = vec![];
     let v = parse(&text, &mut bad);
     for b in bad {
-        eprintln!("{}", b);
+        crate::elog!("{}", b);
     }
     for (k, val) in env_pairs(&v, |k| std::env::var_os(k).is_some()) {
         std::env::set_var(k, val);
     }
-    eprintln!("config {} read", p.display());
+    crate::elog!("config {} read", p.display());
 }
 
 /// The readers of the option variables (Inserts #13553, #13554): each takes the variable's value (None = not set) and

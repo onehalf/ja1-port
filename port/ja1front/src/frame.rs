@@ -181,7 +181,7 @@ pub fn warp_window(win: *mut sys::SDL_Window, wx: i32, wy: i32, src: &str) {
     if let Some(i) = INJ.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         (i.x, i.y) = (wx, wy);
     }
-    eprintln!("warp {} from {},{} to {},{}", src, x, y, wx, wy);
+    ja1front::elog!("warp {} from {},{} to {},{}", src, x, y, wx, wy);
 }
 
 /// Game screen pixel -> the window pixel at its middle, so that `pixel_of` gives the same pixel back at any size.
@@ -215,7 +215,7 @@ thread_local! { static STONE: std::cell::RefCell<Option<Stone>> = const { std::c
 pub fn set_stone(rgb: Vec<u8>) {
     if rgb.len() == 3 * (ja1front::panel::STONE_W * ja1front::panel::STONE_H) as usize {
         STONE.with(|c| *c.borrow_mut() = Some(Stone { rgb, tex: std::ptr::null_mut() }));
-        eprintln!("stone frame on");
+        ja1front::elog!("stone frame on");
     }
 }
 
@@ -240,7 +240,7 @@ pub fn set_screen_card(rgb: Vec<u8>) {
     if rgb.len() == 3 * ((SW + 6) * (SH + 6)) as usize {
         CARD.with(|c| *c.borrow_mut() = Some(ScreenCard { rgb, tex: std::ptr::null_mut() }));
         UI_PICK.with(|c| c.set(ja1front::uirevamp::picked_scale()));
-        eprintln!("screen window on");
+        ja1front::elog!("screen window on");
     }
 }
 
@@ -543,7 +543,7 @@ pub fn set_wide_shade(t: [u8; 256]) {
     WIDE_SRC.with(|c| {
         if let Some(src) = c.borrow_mut().as_mut() {
             src.shade = Some((t, src.cards.len()));
-            eprintln!("wide shade on, {} card(s) under it", src.cards.len());
+            ja1front::elog!("wide shade on, {} card(s) under it", src.cards.len());
         }
     });
 }
@@ -642,7 +642,7 @@ fn hover_log(wd: &ja1front::uirevamp::Wide, win: (u32, u32)) {
     let (shape, on) = (PTR_SHAPE.with(|c| c.get()), PTR_ON.with(|c| c.get()));
     let line = format!("hover {},{} hit {:?} ptr {} {} cards {}", x, y, wd.hit_at(win, x, y), on as u8, shape, cards.join(" "));
     if LAST.with(|l| l.replace(line.clone())) != line {
-        eprintln!("{}", line);
+        ja1front::elog!("{}", line);
     }
 }
 
@@ -1147,7 +1147,7 @@ unsafe fn dos_capture(win: *mut sys::SDL_Window, on: bool) {
     sys::SDL_SetHint(c"SDL_MOUSE_RELATIVE_SPEED_SCALE".as_ptr(), scale.as_ptr());
     if sys::SDL_SetRelativeMouseMode(if on { sys::SDL_bool::SDL_TRUE } else { sys::SDL_bool::SDL_FALSE }) == 0 {
         DOS_CAPTURED.with(|c| c.set(on));
-        eprintln!("dos mouse {}", if on { "captured" } else { "released" });
+        ja1front::elog!("dos mouse {}", if on { "captured" } else { "released" });
     }
     sys::SDL_ShowCursor((!on) as i32);
 }
@@ -1240,7 +1240,7 @@ impl Frame {
         cv.set_draw_color(sdl2::pixels::Color::RGB(0, 0, 0));
         let (rw, rh) = reduced(sw, sh);
         let hint = aspect_hint(cv.window(), rw, rh);
-        eprintln!("window aspect hint {}", if hint { "set" } else { "off" });
+        ja1front::elog!("window aspect hint {}", if hint { "set" } else { "off" });
         let last = unsafe {
             let t = sys::SDL_CreateTexture(cv.raw(), sys::SDL_PixelFormatEnum::SDL_PIXELFORMAT_RGB888 as u32,
                                            sys::SDL_TextureAccess::SDL_TEXTUREACCESS_TARGET as i32, sw as i32, sh as i32);
@@ -1307,7 +1307,7 @@ impl Frame {
                     let t = sys::SDL_CreateTexture(r, sys::SDL_PixelFormatEnum::SDL_PIXELFORMAT_RGB24 as u32,
                                                    sys::SDL_TextureAccess::SDL_TEXTUREACCESS_STREAMING as i32, cw as i32, ch as i32);
                     self.wide_tex = (t, (cw, ch));
-                    eprintln!("wide canvas {} {} scale {} view {} {} {} {} zoom {}", cw, ch, wd.s, wd.sv.0, wd.sv.1, wd.sv.2, wd.sv.3, wd.z);
+                    ja1front::elog!("wide canvas {} {} scale {} view {} {} {} {} zoom {}", cw, ch, wd.s, wd.sv.0, wd.sv.1, wd.sv.2, wd.sv.3, wd.z);
                 }
                 let t = self.wide_tex.0;
                 if t.is_null() {
@@ -1347,7 +1347,7 @@ impl Frame {
         // in the 320 x 200 frame (the old 1.13b layout for a moment on a screen switch).
         if CANVAS_PIC.with(|c| c.get()) && ja1front::uirevamp::on()
             && ja1front::uirevamp::Wide::of(self.cv.window().size(), ja1front::uirevamp::picked_scale(), (0, 0)).is_some() {
-            eprintln!("old view on screen");
+            ja1front::elog!("old view on screen");
         }
         if !self.last.is_null() {
             unsafe {
@@ -1421,7 +1421,7 @@ impl Frame {
             return;
         }
         if let Some((w, h)) = shape_fix(size.0, size.1, self.shape.0, self.shape.1) {
-            eprintln!("window shape set {} {}", w, h);
+            ja1front::elog!("window shape set {} {}", w, h);
             self.cv.window_mut().set_size(w, h).ok();
         }
     }
@@ -1544,7 +1544,7 @@ fn shot_path(dir: &std::path::Path, ns: u128, z: Option<&ja1front::tz::Zone>) ->
 fn ask_shot() {
     let dir = shot_dir();
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        return eprintln!("screenshot {}: {}", dir.display(), e);
+        return ja1front::elog!("screenshot {}: {}", dir.display(), e);
     }
     let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let p = shot_path(&dir, ns, ja1front::tz::local());
@@ -1664,9 +1664,9 @@ unsafe fn outside_drop(ev: *mut sys::SDL_Event) -> bool {
     }
     if let Some((_, _, bit)) = at {
         DROPPED.fetch_or(bit, Relaxed);
-        eprintln!("outside press at {},{}", x, y);
+        ja1front::elog!("outside press at {},{}", x, y);
     } else {
-        eprintln!("outside wheel at {},{}", x, y);
+        ja1front::elog!("outside wheel at {},{}", x, y);
     }
     true
 }
@@ -2074,7 +2074,7 @@ pub fn input_on() -> bool {
 pub fn input_start() {
     let path = std::env::var("JA1_INPUT").ok();
     if path.is_some() && !ja1front::dostime::test_clock() {
-        eprintln!("JA1_INPUT needs JA1_TEST_CLOCK=1");
+        ja1front::elog!("JA1_INPUT needs JA1_TEST_CLOCK=1");
         std::process::exit(2);
     }
     if ja1front::dostime::test_clock() {
@@ -2082,14 +2082,14 @@ pub fn input_start() {
     }
     let Some(path) = path else { return };
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-        eprintln!("JA1_INPUT {}: {}", path, e);
+        ja1front::elog!("JA1_INPUT {}: {}", path, e);
         std::process::exit(2)
     });
     let lines = ja1front::testinput::parse(&text).unwrap_or_else(|e| {
-        eprintln!("{}", e);
+        ja1front::elog!("{}", e);
         std::process::exit(2)
     });
-    eprintln!("input lines {} from {}", lines.len(), path);
+    ja1front::elog!("input lines {} from {}", lines.len(), path);
     *INJ.lock().unwrap_or_else(|e| e.into_inner()) = Some(Inj { lines, next: 0, x: 0, y: 0, bits: 0, mods_off: None, held: 0 });
 }
 
@@ -2193,7 +2193,7 @@ impl Frame {
         let (w, h) = self.cv.output_size().unwrap_or((0, 0));
         let px = match self.cv.read_pixels(None, sdl2::pixels::PixelFormatEnum::RGB24) {
             Ok(p) => p,
-            Err(e) => return eprintln!("input wgrab {}: {}", path, e),
+            Err(e) => return ja1front::elog!("input wgrab {}: {}", path, e),
         };
         let write = || -> std::io::Result<()> {
             let f = std::io::BufWriter::new(std::fs::File::create(path)?);
@@ -2203,9 +2203,9 @@ impl Frame {
             enc.write_header().map_err(std::io::Error::other)?.write_image_data(&px).map_err(std::io::Error::other)
         };
         match write() {
-            Ok(()) => eprintln!("input wgrab {} {}x{} at frame {} (line frame {})", path, w, h,
+            Ok(()) => ja1front::elog!("input wgrab {} {}x{} at frame {} (line frame {})", path, w, h,
                 ja1front::testinput::frame_of(ja1front::dostime::test_ms()), frame),
-            Err(e) => eprintln!("input wgrab {}: {}", path, e),
+            Err(e) => ja1front::elog!("input wgrab {}: {}", path, e),
         }
     }
 }
@@ -2327,7 +2327,7 @@ unsafe fn input_act(frame: u64, act: &ja1front::testinput::Act) {
             let cname = std::ffi::CString::new(name.as_str()).unwrap_or_default();
             let sym = sys::SDL_GetKeyFromName(cname.as_ptr());
             if sym == 0 {
-                eprintln!("JA1_INPUT: no key {:?}", name);
+                ja1front::elog!("JA1_INPUT: no key {:?}", name);
                 std::process::exit(2);
             }
             let mut m = 0u16;
@@ -2368,7 +2368,7 @@ unsafe fn input_act(frame: u64, act: &ja1front::testinput::Act) {
             let cname = std::ffi::CString::new(sdl_name).unwrap_or_default();
             let sym = sys::SDL_GetKeyFromName(cname.as_ptr());
             if sym == 0 {
-                eprintln!("JA1_INPUT: no key {:?}", name);
+                ja1front::elog!("JA1_INPUT: no key {:?}", name);
                 std::process::exit(2);
             }
             let m = {
@@ -2383,25 +2383,25 @@ unsafe fn input_act(frame: u64, act: &ja1front::testinput::Act) {
             ev.key = sys::SDL_KeyboardEvent { type_: if down { T::SDL_KEYDOWN } else { T::SDL_KEYUP } as u32, timestamp: ts,
                 windowID: wid, state: down as u8, repeat: 0, padding2: 0, padding3: 0, keysym };
             push(ev);
-            eprintln!("input {} {} at frame {}", if down { "kdown" } else { "kup" }, name, frame);
+            ja1front::elog!("input {} {} at frame {}", if down { "kdown" } else { "kup" }, name, frame);
         }
         Act::Grab(name) => crate::grab_last(name),
         Act::WinSize(ww, wh) => {
             sys::SDL_SetWindowSize(input_window(), *ww as i32, *wh as i32);
-            eprintln!("input wsize {} {} at frame {}", ww, wh, frame);
+            ja1front::elog!("input wsize {} {} at frame {}", ww, wh, frame);
         }
         Act::WinGrab(name) => *WIN_GRAB.lock().unwrap_or_else(|e| e.into_inner()) = Some((name.clone(), frame)),
         Act::Where => {
             let (x, y) = INJ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or((0, 0), |i| (i.x, i.y));
             let (gx, gy) = pixel_of(w as u32, h as u32, x, y);
-            eprintln!("input where at frame {}: window {} {} game {} {}", frame, x, y, gx, gy);
+            ja1front::elog!("input where at frame {}: window {} {} game {} {}", frame, x, y, gx, gy);
         }
         Act::Slide(t) => {
             *SLIDE_TEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(*t);
-            eprintln!("input slide {} at frame {}", t, frame);
+            ja1front::elog!("input slide {} at frame {}", t, frame);
         }
         Act::Quit => {
-            eprintln!("input quit at frame {}", frame);
+            ja1front::elog!("input quit at frame {}", frame);
             std::process::exit(0);
         }
     }

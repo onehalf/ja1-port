@@ -296,7 +296,7 @@ impl MapUi {
         let (before, ms) = (gd.rotated, gd.rotated.map_or(i64::MAX, |t| crate::dostime::now_ms() - t));
         self.guard_pass_at(w, ms)?;
         if before.is_some() && self.guard.as_ref().is_some_and(|g| g.rotated != before) {
-            eprintln!("guard screen water rotates after {} ms", ms);
+            crate::elog!("guard screen water rotates after {} ms", ms);
         }
         Ok(())
     }
@@ -361,7 +361,7 @@ impl MapUi {
         let g = &gd.g;
         let sent = |m: &[i8]| m.iter().map(|&v| v as i32).sum::<i32>();
         if sent(&g.moves_n) < sent(&before.moves_n) {
-            eprintln!("guard screen undo at sector {}", s);
+            crate::elog!("guard screen undo at sector {}", s);
         }
         if g.moves_n != before.moves_n || g.pick_n != before.pick_n || g.here != before.here {
             // The cell of s again (its old picked numbers go), then the picked number on it. An undo also redraws

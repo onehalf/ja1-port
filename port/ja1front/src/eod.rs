@@ -276,11 +276,11 @@ impl EodHost {
                     }
                 }
                 self.open = false;
-                eprintln!("{}", self.summary());
+                crate::elog!("{}", self.summary());
                 // JA1_SPEED_LOG=1 (world_load.md "Game speed"): the sunset's time from the first to the last frame
                 if let Some((a, b)) = self.span.take() {
                     if std::env::var("JA1_SPEED_LOG").is_ok_and(|v| v == "1") {
-                        eprintln!("speed sunset {} ms {} frames", (b - a).as_millis(), self.frames);
+                        crate::elog!("speed sunset {} ms {} frames", (b - a).as_millis(), self.frames);
                     }
                 }
             }

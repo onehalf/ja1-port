@@ -1342,7 +1342,7 @@ pub fn flip(k: usize) -> Option<(usize, bool)> {
     // Insert #14531 item 7: the next value (a 3-value option such as marks_place cycles); "on" = not the first value
     let v = (value_now(o) + 1) % o.values.len();
     let file = crate::config::live::set_value(o.key, v as u8).unwrap_or_else(|e| {
-        eprintln!("help card: {} not written: {}", crate::config::path().display(), e);
+        crate::elog!("help card: {} not written: {}", crate::config::path().display(), e);
         false
     });
     Some((v, file))

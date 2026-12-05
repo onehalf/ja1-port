@@ -581,7 +581,7 @@ mod tests {
         let n: Vec<usize> = GROWS.iter().map(|g| {
             crate::panel::stat_lines(&d.fonts, &[("FROM:", g.to_string(), TIP_HINT)], crate::panel::STAT_RIGHT_TIP).len()
         }).collect();
-        eprintln!("grows lines {n:?}");
+        crate::elog!("grows lines {n:?}");
         assert!(n.iter().all(|&k| k <= 3), "{n:?}");
     }
 

@@ -471,7 +471,13 @@ impl Ai {
         let div = self.s8(DEXTERITY) / 2 * 2 + 100;
         let v = ((self.cdiv(m * 200, div) + 1) / 2) as u8 as i32;
         let v = v.min(m);
-        if v == 0 { 1 } else { v }
+        let v = if v == 0 { 1 } else { v };
+        // Mod merc_perks (Insert #15906 part 1): Wink's pitch from Rank II costs 3 / 4.
+        if crate::perks::pitcher(self.s, self.rd8(0x179)) {
+            let rank = crate::perks::rank_of(self.rd8(0x179), self.rd8(LEVEL));
+            return crate::perks::pitch_ap(self.rd8(f::ITEMS), rank, v);
+        }
+        v
     }
 
     // ================= Throw chance =================
@@ -901,8 +907,8 @@ mod pitcher_rank_tests {
         crate::perks::merc_perks_set(false);
         let off = chance(&mut w);
         crate::perks::start_levels_set(&[]);
-        assert_eq!(by_rank[1] - by_rank[0], 7, "Rank II: + 15 reach = + 7 chance");
+        assert_eq!(by_rank[1] - by_rank[0], 8, "Rank II: + 15 reach = + 8 chance (reach / 2: 22 -> 30)");
         assert_eq!(by_rank[2] - by_rank[0], 15, "Rank III: + 30 reach = + 15 chance");
-        assert_eq!((by_rank[0], off), (49, 12), "Rank I = the old Pitcher rule; mod off = out of reach (chance / 2)");
+        assert_eq!((by_rank[0], off), (56, 12), "Rank I (+ 45: old 49 + 7); mod off = out of reach (chance / 2)");
     }
 }

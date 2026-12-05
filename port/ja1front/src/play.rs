@@ -1172,7 +1172,7 @@ impl PlayHost {
         let mercs = unsafe { std::slice::from_raw_parts((*self.world).soldiers, 8 * 512) };
         self.sound.op(100, &[p as i32, -1, 0, 1, 1], mercs);
         self.sound.op(101, &[0x2B11, 50, 1], mercs);
-        eprintln!("spotted cry profile {} BAD", p);
+        crate::elog!("spotted cry profile {} BAD", p);
     }
 
     /// The voice of a reaction's balloon: NAT quote q (the sector line) or DAY quote q of profile p.
@@ -1352,7 +1352,7 @@ impl PlayHost {
         if self.seen.insert(op) {
             self.order.push(op);
             if self.log {
-                eprintln!("host op {}", op);
+                crate::elog!("host op {}", op);
             }
         }
         // SPEC GAP: "result 0 and no world change" does not say what goes into an op's out buffer; it is not written.
@@ -1377,7 +1377,7 @@ unsafe extern "C" fn cb_random(ctx: *mut c_void, n: i32) -> i32 {
         return r;
     }
     if host.rng_log {
-        eprintln!("rng {:08x} {}", host.rng.seed, n);
+        crate::elog!("rng {:08x} {}", host.rng.seed, n);
     }
     let r = host.rng.random(n);
     // #107 event_log RANDOM (Insert #15332 part 1: an `ev` line): the draw and its result (read only).
@@ -1684,7 +1684,7 @@ pub unsafe fn cursor_back_host(w: *mut Ja1World, h: *const Ja1Host) -> bool {
     std::ptr::write_bytes(w.held, 0, 12);
     w.drop_answer = 0;
     w.cursor_drop = 0;
-    eprintln!("cursor back slot {} {}", w.selected, if ground { "ground".to_string() } else { format!("entry {}", e) });
+    crate::elog!("cursor back slot {} {}", w.selected, if ground { "ground".to_string() } else { format!("entry {}", e) });
     true
 }
 
@@ -1740,7 +1740,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
                 let h = Ja1Host { ctx, random: cb_random, call: cb_call, host_ops: 0 };
                 ja1_merc_quote(w, &h, slot);
             });
-            eprintln!("quote queued {} event {:#X} delay {}", a[0] as u8, a[1] as u8, a[2] as u8 as i8);
+            crate::elog!("quote queued {} event {:#X} delay {}", a[0] as u8, a[1] as u8, a[2] as u8 as i8);
         }
         return 0;
     }
@@ -1812,7 +1812,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             if !host.voice_later {
                 let files = host.sound.files();
                 for l in crate::sound::npc_say(files.as_ref().map(|(i, e)| (i.as_str(), e.as_str())), op, a) {
-                    eprintln!("{}", l);
+                    crate::elog!("{}", l);
                 }
             }
             if op == 317 {
@@ -1828,7 +1828,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         let slot = if args.is_null() || nargs <= 0 { -1 } else { *args };
         let w = host.world;
         let held = if w.is_null() || (*w).held.is_null() { 0 } else { *(*w).held };
-        eprintln!("pick up slot {} cursor {}", slot, held);
+        crate::elog!("pick up slot {} cursor {}", slot, held);
         if held != 0 && (0..8).contains(&slot) {
             host.pick_inv = Some(slot);
             host.pick_info = true;
@@ -1855,7 +1855,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         let now = host.turn_warp.unwrap_or(host.mouse_now);
         let mut saved = crate::pointer::mouse_saved();
         if let Some(p) = crate::pointer::turn_mouse(op, a(0), a(1), now, &mut saved) {
-            eprintln!("turn mouse {} {}", p.0, p.1);
+            crate::elog!("turn mouse {} {}", p.0, p.1);
             host.turn_warp = Some(p);
             // MouseSetPos? 0x6820B also writes the game's place.
             crate::pointer::mouse_poll(p);
@@ -1870,7 +1870,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
                 host.mouse_hold = false;
                 host.turn_back = host.balloon_shown || host.reactions.iter().any(|r| r.balloon.is_some());
                 if host.turn_back {
-                    eprintln!("op 157 behind a balloon");
+                    crate::elog!("op 157 behind a balloon");
                 }
             }
             _ => {}
@@ -1883,7 +1883,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         match op {
             349 => {
                 let slot = a(0);
-                eprintln!("strip open slot {}", slot);
+                crate::elog!("strip open slot {}", slot);
                 if (0..8).contains(&slot) {
                     host.pick_inv = Some(slot);
                 }
@@ -1921,7 +1921,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         if kind == 0 && who.is_some() && crate::question::action_chance_on() {
             let c = ja1logic::ai::ja1_disarm_chance((*w).soldiers.add(slot as usize * 512));
             host.disarm_chance = Some(c);
-            eprintln!("disarm chance {} shown {}", c, c.clamp(0, 100));
+            crate::elog!("disarm chance {} shown {}", c, c.clamp(0, 100));
         }
         let yes = if let Some(y) = host.disarm_answers.pop_front() {
             y
@@ -1930,7 +1930,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         } else {
             false
         };
-        eprintln!("disarm ask {} {} {}", slot, kind, yes as u8);
+        crate::elog!("disarm ask {} {} {}", slot, kind, yes as u8);
         return yes as u32;
     }
     // Op 297 raise_offer (slot, start; strategic.md "Salary raise" step 3): the salary box of SalaryDialog? 0x29074
@@ -1958,7 +1958,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         } else {
             0
         };
-        eprintln!("raise offer {} {} {}", slot, start, r);
+        crate::elog!("raise offer {} {} {}", slot, start, r);
         return r as i32 as u32;
     }
     // Ops 180 hit_location, 182 interrupt_check (shooting.md batch 3) are library ops now (host_ops 0). Ops 181
@@ -1981,7 +1981,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             let all = std::slice::from_raw_parts_mut((*w).soldiers, 48 * 512);
             let (k, c) = (a.first().copied().unwrap_or(0), a.get(1).copied().unwrap_or(0));
             if let Some((fx, rate, vol)) = crate::sound::effect_slot(all, k, c) {
-                eprintln!("merc sound {} {} effect {} rate {}", k, c, fx, rate);
+                crate::elog!("merc sound {} {} effect {} rate {}", k, c, fx, rate);
                 host.sound.op(60, &[fx, rate, vol, 1], &[]);
             }
         }
@@ -2069,7 +2069,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         if (282..=287).contains(&op) {
             let a = if args.is_null() || nargs <= 0 { &[][..] } else { std::slice::from_raw_parts(args, nargs as usize) };
             if let Some(l) = host.xp_op.as_mut().and_then(|f| f(op, a)) {
-                eprintln!("{}", l);
+                crate::elog!("{}", l);
                 host.payroll_lines.push(l);
             }
             return 0;
@@ -2078,7 +2078,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             // strategic.md "The payroll screen": the screen before it is the replay screen at its end.
             let under = host.replay_last.as_ref().map(|(s, _)| s.as_slice()).or(host.replay_start.as_deref());
             if let Some(l) = host.payroll_show.as_mut().and_then(|f| f(under)) {
-                eprintln!("{}", l);
+                crate::elog!("{}", l);
                 host.payroll_lines.push(l);
             }
             return 0;
@@ -2175,7 +2175,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         if op == 317 {
             let q = if !args.is_null() && nargs >= 1 { *args } else { 0 };
             host.brenda.push(q);
-            eprintln!("brenda says quote {}", q);
+            crate::elog!("brenda says quote {}", q);
             return 0;
         }
         if op == 318 {
@@ -2196,7 +2196,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
                 false
             };
             host.corpse_last = Some((cost, can, yes));
-            eprintln!("corpse ask {} {} {}", cost, can as u8, yes as u8);
+            crate::elog!("corpse ask {} {} {}", cost, can as u8, yes as u8);
             return yes as u32;
         }
         // Op 294 corpse_end: the grudges at the end of the corpse export (smoke corpse_grudge reads them).
@@ -2205,7 +2205,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             for p in 0..60usize {
                 let m = *(*w).profiles.add(p * 0x5A + 0x3B);
                 if m < 60 {
-                    eprintln!("corpse grudge {} hates {}", p, m);
+                    crate::elog!("corpse grudge {} hates {}", p, m);
                 }
             }
         }
@@ -2232,7 +2232,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             if !w.is_null() {
                 let h = Ja1Host { ctx, random: cb_random, call: cb_call, host_ops: 0 };
                 let k = ja1_merc_join(w, &h, p);
-                eprintln!("profile {} joins the team in slot {}", p, k);
+                crate::elog!("profile {} joins the team in slot {}", p, k);
                 // Insert #15143 part 2c / #15151 trap 1: the new hire's start-of-day row = its counters after
                 // merc_join's random seed (strategic.md "A merc joins the team" step 7), so the seed is no gain.
                 note_join_row(&*w, k);
@@ -2299,7 +2299,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             if crate::iteminfo::subtitles() && !text.is_empty() {
                 host.status_msg(text.to_string());
             }
-            eprintln!("act extra {} {}", if played { member } else { "-" }, if text.is_empty() { "-" } else { text });
+            crate::elog!("act extra {} {}", if played { member } else { "-" }, if text.is_empty() { "-" } else { text });
         }
         return 0;
     }
@@ -2331,7 +2331,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         let recs = std::slice::from_raw_parts((*w).soldiers, 8 * 512);
         crate::sighting::team_quote(recs, range, |n| cb_random(ctx, n), |k| {
             if host.log {
-                eprintln!("team quote {} {}", k, q);
+                crate::elog!("team quote {} {}", k, q);
             }
             let mut cry = None;
             let m = crate::sighting::merc_message(w, &h, k, q, 0x40, "", &mut host.msg_box, &mut cry);
@@ -2374,7 +2374,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         let host = &mut *(ctx as *mut PlayHost);
         host.wipes.push((op - 164) as u8);
         if host.log {
-            eprintln!("wipe {}", if op == 164 { "close" } else { "open" });
+            crate::elog!("wipe {}", if op == 164 { "close" } else { "open" });
         }
         return 0;
     }
@@ -2386,7 +2386,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         let h = Ja1Host { ctx, random: cb_random, call: cb_call, host_ops: 0 };
         if let Some(r) = crate::sighting::sector_line(host.world, &h, *args, *args.add(1)) {
             if host.log {
-                eprintln!("sector line {} {}", r.slot, r.how);
+                crate::elog!("sector line {} {}", r.slot, r.how);
             }
             host.say(&r);
             host.reactions.push(r);
@@ -2400,7 +2400,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         let host = &*(ctx as *mut PlayHost);
         if !host.world.is_null() && (*host.world).combat != 0 && (*host.world).selected >= 8 && (*host.world).merc_to_show < 8 {
             let slot = (*host.world).merc_to_show;
-            eprintln!("new turn quote {}", slot);
+            crate::elog!("new turn quote {}", slot);
             (*host.world).quote_slot = slot;
             (*host.world).quote_event = 1;
             (*host.world).quote_delay = 0;
@@ -2413,7 +2413,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         // write that the original got at 0x12A17 (live on #31, build/probe/live_turnquote2.py).
         let host = &*(ctx as *mut PlayHost);
         if host.mouse_hold && a[0] < 8 && !host.world.is_null() && std::env::var("JA1_TURN_QUOTE").map_or(false, |v| v != "new") {
-            eprintln!("turn quote {} interrupter {}", a[0], (*host.world).interrupter);
+            crate::elog!("turn quote {} interrupter {}", a[0], (*host.world).interrupter);
             (*host.world).quote_slot = a[0] as u8;
             (*host.world).quote_event = 1;
             (*host.world).quote_delay = 0;
@@ -2437,7 +2437,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             if a[1] == 1 {
                 // effect_pass: the fire of a kind-3 record (DrawProjectilePass? 0x1769B StartTileAnim table 0x9562E).
                 if host.anims.start_table(a[0], FIRE_FRAMES, FIRE_TABLE_COUNT, tiles).is_some() {
-                    eprintln!("fire {}", a[0]);
+                    crate::elog!("fire {}", a[0]);
                 }
             } else {
                 host.anims.start(a[0], a[1], tiles);
@@ -2469,7 +2469,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         let (k, quiet) = (*args as u8 as usize, *args.add(1));
         if !w.is_null() && !(*w).soldiers.is_null() && k < 8 {
             let rec = std::slice::from_raw_parts((*w).soldiers.add(k * 512), 512);
-            eprintln!("death show {} quiet {}", k, quiet);
+            crate::elog!("death show {} quiet {}", k, quiet);
             crate::panel::note_dead_face(k);
             if quiet == 0 {
                 let text = if host.inv.is_null() { dead_text(rec) } else { None };
@@ -2547,7 +2547,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             host.sound.speech_raw(&format!("wp{}", q), 0x2B11, 0x7F, &d);
         }
         if host.log {
-            eprintln!("walter {} {}", q, text);
+            crate::elog!("walter {} {}", q, text);
         }
         if crate::iteminfo::subtitles() && !text.is_empty() {
             host.msg_box = Some((text, ms.max(2000) as u32));
@@ -2572,7 +2572,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             }
             355 => {
                 if host.log {
-                    eprintln!("replay anim {} {} {} {}", arg(0), arg(1), arg(2), arg(3));
+                    crate::elog!("replay anim {} {} {} {}", arg(0), arg(1), arg(2), arg(3));
                 }
                 let r = replay_table(host);
                 match (host.replay_pic.as_mut(), r) {
@@ -2616,8 +2616,8 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         if let Some(ev) = ev {
             if host.log {
                 match &ev {
-                    BattleEv::Sound(n) => eprintln!("battle sound {}", n),
-                    BattleEv::Box(s, e, g, t, k) => eprintln!("battle box {} {} {} {} {}", s, e, g, t, k),
+                    BattleEv::Sound(n) => crate::elog!("battle sound {}", n),
+                    BattleEv::Box(s, e, g, t, k) => crate::elog!("battle box {} {} {} {} {}", s, e, g, t, k),
                     _ => {}
                 }
             }
@@ -2631,7 +2631,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         let host = &mut *(ctx as *mut PlayHost);
         let t = battle_text(*args, *args.add(1));
         if host.log {
-            eprintln!("battle {}", t);
+            crate::elog!("battle {}", t);
         }
         if *args == 0 {
             host.status = Some(t);
@@ -2678,7 +2678,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
                     crate::events::out(&format!("ev msg {}", t));
                     if m == 1 {
                         let l = hears_short(rec, a[2], a[3]);
-                        eprintln!("noise view {}", l);
+                        crate::elog!("noise view {}", l);
                         crate::enter::noise_line(Some(l));
                     }
                 }
@@ -2735,7 +2735,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
     // Debug aid: JA1_ZERO_OPS=1 writes `zero op N` to stderr for each op that gets the generic answer (and a few
     // handled ops that fall through: 194, 197, 203, 213, 217, 219, 326).
     if std::env::var_os("JA1_ZERO_OPS").is_some() {
-        eprintln!("zero op {}", op);
+        crate::elog!("zero op {}", op);
     }
     r
 }
@@ -3005,7 +3005,7 @@ impl<'a> Session<'a> {
             static WAIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(150);
             let left = WAIT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             if left == 1 {
-                eprintln!("mark quote {} marks {}", self.cw.selected, self.cw.marks_n);
+                crate::elog!("mark quote {} marks {}", self.cw.selected, self.cw.marks_n);
                 self.cw.quote_slot = self.cw.selected as u8;
                 self.cw.quote_event = 1;
                 self.cw.quote_delay = 0;
@@ -3052,7 +3052,7 @@ impl<'a> Session<'a> {
         self.cw.fuse_beep = 0;
         // SAFETY: ctx is the PlayHost of this session.
         let host = unsafe { &mut *(self.h.ctx as *mut PlayHost) };
-        eprintln!("fuse beep");
+        crate::elog!("fuse beep");
         host.sound.op(60, &[0x2C, 0x2B11, 0x68, 1], &[]);
     }
 
@@ -3060,7 +3060,7 @@ impl<'a> Session<'a> {
     pub fn click_sound(&mut self) {
         // SAFETY: ctx is the PlayHost of this session.
         let host = unsafe { &mut *(self.h.ctx as *mut PlayHost) };
-        eprintln!("click sound");
+        crate::elog!("click sound");
         host.sound.op(60, &[0, 0x2B11, 6, 1], &[]);
     }
 
@@ -3080,7 +3080,7 @@ impl<'a> Session<'a> {
             (*(self.h.ctx as *mut PlayHost)).story_scene = false;
         }
         self.cw.story_finder = 0x40;
-        eprintln!("story find {} duty7 {} view {} {}", k, self.cw.duty7_merc, self.cw.view_x, self.cw.view_y);
+        crate::elog!("story find {} duty7 {} view {} {}", k, self.cw.duty7_merc, self.cw.view_x, self.cw.view_y);
         Some(self.cw.duty7_merc)
     }
 
@@ -3125,7 +3125,7 @@ impl<'a> Session<'a> {
             (1..FX_ANIM_COUNT).filter_map(|k| effect_hit_due(fx, k, limit)).collect()
         };
         for (t, kind, power) in hits {
-            eprintln!("effect_hit {} {} {}", t, kind, power);
+            crate::elog!("effect_hit {} {} {}", t, kind, power);
         }
         // SAFETY: as in move_order.
         self.bind();
@@ -3584,7 +3584,7 @@ impl<'a> Session<'a> {
         }
         // SAFETY: as in move_order; `bind` set the world and slot < 8.
         let r = unsafe { ja1_act_item(&mut self.cw, &self.h, slot as i32, kind) };
-        eprintln!("ui act item {} merc {} answer {}", kind, slot, r);
+        crate::elog!("ui act item {} merc {} answer {}", kind, slot, r);
         r
     }
 
@@ -3963,9 +3963,9 @@ unsafe fn squad_lost_now(host: *mut PlayHost) {
     let (play, w, cw) = ((*host).squad_play, &mut *(*host).squad_world, (*host).world);
     session_out(&*cw, host, w);
     (*host).squad_play = std::ptr::null_mut();
-    eprintln!("squad lost inside op 188");
+    crate::elog!("squad lost inside op 188");
     if let Err(m) = (*play).squad_lost_move(w) {
-        eprintln!("squad lost: {}", m);
+        crate::elog!("squad lost: {}", m);
     }
     *cw = Ja1World::view(w);
     (*host).stash = std::mem::take(&mut w.stash_records);
@@ -4859,14 +4859,14 @@ impl Play {
         let who = if let Some(k) = self.host.pick_inv.take() {
             let dead = w.soldiers.get(k as usize * crate::soldier::REC + 0x188).copied() == Some(1);
             if self.left || dead {
-                eprintln!("pick up screen skipped: slot {} selected {}", k, w.selected);
+                crate::elog!("pick up screen skipped: slot {} selected {}", k, w.selected);
                 if dead && !self.left {
                     self.cursor_after(w, false, picked);
                 }
                 return None;
             }
             if k != w.selected as i32 {
-                eprintln!("pick up screen for slot {} (selected {})", k, w.selected);
+                crate::elog!("pick up screen for slot {} (selected {})", k, w.selected);
             }
             k as usize
         } else if self.left || !can_open(&w.soldiers, w.selected, w.combat, w.update.screen_drawn) {
@@ -5242,7 +5242,7 @@ impl Play {
                         };
                         let o = s.answer(&mut self.cursor, &mut self.hover, g, wt, a);
                         if right && matches!(wt, crate::cursor::ClickWait::Aim { .. }) {
-                            eprintln!("aim ap {}", self.cursor.ap);
+                            crate::elog!("aim ap {}", self.cursor.ap);
                             // sound.md "Click sound": each right click of the aim (AimLoop 0x1D7F4)
                             s.click_sound();
                         }
@@ -5328,7 +5328,7 @@ impl Play {
                     if !crate::slotmouse::pass_runs(s.w.update.screen_drawn) {
                         continue;
                     }
-                    eprintln!("right hold {}", tile);
+                    crate::elog!("right hold {}", tile);
                     clicked = true;
                     let Some(g) = self.gv_t3.as_deref() else { continue };
                     if self.wait.is_some() {
@@ -5472,7 +5472,7 @@ impl Play {
                         let t = i16::from_le_bytes([s.w.soldiers[k as usize * crate::soldier::REC + 0x114],
                                                     s.w.soldiers[k as usize * crate::soldier::REC + 0x115]]) as i32;
                         let l = format!("centre slot {} tile {} view {} {} -> {} {}", k, t, from.0, from.1, s.cw.view_x, s.cw.view_y);
-                        eprintln!("{}", l);
+                        crate::elog!("{}", l);
                         self.day.lines.push(l);
                     }
                 }
@@ -5480,7 +5480,7 @@ impl Play {
                     let from = (s.cw.view_x, s.cw.view_y);
                     if s.centre_tile(t) {
                         let l = format!("enemy row view tile {} view {} {} -> {} {}", t, from.0, from.1, s.cw.view_x, s.cw.view_y);
-                        eprintln!("{}", l);
+                        crate::elog!("{}", l);
                         self.day.lines.push(l);
                     }
                 }
@@ -5611,7 +5611,7 @@ impl Play {
             drop(s);
             self.host.squad_lost = false;
             if let Err(m) = self.squad_lost_move(w) {
-                eprintln!("squad lost: {}", m);
+                crate::elog!("squad lost: {}", m);
             }
             s = Session::new(w, &mut self.host);
         }
@@ -6314,7 +6314,7 @@ pub fn run_script_part(w: &mut World, play: &mut Play, cmds: &[Cmd], inv: &mut d
         if let Cmd::Seed(n) = c {
             play.host.rng.seed = *n;
             if play.host.rng_log {
-                eprintln!("seedset {:08x}", *n);
+                crate::elog!("seedset {:08x}", *n);
             }
             continue;
         }
@@ -6598,7 +6598,7 @@ pub fn run_script_part(w: &mut World, play: &mut Play, cmds: &[Cmd], inv: &mut d
             }
             Cmd::Hp(k, v) => w.soldiers[*k as usize * 512 + 0x183] = *v as u8,
             Cmd::Poke(k, o, v) => w.soldiers[*k as usize * 512 + *o as usize] = *v as u8,
-            Cmd::Marks(shift) => eprintln!("{}", crate::panel::marks_key(*shift)),
+            Cmd::Marks(shift) => crate::elog!("{}", crate::panel::marks_key(*shift)),
             Cmd::Ping => {
                 // TacticalKeyHandler: any key in the normal view clears the spotted and view tile marks; plain R has
                 // no arm (jump table 0x13328 entry 0x1346C = the tail 0x1409B).
@@ -6607,7 +6607,7 @@ pub fn run_script_part(w: &mut World, play: &mut Play, cmds: &[Cmd], inv: &mut d
                 }
                 let on = crate::cursor::ping_key(w, true);
                 crate::cursor::ping_key(w, false);
-                eprintln!("{}", if on { crate::cursor::ping_report(w) } else { "item ping off".into() });
+                crate::elog!("{}", if on { crate::cursor::ping_report(w) } else { "item ping off".into() });
             }
             Cmd::Stop(k) => {
                 let b = *k as usize * 512;

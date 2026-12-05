@@ -44,7 +44,7 @@ pub fn dir(saves: &Path, name: &str) -> PathBuf {
     let n = match check_name(name) {
         Ok(n) => n,
         Err(e) => {
-            eprintln!("games: game {:?}: {} Plays MAIN.", name, e);
+            crate::elog!("games: game {:?}: {} Plays MAIN.", name, e);
             return saves.to_path_buf();
         }
     };
@@ -56,7 +56,7 @@ pub fn dir(saves: &Path, name: &str) -> PathBuf {
         }
     }
     // No such folder (deleted or never made): MAIN, so the lever never plays an empty path.
-    eprintln!("games: no folder {} in {}. Plays MAIN.", n, saves.display());
+    crate::elog!("games: no folder {} in {}. Plays MAIN.", n, saves.display());
     saves.to_path_buf()
 }
 

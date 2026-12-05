@@ -55,7 +55,7 @@ IGNORE = re.compile(r"^\s*(//|///|//!|\*)|story_finder|story_scene|story_day|sto
                     r"put\(&mut o, 20844|let st = unsafe|let story = |\(\*w\)\.story \}, STORY_LEN, i|"
                     r"\(\*self\.w\)\.story \}, STORY_LEN, k|pub story|story: Vec|story,|wal_story|"
                     r"let p = unsafe \{ \(\*self\.w\)\.story \}|^\s*s\(w, i\) as i8 as i32|"
-                    r"let v = s\(w, i\)\.wrapping_add|^\s*s_put\(w, i, v\);|eprintln!\(\"story find")
+                    r"let v = s\(w, i\)\.wrapping_add|^\s*s_put\(w, i, v\);|(eprintln|elog)!\(\"story find")
 
 
 def consts(text):

@@ -642,7 +642,7 @@ impl<'a> Painter<'a> {
             }
             if w == 0 {
                 // A copy of 0 columns runs 2^32 columns in the original (strategic.md, glyph 0x7F).
-                eprintln!("stop point: the original game crashes here (text glyph of width 0)");
+                crate::elog!("stop point: the original game crashes here (text glyph of width 0)");
             }
             let gx = f.x_of(c as usize) as i32;
             if mode != 300 {

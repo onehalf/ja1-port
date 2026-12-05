@@ -809,7 +809,7 @@ impl Tooltip {
         crate::sound::screen(|s| {
             if s.has_files() {
                 s.sfx(0, 0x2B11, 5, 1);
-                eprintln!("tooltip sound");
+                crate::elog!("tooltip sound");
             }
         });
         p.frame(x0 - 1, y0 - 1, x1, y1, 0xFF);

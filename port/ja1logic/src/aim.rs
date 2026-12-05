@@ -504,7 +504,15 @@ impl Ai {
         // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry (+ 10 for the brother behind in kills).
         c += self.sibling_hit(me);
         // 12.
-        c.clamp(1, 99)
+        let c = c.clamp(1, 99);
+        // Mod merc_perks (Alex 12-04): Biff's Pacifist chance falls with the target's health, to 0 at the health his
+        // hit stops at, so he tags fresh enemies and cannot finish one.
+        if o < NO_SLOT && crate::perks::pacifist(me, self.rd8_of(me, 0x179)) {
+            let t = o as usize;
+            return crate::perks::pacifist_aim(c, self.rd8_of(t, 0x183) as i8 as i32, self.rd8_of(t, 0x184) as i8 as i32,
+                                              crate::perks::pacifist_floor(t));
+        }
+        c
     }
 
     /// Chance to hit step 1 for record me: marksmanship, or its mean with the weapon condition +2 when that is lower.
@@ -731,7 +739,7 @@ impl Ai {
             if o.s8(0x183) < 15 {
                 sure = true;
             }
-            let (height, chance) = if sure {
+            let (mut height, chance) = if sure {
                 (0x1356, 99)
             } else {
                 let c = self.melee_hit_chance(occ as usize, self.rd8(0x1FD)) & 0xFF;
@@ -741,6 +749,10 @@ impl Ai {
             let roll = self.random(100) & 0xFF;
             // Body Slam Part A (Insert #14664): It's empty hand = the Knife at condition 100, no wear roll, the slam.
             let fist = crate::perks::fist_hand(slot as usize, self.rd8(0x179), self.rd8(0), false);
+            // Insert #15906 part 3: from Rank II It's fist hits the head (a sure blow keeps no hit_location).
+            if fist && !sure {
+                height = crate::perks::slam_height(crate::perks::rank_of(self.rd8(0x179), self.rd8(0x192)), height);
+            }
             if roll < chance {
                 let it = if fist { crate::perks::FIST_AS } else { self.rd8(0) };
                 let mut d = s16(self.a_weapon(it, 5) as i32 + self.random(31) - 15);
@@ -751,6 +763,14 @@ impl Ai {
                 d = s16(self.cdiv(if fist { 100 } else { self.s8(2) } * d, 100));
                 if d < 1 {
                     d = 1;
+                }
+                // Insert #15906 part 3: It's fist hits harder the less breath the target has left.
+                if fist {
+                    d = s16(crate::perks::slam_wind(d, o.s8(0x18A)));
+                }
+                // Mod merc_perks (Insert #15906 part 2 rule 1): Raffi's knife with a kit in the other hand hits x 5 / 4.
+                if !fist && crate::perks::knife_med(slot as usize, self.rd8(0x179), it, self.rd8(0x0C)) {
+                    d = crate::perks::knife_med_damage(d);
                 }
                 // The slam reads the posture before TakeDamage starts the hit picture.
                 let stood = o.standing();
@@ -1159,9 +1179,15 @@ mod fist_tests {
 
     /// `blow` with slot 1 at anim `anim` and hp `hp`.
     fn blow_at(p: u8, hand: u8, cond: u8, anim: u8, hp: u8) -> (Vec<(i32, Vec<i32>)>, (u8, u8), u16) {
+        blow_full(p, hand, cond, anim, hp, 0)
+    }
+
+    /// `blow_at` with item `other` in slot 0's other hand (entry 1, +0x0C).
+    fn blow_full(p: u8, hand: u8, cond: u8, anim: u8, hp: u8, other: u8) -> (Vec<(i32, Vec<i32>)>, (u8, u8), u16) {
         let mut sol = vec![0u8; 48 * 0x200];
         sol[0x179] = p;
         sol[0] = hand;
+        sol[0x0C] = other;
         sol[2] = cond;
         sol[0xDC] = 100; // target tile
         sol[0x183] = 60;
@@ -1187,6 +1213,22 @@ mod fist_tests {
 
     fn dmg(log: &[(i32, Vec<i32>)]) -> Option<i32> {
         log.iter().find(|(x, _)| *x == op::TAKE_DAMAGE).map(|(_, a)| a[2])
+    }
+
+    /// Mod merc_perks (Insert #15906 part 2 rule 1): Raffi's knife (blow 55 at condition 100) with a first aid kit
+    /// 0x49 or a medical kit 0x4A in the other hand: 55 x 5 / 4 = 68. No kit, another item, another profile, the mod
+    /// off: 55.
+    #[test]
+    fn knife_surgeon_kit_damage() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let d = |p: u8, other: u8| dmg(&blow_full(p, 0x0F, 100, 4, 60, other).0);
+        let r = crate::perks::RAFFI;
+        crate::perks::merc_perks_set(true);
+        let on = (d(r, 0x49), d(r, 0x4A), d(r, 0), d(r, 0x48), d(r + 1, 0x4A));
+        crate::perks::merc_perks_set(false);
+        let off = d(r, 0x4A);
+        assert_eq!(on, (Some(68), Some(68), Some(55), Some(55), Some(55)));
+        assert_eq!(off, Some(55));
     }
 
     /// Start attack (op 79) of slot 0 (profile `p`, empty hand, +0x1BE = 1) at tile 100: slot 0's +0x1BE after it,
@@ -1232,7 +1274,7 @@ mod fist_tests {
         let other = blow(50, 0, 0);
         crate::perks::merc_perks_set(false);
         let off = blow(crate::perks::IT, 0, 0);
-        assert_eq!(dmg(&fist), Some(58), "fist blow lands");
+        assert_eq!(dmg(&fist), Some(87), "fist blow lands: 58, + 29 winded (the zeroed target has energy 0; Insert #15906 part 3)");
         // MeleeHit? step 4 adds (chance - roll) / 5: the fist's SLAM_HIT gives 15 / 5 = 3 more than the real Knife.
         assert_eq!(dmg(&knife), Some(55), "Knife at condition 100");
         assert!(fist.iter().any(|(x, a)| *x == op::KNOCKDOWN_ANIM && a[0] == 1), "slam knock-down");

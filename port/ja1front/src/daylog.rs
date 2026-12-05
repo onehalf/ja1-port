@@ -196,7 +196,7 @@ pub fn log(day: i32, minute: i32, text: &str) {
             l.push(day, minute, text);
             l.lines.last().map(|x| x.text.clone()).unwrap_or_default()
         });
-        eprintln!("daylog {} {:02}:{:02} {}", day, minute / 60, minute % 60, t);
+        crate::elog!("daylog {} {:02}:{:02} {}", day, minute / 60, minute % 60, t);
     }
 }
 
@@ -368,7 +368,7 @@ pub fn probation_line(fine: i32) -> String {
 /// B = the balance after the pass, `acc` = the accounts) and logs it.
 pub fn probation_watch(day: i32, minute: i32, acc: &[u8]) {
     for (p, f) in ja1logic::perks::probation_take() {
-        eprintln!("probation fine profile {p} amount {f} balance {}", acc32(acc, 0x24));
+        crate::elog!("probation fine profile {p} amount {f} balance {}", acc32(acc, 0x24));
         log(day, minute, &probation_line(f));
     }
 }
@@ -376,7 +376,7 @@ pub fn probation_watch(day: i32, minute: i32, acc: &[u8]) {
 /// Mod joke_traits Prankster (Insert #15515 part 5): the morning's mark (`prank mark profile P`) and its day log line.
 pub fn prank_watch(day: i32, minute: i32, profiles: &[u8]) {
     if let Some(p) = ja1logic::perks::prank_take_new() {
-        eprintln!("prank mark profile {p}");
+        crate::elog!("prank mark profile {p}");
         let b = profiles.get(p as usize * 0x5A..).unwrap_or(&[]);
         let name: String = b.iter().take(15).take_while(|&&c| c != 0).map(|&c| c as char).collect();
         log(day, minute, &prank_line(&name));

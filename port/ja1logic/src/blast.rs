@@ -122,17 +122,12 @@ impl B {
         }
         dmg = dmg.max(0);
         stun = stun.max(0);
-        // Mod merc_perks (#76 Insert #14893 part 1): Kaboom's Blast Proof ranks on gas (fx 6): Rank II halves the gas
-        // stun and damage (before the gas mask cut of steps 6 / 7), Rank III: gas does not touch him (no step 4..9).
-        if fx == 6 {
-            match crate::perks::gas_rank(o as usize, p.rd8(0x179), p.rd8(0x192)) {
-                1 => {}
-                2 => {
-                    dmg /= 2;
-                    stun /= 2;
-                }
-                _ => return,
-            }
+        // Mod merc_perks (#76 Insert #14893 part 1, Alex 2026-12-04): Kaboom's Blast Proof ranks (before the gas mask
+        // cut of steps 6 / 7): Rank I halves a stun grenade's stun, Rank II halves gas and stun grenades, Rank III:
+        // blasts, gas and stun grenades do not touch him (no step 4..9).
+        match crate::perks::blast_rank_cut(o as usize, p.rd8(0x179), p.rd8(0x192), fx, kind, dmg, stun) {
+            Some((d, s)) => (dmg, stun) = (d, s),
+            None => return,
         }
         // 4.
         let blaster = self.w().blaster;

@@ -56,6 +56,13 @@ Raffi is deadly and quiet with a knife in his hand.
 - His knife hit chance uses agility x 3 + dexterity.
 - **Rank II:** + 10 to hit with a knife in his hand.
 - **Rank III:** his steps are 10 points quieter in all.
+- With a knife in his main hand and a first aid kit or medical kit in the other hand, his knife hits do 25 % more
+  damage.
+- With no armour at all (no helmet, no body armour, no Shielded Vest), rough ground costs him the Native price: the
+  extra AP over plain ground is halved (rounded up).
+- With no vest in the vest place (no pocket vest, no Shielded Vest), each swim step costs half the AP (rounded up, at
+  least 1). Body armour and a helmet do not stop this. No other merc swims this fast, but without a vest he has no
+  vest pockets.
 
 ### Bastion (Turtle)
 
@@ -65,7 +72,8 @@ Turtle turns heavy armour into action, and shoots best when he holds his ground.
   and Kevlar vest 13 AP, a full kit 17 AP.
 - **Dug In:** his gun shots cost 1/4 less AP (rounded up) when he did not walk this turn or last turn. Turns,
   posture changes and shots are not walks. A sector entry or the start of a fight counts as a walk.
-- **Rank II:** Dug In shots also get + 10 to hit.
+- **Rank II:** Dug In shots also get + 10 to hit. While he is Dug In with a helmet and body armour both on, each
+  armour piece that a hit reaches stops 5 % more (rounded up).
 - **Rank III:** Dug In needs only "no walk this turn".
 - He keeps Cannot Swim.
 
@@ -79,35 +87,39 @@ Tex is fast with a pistol on a new target.
 
 ### Pacifist (Biff)
 
-Biff shoots well but never kills.
+Biff hits fresh enemies well, but he never kills.
 
-- + 10 to hit.
-- His hits never take a soldier below 1 health, so no death counts as his kill.
+- + 20 to hit an enemy with full health.
+- His chance to hit falls as the enemy loses health. At 15 health it is 0. An enemy at half way between full
+  health and 15 gives him half his chance.
+- His hits never take an enemy below 15 health (the game kills an enemy below 15). They never take a merc below 1.
+  No death counts as his kill.
 - This trait takes the place of his 1.13b trait Quits After a Kill: he never gets a kill, so he never quits.
-- **Rank II:** + 15 to hit. **Rank III:** + 20.
+- **Rank II:** + 25 to hit. **Rank III:** + 30.
 
 ### Blast Proof (Kaboom)
 
 Kaboom shrugs off explosions.
 
 - A blast does 1/10 of its damage to him (rounded down).
-- **Rank I:** stun and gas work on him as in 1.13b.
-- **Rank II:** gas does half its stun and half its damage.
-- **Rank III:** gas does not affect him at all: no stun, no damage, no cough.
+- **Rank I:** a stun grenade takes half the breath. Gas works on him as in 1.13b.
+- **Rank II:** gas and stun grenades do half their stun and half their damage.
+- **Rank III:** blasts, gas and stun grenades do not affect him at all: no damage, no stun, no cough.
 - He keeps Forgetful.
 
 ### Pitcher (Wink)
 
 Wink is the team's throwing arm.
 
-- His throws go 2 squares farther and get + 10 to hit.
+- His throws go 3 squares farther and get + 10 to hit.
 - A thrown item that does not explode hits for 1 to 4 + dexterity / 10.
 - A rock that he throws comes back to his empty hand. His rock aims for the head and knocks the wind out of the
   target (2 x breath loss).
-- He starts with a **baseball**: + 2 damage when he throws it. Any merc can throw a baseball like a rock, and it
-  lands as a baseball. The store does not buy it.
-- **Rank II:** throws go 3 squares farther. His baseballs become **worn baseballs** (+ 2 damage).
-- **Rank III:** throws go 4 squares farther. His baseballs become **spiked baseballs** (+ 4 damage).
+- He starts with a **baseball**: + 4 damage when he throws it. Any merc can throw a baseball like a rock, and it
+  lands as a baseball.
+- **Rank II:** throws go 4 squares farther. A rock or ball throw costs 3/4 of the AP (rounded up), so he can throw
+  twice a turn. A grenade costs the normal AP. His baseballs become **worn baseballs** (+ 4 damage).
+- **Rank III:** throws go 5 squares farther. His baseballs become **spiked baseballs** (+ 12 damage).
 
 The balls change at the morning when his rank goes up, but only the balls in his hands and vest pockets. A ball on
 the ground or with another merc stays as it is.
@@ -130,7 +142,9 @@ It fights with his bare fist, and nothing knocks him down.
 - His empty hand fights as a knife with + 15 to hit. A hit knocks a standing target down and stuns it.
 - Shots and blasts never knock him down, and a blast stuns him half as much.
 - His fist shows in his empty hand box.
-- **Rank II:** + 20 to hit with his fist. **Rank III:** + 25.
+- He hits harder the more winded the target is: up to + 50 % on a target with no breath left.
+- **Rank II:** + 20 to hit with his fist, and his fist aims at the head (a helmet stops it, a bare head takes
+  + 50 %), like Wink's rock. **Rank III:** + 25.
 - He keeps Cannot Swim.
 
 ### Lone Wolf (Wolf, Lynx)
@@ -301,9 +315,10 @@ In 1.13b, after he fires at a target he refuses other orders while that target l
 
 In 1.13b, with no merc within 5 squares, he gets nervous and says so.
 
-- **Rank I:** after 2 turn ends in a row with no merc who can act within 5 squares, he gets + 2 AP a turn, but he
+- **Rank I:** after 2 turn ends in a row with no merc who can act within 5 squares, he gets + 5 AP a turn, but he
   tires 1.5 times as fast while he stays alone. A friend who comes near starts the count again.
-- **Rank II, Steady Alone:** + 2 AP as soon as he is alone, with no extra tiring.
+- **Rank II, Steady Alone:** + 5 AP as soon as he is alone, with no extra tiring.
+- He says his "alone" line (once a day) when the + AP starts, not before.
 - **Rank III, Steady Hands:** also repairs 1.5 times as fast, and a failed lock pick never wears his kit.
 
 ### Native — the native guides Elio, Hamous, Juan, Wahan

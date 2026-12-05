@@ -19,8 +19,8 @@ pub const RELENTLESS_HIT_RANK: [i32; 3] = [0, 5, 10];
 /// Nervous alone (+0x19C = 4, Speck): "alone" = the nearest merc that can act is more than this many tiles away
 /// (the DAY 4 test of ActiveFrame 0x1B9D4, with the fixed_perks count: ai::nearest_merc_mod).
 pub const ALONE_DIST: i32 = 5;
-/// Nervous alone: extra max AP while alone (c14451: +2).
-pub const ALONE_AP: i32 = 2;
+/// Nervous alone: extra max AP while alone (c14451: +2; Alex 2026-12-04: +5, "+2 is hardly anything for him").
+pub const ALONE_AP: i32 = 5;
 /// Nervous alone: the fatigue of each AP spend while alone x 3 / 2 (c14451).
 pub const ALONE_TIRE: (i32, i32) = (3, 2);
 /// Nervous alone (Insert #14657): the bonus comes only after this many turn ends alone in a row.
@@ -125,6 +125,21 @@ pub fn dug_in(slot: usize, profile: u8, level: u8, knife: bool) -> bool {
 
 /// Dug In: the Chance to hit bonus of a Dug In shot by rank I / II / III (Insert #14891).
 pub const DUG_HIT_RANK: [i32; 3] = [0, 10, 10];
+/// Dug In (Alex 2026-12-04): from this rank, while Dug In with a helmet and body armour both on, each armour piece
+/// that a hit reaches absorbs DUG_ARMOUR_PCT % more (rounded up, so any absorb gains at least 1).
+pub const DUG_ARMOUR_RANK: u8 = 2;
+pub const DUG_ARMOUR_PCT: i32 = 5;
+
+/// Dug In armour: the absorb `a` of one armour piece on hit target slot `slot` (profile, level; `full` = helmet and
+/// body armour both worn). Turtle Dug In at DUG_ARMOUR_RANK and up with `full`: a + DUG_ARMOUR_PCT % rounded up.
+/// Else (and mod off): a.
+pub fn dug_armour(a: i32, slot: usize, profile: u8, level: u8, full: bool) -> i32 {
+    if a <= 0 || !full || slot >= 8 || !dug_in(slot, profile, level, false) || rank_of(profile, level) < DUG_ARMOUR_RANK {
+        return a;
+    }
+    find(profile, FOUND_MOD);
+    a + (a * DUG_ARMOUR_PCT + 99) / 100
+}
 
 /// Dug In: the shot cost `b` with the cut.
 pub fn dug_ap(b: i32) -> i32 {
@@ -184,13 +199,21 @@ pub const KNIFE_AP: (i32, i32) = (3, 4);
 /// before TakeDamage (c14451: 30 -> 3). Stun and gas stay retail.
 pub const KABOOM: u8 = 50;
 pub const BLAST_DIV: i32 = 10;
+/// Blast Proof (Alex 2026-12-04): a stun grenade (blast kinds 6 / 7) takes his breath / STUN_NADE_DIV from Rank I.
+pub const STUN_NADE_DIV: i32 = 2;
 
-/// Pacifist (Biff, profile 26; c14285): Chance to hit + 10; the damage of his hit stops at the target's health - 1, and
-/// his hit sets the target's last attacker +0x1DA to 0x40 (no one), so no later death counts as his kill (c14451).
+/// Pacifist (Biff, profile 26; c14285): Chance to hit + 20; the damage of his hit stops at the target's death line
+/// (PACIFIST_ENEMY_FLOOR for an enemy slot, health - 1 for the others), and his hit sets the target's last attacker
+/// +0x1DA to 0x40 (no one), so no later death counts as his kill (c14451). Alex 12-04: the old stop at health - 1
+/// killed every enemy, because 1.13b sets an enemy below 15 health to 0 (take_damage step 7c); and his chance to hit
+/// falls with the target's health above that line, to 0 at the line (pacifist_aim), so he tags fresh enemies.
 pub const BIFF: u8 = 26;
 pub const PACIFIST_HIT: i32 = PACIFIST_HIT_RANK[0];
-/// Pacifist: the hit bonus by rank I / II / III (Insert #14891).
-pub const PACIFIST_HIT_RANK: [i32; 3] = [10, 15, 20];
+/// Pacifist: the hit bonus by rank I / II / III at a target with full health (Insert #14891; raised 12-04 with the
+/// health rule).
+pub const PACIFIST_HIT_RANK: [i32; 3] = [20, 25, 30];
+/// Pacifist: an enemy slot (0x28 and up) dies below this health (1.13b take_damage step 7c), so Biff stops at it.
+pub const PACIFIST_ENEMY_FLOOR: i32 = 15;
 
 /// Quick Draw (Tex, profile 23; c14285): the first pistol shot (items 1..7) of a draw costs DRAW_AP less (at least 1)
 /// and gets Chance to hit + DRAW_HIT (c14451). A draw = a shot at a tile other than the last target +0xD0: the retail
@@ -254,9 +277,15 @@ pub fn draw_hit(rank: u8) -> i32 {
 /// step d); a thrown rock 0x5D comes back to his empty main hand when it lands (shoot.rs rock_lands).
 pub const WINK: u8 = 7;
 pub const PITCH_REACH: i32 = PITCH_REACH_RANK[0];
-/// Pitcher: the extra throw reach by rank I / II / III (Insert #14891: + 2 / + 3 / + 4 tiles of 15 world units).
-pub const PITCH_REACH_RANK: [i32; 3] = [30, 45, 60];
+/// Pitcher: the extra throw reach by rank I / II / III (Insert #15906 part 1: + 3 / + 4 / + 5 tiles of 15 world units;
+/// Insert #14891 had + 2 / + 3 / + 4).
+pub const PITCH_REACH_RANK: [i32; 3] = [45, 60, 75];
 pub const PITCH_HIT: i32 = 10;
+/// Pitcher (Insert #15906 part 1): from rank PITCH_AP_RANK Wink's pitch (a rock or a ball, not a grenade) costs the
+/// 1.13b throw AP x 3 / 4, rounded up, at least 1. Wink (NEWPROF dexterity 68) at levels 2..6 has max AP 17..19 and a
+/// throw AP of 10..11: x 3 / 4 = 8..9, two pitches a turn. Rank I keeps the 1.13b price (one pitch a turn).
+pub const PITCH_AP: (i32, i32) = (3, 4);
+pub const PITCH_AP_RANK: u8 = 2;
 pub const ROCK: u8 = 0x5D;
 /// Pitcher round 2 (Insert #14744, #76): Wink's rock hits at height 5000 (hit_location step 7 = head: helmet absorb if
 /// worn, else damage + 50 % and the wisdom roll) instead of 2500 (torso, body armour), and take_damage step 5 cuts the
@@ -272,13 +301,13 @@ pub const BALL: u8 = 0x88;
 /// own art for it (one past the retail pictures).
 pub const BALL_PIC: u8 = 0x88;
 /// Baseball: damage added to Wink's Pitcher damage when he throws the baseball or the worn baseball.
-pub const BALL_DMG: i32 = 2;
+pub const BALL_DMG: i32 = 4;
 /// Worn baseball (Insert #14893 part 2, look B of #76 c14746): mod item 137 = 0x89; picture / sprite index 137.
 pub const WORN_BALL: u8 = 0x89;
 /// Spiked baseball (Insert #14893 part 2, look S1 of #76 c14890): mod item 138 = 0x8A; picture / sprite index 138.
 pub const SPIKED_BALL: u8 = 0x8A;
 /// Spiked baseball: damage added to Wink's Pitcher damage (instead of BALL_DMG).
-pub const SPIKED_DMG: i32 = 4;
+pub const SPIKED_DMG: i32 = 12;
 /// The three mod balls in item order (each row = the rock row with byte 4 = its own item number).
 pub const BALLS: [u8; 3] = [BALL, WORN_BALL, SPIKED_BALL];
 /// Retail item types (rows of 12 bytes in g_itemTable).
@@ -1386,7 +1415,7 @@ pub fn no_hands(profile: u8) -> bool {
 }
 
 pub const VICKI: u8 = 11;
-/// Competent: the most it adds to the hit chance (= Pacifist Rank III).
+/// Competent: the most it adds to the hit chance (= the old Pacifist Rank III).
 pub const COMPETENT_CAP: i32 = 20;
 
 /// Competent (Insert #15515 part 10, design #109 c15412): the + to hit of merc `profile` at level `level` when `levels`
@@ -1674,7 +1703,8 @@ mod roach_tests {
         sibling_team_set([]);
         assert!(trait_card("Sibling Rivalry").contains("+10 to hit"));
         let card = trait_card("Roachburn Blood");
-        for n in ["x2", "+5 marksmanship", "+3 agility", "+3 dexterity", "+2 health", "x1.75"] {
+        // Insert #15929: plain words; the numbers stay in docs/mods/new_traits.md.
+        for n in ["twice as fast", "marksmanship, agility, dexterity, health", "Pay rises fast"] {
             assert!(card.contains(n), "card text: {} in {:?}", n, card);
         }
         merc_perks_set(false);
@@ -1707,8 +1737,8 @@ mod sam_tests {
         assert_eq!((mentor_points(1, IVAN, 3, Some(4), 4), mentor_points(1, IVAN, 4, Some(4), 4)), (6, 4));
         assert_eq!((mentor_points(2, SAM, 1, Some(4), 4), mentor_points(2, IVAN, 1, None, 4), mentor_points(2, IVAN, 1, Some(4), -3)),
                    (4, 4, -3));
-        assert!(trait_card("Old Hand").contains("x1.5") && trait_card("Old Hand").contains("5/4"));
-        assert!(trait_card("Old Hand").contains("wisdom/2"), "card names Trap sense");
+        assert!(trait_card("Old Hand").contains("1.5 times") && trait_card("Old Hand").contains("Tires faster"));
+        assert!(trait_card("Old Hand").contains("find mines"), "card names Trap sense");
         assert_eq!(trait_names(SAM, 0), vec!["Old Hand"]);
         // Trap sense: wisdom / 2 for Sam without a working detector only; DAY 4 once per sector.
         assert_eq!((trap_sense_chance(SAM, 91, false), trap_sense_chance(SAM, 91, true), trap_sense_chance(GARY, 91, false)),
@@ -1746,11 +1776,11 @@ mod boss_tests {
         assert!(boss_demanding(BOSS) && !boss_demanding(SAM));
         assert_eq!((repair_top(BOSS, 3), repair_top(BOSS, 4), repair_top(BOSS, 5), repair_top(BOSS, 9), repair_top(SAM, 9)),
                    (100, 100, 110, 110, 100));
-        assert!(trait_card_rank("Fix the Unfixable", 1).contains("leaves first") && !trait_card_rank("Fix the Unfixable", 2).contains("110"));
+        assert!(trait_card_rank("Fix the Unfixable", 1).contains("Leaves first") && !trait_card_rank("Fix the Unfixable", 2).contains("110"));
         assert!(trait_card_rank("Fix the Unfixable", 3).contains("110%"));
         assert_eq!((rank_label("Fix the Unfixable", 2), rank_label("Fix the Unfixable", 3)),
                    ("Fix the Unfixable II".to_string(), "Unfixable III".to_string()));
-        assert!(!trait_card_rank("Fix the Unfixable", 1).contains("Jams") && trait_card_rank("Fix the Unfixable", 2).contains("Jams"));
+        assert!(!trait_card_rank("Fix the Unfixable", 1).contains("jams") && trait_card_rank("Fix the Unfixable", 2).contains("His jams clear"));
         assert_eq!(trait_names(BOSS, 0), vec!["Fix the Unfixable"]);
         assert_eq!(short_name("Fix the Unfixable"), "Unfixable");
         merc_perks_set(false);
@@ -1786,11 +1816,11 @@ mod smoke_tests {
         assert_eq!(trait_names(SMOKE, 0), vec!["Smart Charges"]);
         assert_eq!(trait_kind("Smart Charges", 1), Some(TraitKind::Mixed));
         let (c1, c2) = (trait_card_rank("Smart Charges", 1), trait_card_rank("Smart Charges", 2));
-        assert!(c1.contains("under 15") && c1.contains("50%") && c2.contains("never") && c2.contains("100%"), "{c1} / {c2}");
+        assert!(c1.contains("Most failed") && c1.contains("50%") && c2.contains("never") && c2.contains("100%"), "{c1} / {c2}");
         assert_eq!(rank_label("Smart Charges", 3), "Smart Charges III");
         assert!(never_dud(SMOKE) && !never_dud(BOSS) && c1.contains("No duds"));
         assert_eq!((smart_ring(SMOKE, 1), smart_ring(SMOKE, 2), smart_ring(SMOKE, 3), smart_ring(BOSS, 9)), (0, 0, 1, 0));
-        assert!(!c2.contains("ring") && trait_card_rank("Smart Charges", 3).contains("+1 ring"));
+        assert!(!c2.contains("Bigger blasts") && trait_card_rank("Smart Charges", 3).contains("Bigger blasts"));
         // Probation: Smoke's blast hurts a teammate: his salary once per explosion; not himself, not an enemy slot, not
         // another blaster, not with salary 0; a new explosion fines again.
         probation_take();
@@ -1802,7 +1832,7 @@ mod smoke_tests {
         probation_reset();
         assert_eq!(probation_fine(SMOKE, 3, 7, 600), Some(600));
         assert_eq!(probation_take(), vec![(SMOKE, 560), (SMOKE, 600)]);
-        assert!(probation_take().is_empty() && c1.contains("day's pay"));
+        assert!(probation_take().is_empty() && c1.contains("Fined if he hurts a mate"));
         merc_perks_set(false);
         probation_reset();
         assert!(!smart_cancel(SMOKE, 3, 70, 69) && smart_salvage(SMOKE, 3).is_none() && trait_names(SMOKE, 0).is_empty());
@@ -1834,10 +1864,10 @@ mod prank_tests {
         assert_eq!(trait_kind("In and Out", 1), Some(TraitKind::Mixed));
         assert_eq!(rank_label("In and Out", 2), "In and Out II");
         let (c1, c2, c3) = (trait_card_rank("In and Out", 1), trait_card_rank("In and Out", 2), trait_card_rank("In and Out", 3));
-        assert!(c1.starts_with("Lock: no wisdom, no kit wear.") && c2.starts_with("Lock, safe: no wisdom"), "{c1}");
-        assert!(c1.contains("Pick: AP/2 back, +3 AP 2 turns.") && c2.contains("+3 AP +10 hit 2 turns."), "{c2}");
-        assert!(c3.contains("+5 AP +10 hit 3 turns.") && c3.contains("Grab 1 AP, crates x1/2."), "{c3}");
-        assert!(c1.contains("Grab 3 AP, crates x3/4.") && c1.ends_with("Runs at 2 days' pay."));
+        assert!(c1.starts_with("Picks locks well.") && c2.starts_with("Picks locks and safes well."), "{c1}");
+        assert!(c1.contains("AP back and more AP for 2 turns.") && c2.contains("more AP and +10 to hit for 2 turns."), "{c2}");
+        assert!(c3.contains("+10 to hit for 3 turns.") && c3.contains("Fast pick-up."), "{c3}");
+        assert!(c1.contains("Fast pick-up.") && c1.ends_with("May run off with cash.") && c3.ends_with("May run with cash."));
         assert_eq!([2u8, 3, 4, 9].map(|l| in_out_pickup_ap(JIMMY, l)), [3, 2, 1, 1]);
         assert_eq!(in_out_pickup_ap(SMOKE, 4), 4);
         assert_eq!((honest_greed(JIMMY, 3), honest_greed(JIMMY, 1), honest_greed(SMOKE, 3)), (2, 1, 3));
@@ -1876,7 +1906,7 @@ mod prank_tests {
         let (c1, c2, c3) = (trait_card_rank("Triage", 1), trait_card_rank("Triage", 2), trait_card_rank("Triage", 3));
         assert!(c1.contains("-20") && c1.contains("x2") && !c1.contains("2 AP") && !c1.contains("-10"), "{c1}");
         assert!(c2.contains("2 AP") && c2.contains("bleeding") && !c2.contains("-10"), "{c2}");
-        assert!(c3.contains("-10 more") && c3.contains("2 AP"), "{c3}");
+        assert!(c3.contains("He and his patient get -30") && c3.contains("2 AP"), "{c3}");
         assert!([&c1, &c2, &c3].iter().all(|c| c.contains("Won't leave the hurt")));
         merc_perks_set(false);
         start_levels_set(&[]);
@@ -1904,9 +1934,9 @@ mod prank_tests {
         assert_eq!(trait_kind("Brown Noser", 1), Some(TraitKind::Mixed));
         let (c1, c2, c3) = (trait_card_rank("Brown Noser", 1), trait_card_rank("Brown Noser", 2),
                             trait_card_rank("Brown Noser", 3));
-        assert!(c1.contains("x1.25") && !c1.contains("Informers too") && c1.contains("+3 hit") && c1.contains("+12"));
-        assert!(c2.contains("Informers too") && c3.contains("+5 hit") && c3.contains("+20"), "{c3}");
-        assert!([&c1, &c2, &c3].iter().all(|c| c.contains("No DOCTOR or REPAIR")));
+        assert!(c1.contains("pay rises slowly") && !c1.contains("Informers' pay") && c1.contains("+3 to hit") && c1.contains("+12"));
+        assert!(c2.contains("Informers' pay") && c3.contains("+5 to hit") && c3.contains("+20"), "{c3}");
+        assert!([&c1, &c2, &c3].iter().all(|c| c.contains("No doctor or repair duty")));
         assert_eq!(rank_label("Brown Noser", 3), "Brown Noser III");
         merc_perks_set(false);
         assert_eq!((level_rise(BUD, INFORMER, Some(4)), level_rise(BETH, INFORMER, Some(4))), (1.5, 1.5));
@@ -1933,7 +1963,7 @@ mod prank_tests {
         assert_eq!(trait_names(EARS, 1), vec!["Big Ears", "Informer"]);
         assert_eq!(trait_kind("Big Ears", 1), Some(TraitKind::Mixed));
         let (c1, c3) = (trait_card_rank("Big Ears", 1), trait_card_rank("Big Ears", 3));
-        assert!(c1.contains("Hearing +3") && c3.contains("Hearing +7") && c1.contains("75"), "{c1}");
+        assert!(c1.contains("hearing +3") && c3.contains("hearing +7") && c1.contains("75"), "{c1}");
         assert_eq!(rank_label("Big Ears", 3), "Big Ears III");
         merc_perks_set(false);
         assert_eq!((big_ears(EARS, 3), none_top(EARS, 40)), (0, None));
@@ -1965,7 +1995,7 @@ mod prank_tests {
         assert_eq!(trait_names(VICKI, 0), vec!["Competent"]);
         assert_eq!(trait_kind("Competent", 1), Some(TraitKind::Mixed));
         let (c1, c3) = (trait_card_rank("Competent", 1), trait_card_rank("Competent", 3));
-        assert!(c1.contains("+2 hit") && c3.contains("+4 hit") && c1.contains("max +20") && c1.contains("-1"), "{c1}");
+        assert!(c1.contains("+2 to hit") && c3.contains("+4 to hit") && c1.contains("at most +20") && c1.contains("-1"), "{c1}");
         assert_eq!(rank_label("Competent", 2), "Competent II");
         merc_perks_set(false);
         assert_eq!(competent(VICKI, 5, &[5, 5]), 0);
@@ -1989,12 +2019,12 @@ mod prank_tests {
         assert_eq!(trait_names(BETH, 0), vec!["Eager Student"]);
         assert_eq!(trait_kind("Eager Student", 1), Some(TraitKind::Mixed));
         let (c1, c2) = (trait_card_rank("Eager Student", 1), trait_card_rank("Eager Student", 2));
-        assert!(c1.contains("20+") && c1.contains("half a train day") && c1.contains("MED, MRK, DEX"), "{c1}");
-        assert!(c2.contains("a train day") && !c2.contains("half"), "{c2}");
+        assert!(c1.contains("better mate on duty") && c1.contains("half a day of training"), "{c1}");
+        assert!(c2.contains("a day of training") && !c2.contains("half"), "{c2}");
         assert_eq!(rank_label("Eager Student", 2), "Eager Student II");
         let c3 = trait_card_rank("Eager Student", 3);
-        assert!(c1.contains("+10 hit") && c2.contains("+10 hit") && c3.contains("+20 hit"), "{c3}");
-        assert!([&c1, &c2, &c3].iter().all(|c| c.contains("Rest day: gains lost")));
+        assert!(c1.contains("+10 to hit") && c2.contains("+10 to hit") && c3.contains("+20 to hit"), "{c3}");
+        assert!([&c1, &c2, &c3].iter().all(|c| c.contains("Rest days undo her progress")));
         // Benched: REST (duty 1) zeroes AGI..MRK gains; losses, health and level stay; another duty or merc: no change.
         let row0: [i16; 9] = [90, 90, 0, -40, 55, 99, 1, 12, 300];
         let mut r = row0;
@@ -2244,8 +2274,8 @@ mod lazarus_tests {
                     lazarus_aid_scale(0x28, NEEDLE, 9)], [(1, 1), (3, 2), (1, 1), (1, 1)]);
         // card numbers
         assert!(trait_card_rank("Lazarus", 1).contains(&format!("dying {LAZARUS_TURNS} turns")));
-        assert!(trait_card_rank("Lazarus", 1).contains("1 save a day.") && !trait_card_rank("Lazarus", 1).contains("3/2"));
-        assert!(trait_card_rank("Lazarus", 2).contains("3/2 points") && !trait_card_rank("Lazarus", 2).contains("to hit"));
+        assert!(trait_card_rank("Lazarus", 1).contains("1 save a day.") && !trait_card_rank("Lazarus", 1).contains("heals more"));
+        assert!(trait_card_rank("Lazarus", 2).contains("His aid heals more.") && !trait_card_rank("Lazarus", 2).contains("to hit"));
         assert!(trait_card_rank("Lazarus", 3).contains("2 saves a day") && trait_card_rank("Lazarus", 3).ends_with("+15 to hit."));
         lazarus_set(&[]);
         merc_perks_set(false);
@@ -2588,6 +2618,45 @@ pub fn knife_surgeon(slot: usize, profile: u8, item: u8) -> bool {
     on
 }
 
+/// Knife Surgeon (Insert #15906 part 2, rule 1): the knife blow damage x 5 / 4 (truncated) with a first aid kit
+/// (0x49) or a medical kit (0x4A) in the other hand (entry 1) and the knife in the main hand.
+pub const KNIFE_MED_DMG: (i32, i32) = (5, 4);
+
+/// Knife Surgeon rule 1: does merc `slot` (profile `profile`, main hand `hand`, other hand `other`) get KNIFE_MED_DMG?
+pub fn knife_med(slot: usize, profile: u8, hand: u8, other: u8) -> bool {
+    matches!(other, 0x49 | 0x4A) && knife_surgeon(slot, profile, hand)
+}
+
+/// Knife Surgeon rule 1: the blow damage `d` (after the 1.13b floor of 1) with the kit.
+pub fn knife_med_damage(d: i32) -> i32 {
+    d * KNIFE_MED_DMG.0 / KNIFE_MED_DMG.1
+}
+
+/// Knife Surgeon (Insert #15906 part 2, rule 2): Raffi with no armour (`armoured` = strength.rs armour_worn: no
+/// helmet, no body armour, no Shielded Vest) pays the Native price on rough ground (native_extra). Any hand item.
+pub fn bare_surgeon(slot: usize, profile: u8, armoured: bool) -> bool {
+    let on = merc_perks_on() && slot < 8 && profile == RAFFI && !armoured;
+    if on {
+        find(profile, FOUND_MOD);
+    }
+    on
+}
+
+/// Knife Surgeon (Insert #15906 part 2, rule 3 as addendum #15919): Raffi with an empty vest place (entry 6 item
+/// `vest` = 0; a pocket vest 0x32..0x35 or the Shielded Vest 0x31 stops it) pays half the AP of a swim step.
+pub fn swim_surgeon(slot: usize, profile: u8, vest: u8) -> bool {
+    let on = merc_perks_on() && slot < 8 && profile == RAFFI && vest == 0;
+    if on {
+        find(profile, FOUND_MOD);
+    }
+    on
+}
+
+/// Knife Surgeon rule 3: the swim step price `c` halved, rounded up, at least 1.
+pub fn swim_ap(c: i32) -> i32 {
+    ((c + 1) / 2).max(1)
+}
+
 /// Knife Surgeon: the knife blow AP from the retail ShotAP `b` (x 3 / 4 rounded up, at least 1).
 pub fn knife_ap(b: i32) -> i32 {
     ((b * KNIFE_AP.0 + KNIFE_AP.1 - 1) / KNIFE_AP.1).max(1)
@@ -2752,6 +2821,24 @@ pub const SLAM_HIT: i32 = SLAM_HIT_RANK[0];
 /// Body Slam: the bare-hand hit bonus by rank I / II / III (Insert #14891).
 pub const SLAM_HIT_RANK: [i32; 3] = [15, 20, 25];
 pub const SLAM_STUN: (i32, i32) = (1001, 2000);
+/// Body Slam (Insert #15906 part 3): from rank SLAM_HEAD_RANK It's fist hits the head (height PITCH_HEIGHT: helmet
+/// absorb if worn, else damage + 50 %), as Wink's rock; a "sure" blow (no hit_location) stays as it was.
+pub const SLAM_HEAD_RANK: u8 = 2;
+/// Body Slam (Insert #15906 part 3), every rank: the fist damage d gets d x (100 - target energy) / SLAM_WIND_DIV
+/// more (energy +0x18A = 100 - fatigue / 100 before the hit; + 50 % on a target with no breath left).
+pub const SLAM_WIND_DIV: i32 = 200;
+/// Body Slam (Insert #15906 part 3): the hit height of It's fist blow at rank `rank` (`height` = the 1.13b roll,
+/// 2500..4999 = torso): PITCH_HEIGHT (the head) from SLAM_HEAD_RANK. Call only for a fist blow that rolls a height.
+pub fn slam_height(rank: u8, height: i32) -> i32 {
+    if rank >= SLAM_HEAD_RANK { PITCH_HEIGHT } else { height }
+}
+
+/// Body Slam (Insert #15906 part 3): fist damage `d` against a target with energy `energy` (0..100, before the hit):
+/// d + d x (100 - energy) / SLAM_WIND_DIV. Call only for a fist blow.
+pub fn slam_wind(d: i32, energy: i32) -> i32 {
+    d + d * (100 - energy.clamp(0, 100)) / SLAM_WIND_DIV
+}
+
 /// The Knife (item type 0x0F; JA.EXE item names 0x96BD0) that It's empty hand counts as.
 pub const FIST_AS: u8 = 0x0F;
 
@@ -2791,6 +2878,27 @@ pub fn gas_rank(slot: usize, profile: u8, level: u8) -> u8 {
     }
 }
 
+/// Blast Proof by rank (Alex 2026-12-04) on blast `kind` with effect `fx` (4 = blast, 6 = gas / stun) at soldier `slot`
+/// with profile `profile` and level `level`: the (damage, stun) he takes, or None = no effect at all (BlastTile
+/// returns before step 4: no practice, turn, damage, wear, stun or hit reaction). Rank I: a stun grenade (kinds 6 / 7)
+/// takes half the breath. Rank II: gas and stun grenades (fx 6) do half their stun and damage (Insert #14893 part 1).
+/// Rank III: blasts (fx 4) and fx 6 do nothing. The fx 4 damage / BLAST_DIV of Ranks I / II stays in blast_proof.
+/// Another soldier, other kinds or the mod off: (dmg, stun).
+pub fn blast_rank_cut(slot: usize, profile: u8, level: u8, fx: u8, kind: u32, dmg: i32, stun: i32) -> Option<(i32, i32)> {
+    if !(fx == 4 || fx == 6) || !(merc_perks_on() && slot < 8 && profile == KABOOM) {
+        return Some((dmg, stun));
+    }
+    match (gas_rank(slot, profile, level), fx) {
+        (r, _) if r >= 3 => None,
+        (2, 6) => Some((dmg / 2, stun / 2)),
+        (1, 6) if kind == 6 || kind == 7 => {
+            find(profile, FOUND_MOD);
+            Some((dmg, stun / STUN_NADE_DIV))
+        }
+        _ => Some((dmg, stun)),
+    }
+}
+
 #[cfg(test)]
 mod blast_proof_tests {
     use super::*;
@@ -2805,6 +2913,30 @@ mod blast_proof_tests {
         let off = blast_proof(0, KABOOM, 30);
         assert_eq!((got, off), ((3, 0, 30, 30), 30));
     }
+
+    /// Alex 2026-12-04: Rank I halves a stun grenade's stun (kinds 6 / 7, not tear gas 4 or mustard 8); Rank II halves
+    /// every fx 6; Rank III: no blast (fx 4) or fx 6 effect; another merc, slot 8 or the mod off: unchanged.
+    #[test]
+    fn blast_rank_cut_by_rank() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        merc_perks_set(true);
+        let mut edt = vec![0u8; (KABOOM as usize + 1) * 0x5A];
+        edt[KABOOM as usize * 0x5A + 0x44] = 1;
+        start_levels_set(&edt);
+        let lvl = |r: u8| (1..=10u8).find(|&l| rank_of(KABOOM, l) == r).expect("rank level");
+        let (l1, l2, l3) = (lvl(1), lvl(2), lvl(3));
+        let c = |l, fx, k| blast_rank_cut(0, KABOOM, l, fx, k, 30, 6000);
+        assert_eq!((c(l1, 6, 6), c(l1, 6, 7), c(l1, 6, 4), c(l1, 6, 8), c(l1, 4, 2)),
+                   (Some((30, 3000)), Some((30, 3000)), Some((30, 6000)), Some((30, 6000)), Some((30, 6000))));
+        assert_eq!((c(l2, 6, 6), c(l2, 6, 8), c(l2, 4, 3)), (Some((15, 3000)), Some((15, 3000)), Some((30, 6000))));
+        assert_eq!((c(l3, 4, 2), c(l3, 4, 3), c(l3, 6, 6), c(l3, 6, 8)), (None, None, None, None));
+        assert_eq!((blast_rank_cut(8, KABOOM, l3, 4, 2, 30, 0), blast_rank_cut(0, KABOOM + 1, l3, 6, 6, 30, 6000)),
+                   (Some((30, 0)), Some((30, 6000))));
+        merc_perks_set(false);
+        assert_eq!(c(l3, 4, 2), Some((30, 6000)));
+        start_levels_set(&[]);
+        found_clear();
+    }
 }
 
 /// Pacifist (Insert #14316 slice 6): is attacker record `a` (slot) with profile `profile` Biff?
@@ -2816,9 +2948,23 @@ pub fn pacifist(a: usize, profile: u8) -> bool {
     on
 }
 
-/// Pacifist: the damage `d` of Biff's hit on a target with health `hp` (at most hp - 1, at least 0).
-pub fn pacifist_damage(d: i32, hp: i32) -> i32 {
-    d.min(hp - 1).max(0)
+/// Pacifist: the lowest health Biff's hit leaves on target slot `slot` (an enemy slot dies below 15, others at 0).
+pub fn pacifist_floor(slot: usize) -> i32 {
+    if slot >= 0x28 { PACIFIST_ENEMY_FLOOR } else { 1 }
+}
+
+/// Pacifist: the damage `d` of Biff's hit on a target with health `hp` (at most hp - floor, at least 0).
+pub fn pacifist_damage(d: i32, hp: i32, floor: i32) -> i32 {
+    d.min(hp - floor).max(0)
+}
+
+/// Pacifist: Biff's chance to hit `c` at a target with health `hp` of `max`: c x (hp - floor) / (max - floor), rounded
+/// down; 0 at or below the floor (he cannot hurt it any more), c at full health.
+pub fn pacifist_aim(c: i32, hp: i32, max: i32, floor: i32) -> i32 {
+    if hp <= floor || max <= floor {
+        return 0;
+    }
+    c * (hp.min(max) - floor) / (max - floor)
 }
 
 #[cfg(test)]
@@ -2832,7 +2978,13 @@ mod pacifist_tests {
         let on = (pacifist(3, BIFF), pacifist(3, 28), pacifist(8, BIFF));
         merc_perks_set(false);
         assert_eq!((on, pacifist(3, BIFF)), ((true, false, false), false));
-        assert_eq!((pacifist_damage(30, 50), pacifist_damage(30, 20), pacifist_damage(5, 1), pacifist_damage(5, 0)), (30, 19, 0, 0));
+        assert_eq!((pacifist_damage(30, 50, 1), pacifist_damage(30, 20, 1), pacifist_damage(5, 1, 1), pacifist_damage(5, 0, 1)), (30, 19, 0, 0));
+        // An enemy slot stops at 15: 1.13b sets an enemy below 15 to 0, so health - 1 was a kill.
+        assert_eq!((pacifist_floor(7), pacifist_floor(0x27), pacifist_floor(0x28), pacifist_floor(0x2F)), (1, 1, 15, 15));
+        assert_eq!((pacifist_damage(30, 40, 15), pacifist_damage(30, 15, 15), pacifist_damage(5, 50, 15)), (25, 0, 5));
+        // The chance falls with the target's health: full, half way, at the line, a weak enemy, health over max.
+        assert_eq!((pacifist_aim(80, 45, 45, 15), pacifist_aim(80, 30, 45, 15), pacifist_aim(80, 15, 45, 15),
+                    pacifist_aim(80, 14, 14, 15), pacifist_aim(80, 50, 45, 15)), (80, 40, 0, 0, 80));
     }
 }
 
@@ -2889,6 +3041,16 @@ pub fn pitch_damage_of(thrown: u8, dexterity: i32) -> i32 {
         SPIKED_BALL if merc_perks_on() => SPIKED_DMG,
         BALL | WORN_BALL if merc_perks_on() => BALL_DMG,
         _ => 0,
+    }
+}
+
+/// Pitcher: the AP of a throw of item `thrown` that costs `ap` in 1.13b, by Wink at rank `rank` (a pitch = the rock or
+/// a ball; PITCH_AP from PITCH_AP_RANK). Call only for Wink (pitcher true).
+pub fn pitch_ap(thrown: u8, rank: u8, ap: i32) -> i32 {
+    if rank >= PITCH_AP_RANK && (thrown == ROCK || BALLS.contains(&thrown)) {
+        ((ap * PITCH_AP.0 + PITCH_AP.1 - 1) / PITCH_AP.1).max(1)
+    } else {
+        ap
     }
 }
 
@@ -3258,33 +3420,43 @@ pub fn trait_card_rank(name: &str, rank: u8) -> String {
     let dug_hit = by_rank(&DUG_HIT_RANK, rank);
     match name {
         // Insert #14784 (#76 c14782): short cards, one "+N to hit" form; the full rules live in NEW_TRAITS.md.
-        "Knife Surgeon" => format!("Knife in hand: stabs and walks cost {}/{} less AP, walks are {}quieter, and agility \
-                                    helps him hit{}.", KNIFE_AP.1 - KNIFE_AP.0, KNIFE_AP.1,
-                                   if rank >= 3 { "much " } else { "" },
-                                   if knife_hit > 0 { format!(", +{knife_hit} to hit") } else { String::new() }),
-        "Bastion" => format!("Armor gives him AP: up to +{}. Shots cost {}/{} less AP{} if he did not walk this turn{}.",
-            1 + isqrt(95 * BASTION_CURVE.0 / BASTION_CURVE.1), DUG_IN_AP.1 - DUG_IN_AP.0, DUG_IN_AP.1,
-            if dug_hit > 0 { format!(" and get +{dug_hit} to hit") } else { String::new() },
-            if rank >= 3 { "" } else { " or last turn" }),
+        // Insert #15906 part 2: three more rules; the tip holds 7 lines of 21 letters, so the card is short (the
+        // full rules: docs/mods/new_traits.md).
+        // Insert #15929 (#76 c15928): plain-word cards, 1 to 3 main rules; numbers only where the rank changes them.
+        "Knife Surgeon" => format!("Knife: cheap stabs and steps, {}quiet{}. Plus a kit: +{}% damage. Light gear: fast \
+                                    in water{} brush.", if rank >= 3 { "very " } else { "" },
+                                   if knife_hit > 0 { format!(", +{knife_hit} to hit") } else { String::new() },
+                                   100 * (KNIFE_MED_DMG.0 - KNIFE_MED_DMG.1) / KNIFE_MED_DMG.1,
+                                   if rank >= 3 { "," } else { " and" }),
+        // Alex 2026-12-04: the Dug In armour line from DUG_ARMOUR_RANK.
+        // (Card order "If ...: shots ..." so that Rank II fits the 7 card lines.)
+        "Bastion" => format!("Armor gives him AP, up to +{}. No walk this turn{}: shots cost {}/{} less AP{}{}.",
+            1 + isqrt(95 * BASTION_CURVE.0 / BASTION_CURVE.1),
+            if rank >= 3 { "" } else { " or last" }, DUG_IN_AP.1 - DUG_IN_AP.0, DUG_IN_AP.1,
+            if dug_hit > 0 { format!(", +{dug_hit} to hit") } else { String::new() },
+            if rank >= DUG_ARMOUR_RANK { ", armor stops more" } else { "" }),
         "Quick Draw" => format!("First pistol shot at a new target: {} AP less, +{} to hit.", DRAW_AP, draw_hit(rank)),
-        "Pacifist" => format!("+{} to hit, but his hits never kill.", by_rank(&PACIFIST_HIT_RANK, rank)),
+        "Pacifist" => format!("+{} to hit a healthy enemy, less as it weakens; his hits never kill.", by_rank(&PACIFIST_HIT_RANK, rank)),
         // Insert #14893 part 1: gas by rank.
-        "Blast Proof" => format!("Blasts do 1/{} damage to him{}.", BLAST_DIV, match rank {
-            1 => "",
-            2 => ", and gas half its stun and damage",
-            _ => ", and gas does not affect him",
-        }),
+        // Alex 2026-12-04: stun grenades at Rank I, blasts too at Rank III.
+        "Blast Proof" => match rank {
+            1 => format!("Blasts do 1/{BLAST_DIV} damage to him. Stun grenades take 1/{STUN_NADE_DIV} the breath."),
+            2 => format!("Blasts do 1/{BLAST_DIV} damage to him. Gas and stun grenades do half."),
+            _ => "Blasts, gas and stun grenades do not affect him.".to_string(),
+        },
         // Insert #14788: the baseball line.
         // Insert #14893 part 2: the ball by rank (worn at II, spiked at III).
-        "Pitcher" => format!("Throws {} squares farther, +{} to hit. His rock hits the head, knocks the wind out and \
-                              comes back to him. {}: +{} damage.", pitch_reach(rank) / 15, PITCH_HIT,
+        "Pitcher" => format!("Throws {} squares farther, +{} to hit{}. His rock hits the head and comes back. \
+                              {}: +{} damage.", pitch_reach(rank) / 15, PITCH_HIT,
+                             if rank >= PITCH_AP_RANK { ", 2 throws a turn" } else { "" },
                              ["Baseball", "Worn ball", "Spiked ball"][rank as usize - 1],
                              if rank >= 3 { SPIKED_DMG } else { BALL_DMG }),
-        "Body Slam" => format!("Bare hand fights as a knife, +{} to hit, and knocks targets down. Shots and blasts never \
-                                knock him down.", by_rank(&SLAM_HIT_RANK, rank)),
-        "Lone Wolf" => format!("Alone (no merc within {LONE_DIST} squares): +{} to hit and quieter steps. A merc within \
-                                {CROWD_DIST} squares: -{CROWD_HIT} to hit.", by_rank(&LONE_HIT_RANK, rank)),
-        "Lab Rat" => format!("1 morning in {}, one stat goes up or down {} to {} for the day: up {} times in 10.",
+        "Body Slam" => format!("His fist hits like a knife{}, +{} to hit. Knocks down, hits winded ones harder. \
+                                Never knocked down.", if rank >= SLAM_HEAD_RANK { " at the head" } else { "" },
+                               by_rank(&SLAM_HIT_RANK, rank)),
+        "Lone Wolf" => format!("No merc within {LONE_DIST} squares: +{} to hit, quiet steps. A merc within {CROWD_DIST} \
+                                squares: -{CROWD_HIT} to hit.", by_rank(&LONE_HIT_RANK, rank)),
+        "Lab Rat" => format!("1 morning in {}, one stat moves {} to {} points for the day: up {} times in 10.",
                              LAB_ODDS, LAB_MIN, LAB_MIN + LAB_SPAN as i32 - 1, by_rank(&LAB_BONUS_RANK, rank) / 10),
         "Relentless" => format!("Stays on his last target while it lives. Shots at it cost {} AP less{}.",
                                 RELENTLESS_SHOT_CUT, match by_rank(&RELENTLESS_HIT_RANK, rank) {
@@ -3306,66 +3478,65 @@ pub fn trait_card_rank(name: &str, rank: u8) -> String {
         // Insert #15515 part 1 (design #76 c15356).
         "Lazarus" => {
             let n = by_rank(&LAZARUS_SAVES_RANK, rank);
-            format!("A merc at 0 health in his sector lies dying {} turns; first aid saves him. {} save{} a day.{}{}", LAZARUS_TURNS, n, if n == 1 { "" } else { "s" },
-                    if rank >= LAZARUS_AID_RANK { format!(" His aid: {}/{} points.", LAZARUS_AID.0, LAZARUS_AID.1) } else { String::new() },
+            format!("A mate who drops in his sector lies dying {} turns. First aid saves him. {} save{} a day.{}{}",
+                    LAZARUS_TURNS, n, if n == 1 { "" } else { "s" },
+                    if rank >= LAZARUS_AID_RANK { " His aid heals more." } else { "" },
                     match by_rank(&LAZARUS_HIT_RANK, rank) { 0 => String::new(), h => format!(" +{h} to hit.") })
         }
         "Evil Eye" => format!("Enemies get -{EVIL_EYE_HIT} to hit him."),
         "Prankster" => format!("1 morning in {PRANK_ODDS} a teammate's first throw lands {PRANK_SHORT} squares short."),
-        "Old Hand" => format!("Lower mercs in his sector get level points x1.5. Senses mines next to him (wisdom/2 %). \
-                               Steps and actions cost 5/4 breath."),
+        "Old Hand" => "Lower mercs near him get 1.5 times the level points. Can find mines next to him. Tires \
+                       faster.".into(),
         // Insert #15515 part 4 (design #109 c15387): Rank I, II and III.
-        "Fix the Unfixable" => format!("Repair duty also fixes team gear; his kit never wears. Short of pay, he leaves \
-                                        first.{}{}",
-                                       if rank >= BOSS_UNJAM_RANK { " Jams clear at once." } else { "" },
-                                       if rank >= BOSS_TOP_RANK { format!(" Repairs to {BOSS_TOP}%.") } else { String::new() }),
+        "Fix the Unfixable" if rank >= BOSS_TOP_RANK => format!("Repairs the team's gear too, up to {BOSS_TOP}%. \
+                                        Kit never wears out. Jams clear at once. Leaves first if pay is short."),
+        "Fix the Unfixable" => format!("Repair duty fixes the team's gear too. His kit never wears out.{} Leaves first if \
+                                        pay is short.", if rank >= BOSS_UNJAM_RANK { " His jams clear at once." } else { "" }),
         // Insert #15515 part 5 (design #109 c15389): the disarm rules, Never dud, Probation, Rank III ring.
-        "Smart Charges" => format!("{} Disarmed charges: {}%. No duds. Teammate hurt: day's pay fine.{}",
-                                   if rank >= SMART_SAFE_RANK { "Failed disarms never blow.".to_string() } else {
-                                       format!("Disarms failed by under {SMART_MARGIN} do not blow.") },
+        "Smart Charges" => format!("{} Disarmed charges come back at {}%.{} No duds. Fined if he hurts a mate.",
+                                   if rank >= SMART_SAFE_RANK { "Failed disarms never blow." } else {
+                                       "Most failed disarms do not blow." },
                                    by_rank(&SMART_SALVAGE, rank),
-                                   if rank >= SMART_RING_RANK { " Blasts +1 ring." } else { "" }),
+                                   if rank >= SMART_RING_RANK { " Bigger blasts." } else { "" }),
         // Insert #15515 part 6 (design #109 c15393): lock skill, kit wear, Rank II safe, AP back + buff, pick-up, crates.
         "In and Out" => {
-            // Card limit 7 lines at Rank III: "no wisdom" = the lock skill drops the 1.13b wisdom factor (mech x dex /
-            // 100 + level x 5); "Pick:" = a picked lock (once per door a day).
-            let (a, b) = IN_OUT_CRATE[(rank - 1) as usize];
             let hit = by_rank(&IN_OUT_BUFF_HIT, rank);
-            format!("{}: no wisdom, no kit wear. Pick: AP/2 back, +{} AP{} {} turns. Grab {} AP, crates x{}/{}. Runs at \
-                     {HONEST_GREED} days' pay.", if rank >= IN_OUT_SAFE_RANK { "Lock, safe" } else { "Lock" },
-                    by_rank(&IN_OUT_BUFF_AP, rank), if hit > 0 { format!(" +{hit} hit") } else { String::new() },
-                    by_rank(&IN_OUT_BUFF_TURNS, rank), by_rank(&IN_OUT_PICKUP, rank), a, b)
+            format!("Picks locks{} well. A picked lock gives AP back{} more AP{} for {} turns. Fast pick-up. May run {}with \
+                     cash.", if rank >= IN_OUT_SAFE_RANK { " and safes" } else { "" },
+                    if hit > 0 { "," } else { " and" },
+                    if hit > 0 { format!(" and +{hit} to hit") } else { String::new() },
+                    by_rank(&IN_OUT_BUFF_TURNS, rank), if rank >= IN_OUT_SAFE_RANK { "" } else { "off " })
         }
         // Insert #15515 part 7 (design #109 c15406): patient cover, Rank II start + bleeding, Rank III, Improving Shot.
         // Insert #15515 part 9 (design #109 c15411): Loyal Pay, Inside Track, Teacher's Pets, Not With My Hands.
-        "Brown Noser" => format!("Level pay x{LOYAL_RISE}{}. +{} hit per Informer on the team (max +{}). No \
-                                  DOCTOR or REPAIR duty.",
-                                 if rank >= PETS_RANK { ", Informers too" } else { "" },
+        "Brown Noser" => format!("{} rise{} slowly. +{} to hit for each Informer near him, at most +{}. No doctor or \
+                                  repair duty.",
+                                 if rank >= PETS_RANK { "His pay and Informers' pay" } else { "His pay" },
+                                 if rank >= PETS_RANK { "" } else { "s" },
                                  by_rank(&TRACK_HIT, rank), by_rank(&TRACK_CAP, rank)),
         // Insert #15515 part 10 (design #109 c15412): Competent.
-        "Competent" => format!("+{} hit per average team level, -1 per level 1 mate (max +{COMPETENT_CAP}).",
-                               rank as i32 + 1),
+        "Competent" => format!("+{} to hit for each average team level, -1 for each level 1 mate, at most \
+                                +{COMPETENT_CAP}.", rank as i32 + 1),
         // Insert #15515 part 11 (design #109 c15413): hearing bonus, Master of None.
-        "Big Ears" => format!("Hearing +{}: hears noises from farther away. Practice stops at {NONE_TOP} in every stat.",
+        "Big Ears" => format!("Hears noises from farther away (hearing +{}). His stats stop growing at {NONE_TOP}.",
                               by_rank(&BIG_EARS, rank)),
         // Insert #15515 part 8 (design #109 c15408): Watch and Learn.
-        "Eager Student" => format!("Duty day with a mate {WATCH_GAP}+ better: {}a train day in MED, MRK, DEX. +{} hit \
-                                    on a mate's target. Rest day: gains lost.",
+        "Eager Student" => format!("Learns {}a day of training from a better mate on duty. +{} to hit a mate's \
+                                    target. Rest days undo her progress.",
                                    if rank >= WATCH_FULL_RANK { "" } else { "half " },
                                    by_rank(&FOLLOW_HIT, rank)),
-        "Triage" => format!("Bandage: patient {TRIAGE_COVER} to be hit{}.{} Shot practice x2.",
-                            if rank >= TRIAGE_EXTRA_RANK { format!(", both {TRIAGE_EXTRA} more") } else { String::new() },
-                            if rank >= TRIAGE_FAST_RANK { format!(" Aid: {TRIAGE_START_AP} AP to start, stops bleeding.") }
-                            else { String::new() }) + " Won't leave the hurt.",
+        "Triage" => format!("{} -{} to be hit.{} Shot practice x2. Won't leave the hurt.",
+                            if rank >= TRIAGE_EXTRA_RANK { "He and his patient get" } else { "His patient gets" },
+                            -(TRIAGE_COVER + if rank >= TRIAGE_EXTRA_RANK { TRIAGE_EXTRA } else { 0 }),
+                            if rank >= TRIAGE_FAST_RANK { format!(" First aid starts for {TRIAGE_START_AP} AP, stops \
+                                                                  bleeding.") } else { String::new() }),
         "Sibling Rivalry" => format!("+{SIBLING_HIT} to hit while behind his brother in kills. The two never quarrel."),
-        "Roachburn Blood" => format!("Level points x{}. Each level: +{} marksmanship, +{} agility, +{} dexterity, \
-                                      +{} health; pay x{}.",
-                                     ROACH_POINTS.0 / ROACH_POINTS.1, ROACH_TRAIN[3].1, ROACH_TRAIN[1].1,
-                                     ROACH_TRAIN[2].1, ROACH_TRAIN[0].1, ROACH_SALARY),
+        "Roachburn Blood" => "Gains levels twice as fast. Each level adds marksmanship, agility, dexterity, \
+                              health. Pay rises fast.".into(),
         "Over-Enthusiastic" => "Stays on his last target while it lives.".into(),
-        "Nervous Alone" if rank >= HANDS_RANK => format!("Alone (no merc within {} squares): +{} AP a turn. Repairs go \
-                                                         {}/{} as fast, and a failed lock pick never wears his kit.",
-                                                        ALONE_DIST, ALONE_AP, HANDS_REPAIR.0, HANDS_REPAIR.1),
+        "Nervous Alone" if rank >= HANDS_RANK => format!("No merc within {} squares: +{} AP a turn. Repairs {} times \
+                                                         as fast. Failed picks never wear his kit.", ALONE_DIST,
+                                                        ALONE_AP, HANDS_REPAIR.0 as f64 / HANDS_REPAIR.1 as f64),
         "Nervous Alone" if rank >= STEADY_RANK => format!("Alone (no merc within {} squares): +{} AP a turn.",
                                                           ALONE_DIST, ALONE_AP),
         "Nervous Alone" => format!("Alone {} turns (no merc within {} squares): +{} AP a turn, but he tires faster.",
@@ -3433,6 +3604,30 @@ mod dug_in_tests {
         dug_turn_end();
         assert_eq!(dug_bytes(), [0; 8], "mod off: no change");
         dug_set(&[]);
+    }
+
+    /// Alex 2026-12-04: Dug In Rank II and up with helmet and body armour on: absorb + 5 % rounded up; Rank I, not
+    /// Dug In, not full, another merc, an absorb of 0 or the mod off: unchanged.
+    #[test]
+    fn dug_armour_rule() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        merc_perks_set(true);
+        let mut edt = vec![0u8; 64 * 0x5A];
+        edt[TURTLE as usize * 0x5A + 0x44] = 2;
+        start_levels_set(&edt);
+        dug_set(&[0; 8]);
+        let got = [dug_armour(20, 1, TURTLE, 3, true), dug_armour(10, 1, TURTLE, 4, true), dug_armour(40, 1, TURTLE, 3, true),
+                   dug_armour(20, 1, TURTLE, 2, true), dug_armour(20, 1, TURTLE, 3, false), dug_armour(20, 1, TURTLE - 1, 3, true),
+                   dug_armour(0, 1, TURTLE, 3, true), dug_armour(20, 8, TURTLE, 3, true)];
+        assert_eq!(got, [21, 11, 42, 20, 20, 20, 0, 20]);
+        dug_step(1);
+        assert_eq!(dug_armour(20, 1, TURTLE, 3, true), 20, "walked this turn: not Dug In");
+        merc_perks_set(false);
+        dug_set(&[0; 8]);
+        assert_eq!(dug_armour(20, 1, TURTLE, 3, true), 20, "mod off");
+        start_levels_set(&[]);
+        dug_set(&[]);
+        found_clear();
     }
 }
 
@@ -3854,6 +4049,32 @@ mod edge_tests {
 mod ball_tests {
     use super::*;
 
+    /// Insert #15906 part 3: It's fist hits the head from Rank II (Rank I keeps the 1.13b torso roll) and gets
+    /// d x (100 - energy) / 200 more (0 at full breath, + 50 % at none; energy outside 0..100 is clamped).
+    #[test]
+    fn slam_head_and_wind() {
+        assert_eq!([1, 2, 3].map(|r| slam_height(r, 3100)), [3100, PITCH_HEIGHT, PITCH_HEIGHT]);
+        assert_eq!((slam_wind(20, 100), slam_wind(20, 50), slam_wind(20, 0), slam_wind(21, 0), slam_wind(20, -5)),
+                   (20, 25, 30, 31, 30));
+        assert_eq!((SLAM_HEAD_RANK, SLAM_WIND_DIV), (2, 200));
+    }
+
+    /// Insert #15906 parts 1 + 2 edges (mutant run 2026-12-05): the Raffi rules hold for merc slots 0..7 only (slot 8
+    /// = not a merc); the pitch AP rounds up, also at an AP that is a multiple of 4 (8 -> 6, 12 -> 9); Rank I and
+    /// another item keep the 1.13b AP; the result is at least 1.
+    #[test]
+    fn surgeon_slots_and_pitch_rounding() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        merc_perks_set(true);
+        let got = (bare_surgeon(7, RAFFI, false), bare_surgeon(8, RAFFI, false), swim_surgeon(7, RAFFI, 0),
+                   swim_surgeon(8, RAFFI, 0));
+        merc_perks_set(false);
+        found_clear();
+        assert_eq!(got, (true, false, true, false));
+        assert_eq!([8, 9, 11, 12, 1].map(|a| pitch_ap(ROCK, 2, a)), [6, 7, 9, 9, 1]);
+        assert_eq!((pitch_ap(BALL, 3, 8), pitch_ap(ROCK, 1, 8), pitch_ap(0x1F, 2, 8)), (6, 8, 8));
+    }
+
     /// Insert #14788 + #14893 part 2: the balls 0x88..0x8A are rocks only with the mod on; the table has 139 rows on,
     /// 136 off; each ball row copies the rock row but byte 4 (its own item number); Wink's baseball / worn baseball do
     /// rock Pitcher damage + BALL_DMG, the spiked one + SPIKED_DMG; a thrown ball lands as itself (mod on) and as the
@@ -3872,8 +4093,10 @@ mod ball_tests {
         assert_eq!(on, ([true; 3], true, false, false, 139, 139 * 12));
         assert_eq!(off, ([false; 3], true, false, false, 136, 136 * 12));
         assert_eq!(dmg_on, ([7 + BALL_DMG, 7 + BALL_DMG, 7 + SPIKED_DMG], 7));
-        assert_eq!((BALL_DMG, SPIKED_DMG), (2, 4));
-        assert_eq!([1, 2, 3, 9].map(pitch_reach), [30, 45, 60, 60], "Pitcher reach + 2 / + 3 / + 4 tiles");
+        assert_eq!((BALL_DMG, SPIKED_DMG), (4, 12));
+        assert_eq!([1, 2, 3, 9].map(pitch_reach), [45, 60, 75, 75], "Pitcher reach + 3 / + 4 / + 5 tiles");
+        assert_eq!((pitch_ap(ROCK, 2, 10), pitch_ap(BALL, 3, 11), pitch_ap(SPIKED_BALL, 2, 1), pitch_ap(ROCK, 1, 10),
+                    pitch_ap(0x18, 3, 10)), (8, 9, 1, 10, 10), "pitch AP x 3 / 4 up from Rank II, rock and balls only");
         assert_eq!(dmg_off, [7; 3]);
         assert_eq!(land_on, (BALLS, ROCK, ROCK));
         assert_eq!(land_off, [ROCK; 3]);
@@ -3962,7 +4185,7 @@ mod rank_tests {
         assert_eq!(turtle, [1, 1, 2, 3, 3]);
         assert_eq!((unknown, r, off), (1, 2, 1));
         assert_eq!([draw_hit(1), draw_hit(2), draw_hit(3)], [15, 20, 25]);
-        assert_eq!([0, 1, 2, 3, 9].map(|r| by_rank(&PACIFIST_HIT_RANK, r)), [10, 10, 15, 20, 20]);
+        assert_eq!([0, 1, 2, 3, 9].map(|r| by_rank(&PACIFIST_HIT_RANK, r)), [20, 20, 25, 30, 30]);
     }
 }
 
@@ -3976,17 +4199,19 @@ mod rank_card_tests {
     #[test]
     fn rank_cards_say_rank_numbers() {
         let rows: [(&str, [&str; 3]); 10] = [
-            ("Blast Proof", ["Blasts do 1/10 damage to him.", "and gas half its stun and damage.",
-                             "and gas does not affect him."]),
+            ("Blast Proof", ["Stun grenades take 1/2 the breath.", "Gas and stun grenades do half.",
+                             "Blasts, gas and stun grenades do not affect him."]),
             ("Quick Draw", ["+15 to hit", "+20 to hit", "+25 to hit"]),
-            ("Pacifist", ["+10 to hit", "+15 to hit", "+20 to hit"]),
-            ("Body Slam", ["+15 to hit", "+20 to hit", "+25 to hit"]),
+            ("Pacifist", ["+20 to hit a healthy", "+25 to hit a healthy", "+30 to hit a healthy"]),
+            ("Body Slam", ["like a knife, +15 to hit.", "like a knife at the head, +20 to hit.", "like a knife at the head, +25 to hit."]),
             ("Lone Wolf", ["+10 to hit", "+15 to hit", "+20 to hit"]),
-            ("Bastion", ["walk this turn or last turn.", "+10 to hit if he did not walk this turn or last turn.",
-                         "+10 to hit if he did not walk this turn."]),
-            ("Knife Surgeon", ["walks are quieter, and agility helps him hit.", "quieter, and agility helps him hit, +10 to hit.",
-                               "walks are much quieter, and agility helps him hit, +10 to hit."]),
-            ("Pitcher", ["Throws 2 squares farther", "Throws 3 squares farther", "Throws 4 squares farther"]),
+            ("Bastion", ["up to +9. No walk this turn or last: shots cost 1/4 less AP.",
+                         "walk this turn or last: shots cost 1/4 less AP, +10 to hit, armor stops more.",
+                         "walk this turn: shots cost 1/4 less AP, +10 to hit, armor stops more."]),
+            ("Knife Surgeon", ["steps, quiet. Plus a kit: +25% damage.", "steps, quiet, +10 to hit. Plus a kit: +25% damage.",
+                               "very quiet, +10 to hit. Plus a kit: +25% damage."]),
+            ("Pitcher", ["Throws 3 squares farther, +10 to hit.", "Throws 4 squares farther, +10 to hit, 2 throws a turn.",
+                         "Throws 5 squares farther, +10 to hit, 2 throws a turn."]),
             ("Lab Rat", ["up 6 times in 10", "up 7 times in 10", "up 8 times in 10"]),
             ("Relentless", ["cost 1 AP less.", "cost 1 AP less, +5 to hit.", "cost 1 AP less, +10 to hit."]),
         ];
@@ -3996,26 +4221,26 @@ mod rank_card_tests {
                 assert!(c.contains(want[r as usize - 1]), "{name} rank {r}: {c:?} lacks {:?}", want[r as usize - 1]);
             }
         }
-        for (r, ball) in [(1u8, "Baseball: +2 damage"), (2, "Worn ball: +2 damage"),
-                          (3, "Spiked ball: +4 damage")] {
+        for (r, ball) in [(1u8, "Baseball: +4 damage"), (2, "Worn ball: +4 damage"),
+                          (3, "Spiked ball: +12 damage")] {
             assert!(trait_card_rank("Pitcher", r).contains(ball), "Pitcher rank {r}");
         }
         // The rule tables say the same numbers (the rules read these tables, the unit tests of each rule run them).
         assert_eq!([1, 2, 3].map(draw_hit), [15, 20, 25]);
-        assert_eq!(PACIFIST_HIT_RANK, [10, 15, 20]);
+        assert_eq!(PACIFIST_HIT_RANK, [20, 25, 30]);
         assert_eq!(SLAM_HIT_RANK, [15, 20, 25]);
         assert_eq!(LONE_HIT_RANK, [10, 15, 20]);
         assert_eq!(DUG_HIT_RANK, [0, 10, 10]);
         assert_eq!((KNIFE_HIT_RANK, KNIFE_QUIET_RANK), ([0, 10, 10], [5, 5, 10]));
-        assert_eq!([1, 2, 3].map(|r| pitch_reach(r) / 15), [2, 3, 4]);
-        assert_eq!((BALL_DMG, SPIKED_DMG), (2, 4));
+        assert_eq!([1, 2, 3].map(|r| pitch_reach(r) / 15), [3, 4, 5]);
+        assert_eq!((BALL_DMG, SPIKED_DMG), (4, 12));
         assert_eq!(LAB_BONUS_RANK, [60, 70, 80]);
         assert_eq!(RELENTLESS_HIT_RANK, [0, 5, 10]);
         // Speck: the card follows the rename and says the Steady Hands numbers.
         let speck = [1, 2, 3].map(|r| trait_card_rank("Nervous Alone", r));
         assert!(speck[0].contains("Alone 2 turns") && speck[0].contains("tires faster"));
         assert!(!speck[1].contains("tires") && speck[1].contains(&format!("+{ALONE_AP} AP")));
-        assert!(speck[2].contains("Repairs go 3/2 as fast") && speck[2].contains("never wears his kit"));
+        assert!(speck[2].contains("Repairs 1.5 times as fast") && speck[2].contains("never wear his kit"));
         assert_eq!((HANDS_REPAIR, STEADY_RANK, HANDS_RANK), ((3, 2), 2, 3));
     }
 }

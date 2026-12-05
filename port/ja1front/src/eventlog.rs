@@ -73,7 +73,7 @@ pub fn push(line: &str) {
     let click = || std::env::var_os("JA1_CLICK_LOG").is_some();
     if let Some(t) = line.strip_prefix("ev msg ") {
         if click() {
-            eprintln!("event log msg {}", t);
+            crate::elog!("event log msg {}", t);
         }
     } else if line.starts_with("ev rnd ") {
         let f = filter();
@@ -86,7 +86,7 @@ pub fn push(line: &str) {
         }
         ROLLS_PUSHED.fetch_add(1, Ordering::Relaxed);
         if click() {
-            eprintln!("event log roll {}", t);
+            crate::elog!("event log roll {}", t);
         }
     }
     let mut g = LINES.lock().unwrap_or_else(|e| e.into_inner());
@@ -878,9 +878,9 @@ pub fn window_lines(words: &dyn Words, rows: usize, chars: usize) -> Vec<Shown> 
             if std::env::var_os("JA1_LOG_SRC").is_some() {
                 // Part 4b test (validate/smoke_play window_event_log): each source line is one events.log line, in order.
                 let l = &c.as_ref().unwrap().lines;
-                eprintln!("event log src {} lines {}", span.word(), l.len());
+                crate::elog!("event log src {} lines {}", span.word(), l.len());
                 for x in l {
-                    eprintln!("event log srcline {}", x);
+                    crate::elog!("event log srcline {}", x);
                 }
             }
         }
@@ -1129,7 +1129,7 @@ pub fn draw(p: &mut crate::panel::Painter, (x, y, w, h): (i32, i32, i32, i32), l
     if std::env::var_os("JA1_CLICK_LOG").is_some() {
         let last = LAST_BAR.with(|b| b.replace((len, top, tl)));
         if last != (len, top, tl) {
-            eprintln!("event log bar lines {} thumb {} {} of {}", len, top, tl, th);
+            crate::elog!("event log bar lines {} thumb {} {} of {}", len, top, tl, th);
         }
     }
     if std::env::var_os("JA1_LOG_SRC").is_some() {
@@ -1139,7 +1139,7 @@ pub fn draw(p: &mut crate::panel::Painter, (x, y, w, h): (i32, i32, i32, i32), l
         let first = runs.first().map(|r| format!("{} {} {} {}{}", r.0, r.1, r.2, r.3.trim(), x.unwrap_or_default()));
         if LAST_NAME.with(|l| l.replace(first.clone())) != first {
             if let Some(f) = first {
-                eprintln!("event log name at {}", f);
+                crate::elog!("event log name at {}", f);
             }
         }
     }

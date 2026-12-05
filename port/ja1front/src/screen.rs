@@ -923,7 +923,7 @@ mod tests {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let (iso, exe) = (format!("{}/rom/JA1.gog", root), format!("{}/build/game113b/JA.EXE", root));
         if !std::path::Path::new(&exe).exists() {
-            eprintln!("rom/ or build/game113b missing: skipped");
+            crate::elog!("rom/ or build/game113b missing: skipped");
             return;
         }
         let mut w = World::new_game(&iso, &exe, 2, 1).unwrap();
@@ -949,7 +949,7 @@ mod tests {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let (iso, exe) = (format!("{}/rom/JA1.gog", root), format!("{}/build/game113b/JA.EXE", root));
         if !std::path::Path::new(&exe).exists() {
-            eprintln!("rom/ or build/game113b missing: skipped");
+            crate::elog!("rom/ or build/game113b missing: skipped");
             return;
         }
         let mut w = World::new_game(&iso, &exe, 2, 1).unwrap();

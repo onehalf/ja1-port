@@ -506,7 +506,7 @@ pub fn finish(w: &mut crate::world::World, sl: &SlotList, out: Outcome, dir: Opt
             format!("slots restored {} day {}", n, w.day)
         }
         Err(e) => {
-            eprintln!("restore: {}: {}", path.display(), e);
+            crate::elog!("restore: {}: {}", path.display(), e);
             format!("slots error {}", n)
         }
     }

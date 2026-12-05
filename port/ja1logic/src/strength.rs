@@ -82,7 +82,7 @@ impl Ai {
     }
 
     /// Bastion: is an armour item (the types that `armour` counts) in the body armour, helmet or vest pocket entry?
-    fn armour_worn(&self, r: usize) -> bool {
+    pub(super) fn armour_worn(&self, r: usize) -> bool {
         (0x2D..=0x30).contains(&self.rd8_of(r, BODY_ARMOUR))
             || (0x23..=0x26).contains(&self.rd8_of(r, HELMET))
             || self.rd8_of(r, VEST_POCKET) == 0x31

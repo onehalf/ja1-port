@@ -353,7 +353,7 @@ pub fn start_seed() -> u32 {
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let seed = clock_seed(now.map_or(0, |d| d.as_secs()));
-    eprintln!("start seed {} (clock)", seed);
+    crate::elog!("start seed {} (clock)", seed);
     seed
 }
 

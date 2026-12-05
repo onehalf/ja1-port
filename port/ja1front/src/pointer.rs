@@ -285,7 +285,7 @@ thread_local! {
 pub fn speech_arrow(held: u8) {
     if held != 0 {
         ARROW_FOR.with(|v| v.set(held));
-        eprintln!("pointer arrow over held {}", held);
+        crate::elog!("pointer arrow over held {}", held);
     }
 }
 

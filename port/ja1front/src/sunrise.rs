@@ -222,7 +222,7 @@ impl Sunrise {
         // JA1_SPEED_LOG=1 (world_load.md "Game speed"): the colour cycle's time from the first to the last frame
         if let Some((a, b)) = span {
             if std::env::var("JA1_SPEED_LOG").is_ok_and(|v| v == "1") {
-                eprintln!("speed sunrise {} ms {} frames", (b - a).as_millis(), rep.frames);
+                crate::elog!("speed sunrise {} ms {} frames", (b - a).as_millis(), rep.frames);
             }
         }
         // Step 5: the helicopter.
@@ -321,7 +321,7 @@ pub fn host_op(h: &mut PlayHost) -> Option<Report> {
     }
     if let (Some(r), Some(s)) = (r.as_ref(), h.sunrise.as_mut()) {
         let l = format!("sunrise frames {} texts {} birds {} heli {} skip {}", r.frames, r.texts, r.birds, r.heli, r.skip as i32);
-        eprintln!("{}", l);
+        crate::elog!("{}", l);
         s.lines.push(l);
     }
     r

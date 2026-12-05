@@ -165,7 +165,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
     if op == 328 {
         // fire_quote (strategic.md "Firing a merc"): `said` keeps the call; the window shows the balloon and starts
         // the voice (main.rs fire_balloon).
-        eprintln!("fired merc (profile {}) says AIM quote 9", arg(3));
+        crate::elog!("fired merc (profile {}) says AIM quote 9", arg(3));
         crate::play::merc_quote(&mut (*(ctx as *mut MapHost)).last_quote, &mut 0, |_| 0xFF, op, a);
         (*(ctx as *mut MapHost)).said.push((op, a.to_vec()));
         return 0;
@@ -175,10 +175,10 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         // balloon (panel.md "The guide's and Brenda's balloons").
         crate::play::npc_quote(&mut (*(ctx as *mut MapHost)).last_quote, op, a);
         (*(ctx as *mut MapHost)).said.push((op, a.to_vec()));
-        eprintln!("guide says quote 47");
+        crate::elog!("guide says quote 47");
         if !(*(ctx as *mut MapHost)).voice_later {
             for l in crate::sound::npc_say(None, op, a) {
-                eprintln!("{}", l);
+                crate::elog!("{}", l);
             }
         }
     }
@@ -689,7 +689,7 @@ impl MapUi {
         let Some(st) = i.stats.as_mut().filter(|st| st.steel != on) else { return Ok(false) };
         st.steel = on;
         let Some(screen) = self.assign_screen.as_mut() else { return Ok(false) };
-        eprintln!("steel preview {}", if on { "on" } else { "off" });
+        crate::elog!("steel preview {}", if on { "on" } else { "off" });
         let mut t0 = c.remap[0];
         let mut p = Painter { d: &d, buf: screen, table0: &mut t0, table29: panel::table29(&c) };
         crate::iteminfo::draw(&mut p, &inv, i);
@@ -877,7 +877,7 @@ impl MapUi {
                 // panel.md "Item info box" step 7: the wait ends on a button down (every sound stops); the screen
                 // goes back
                 if let Some(at) = self.info_after.take().and_then(|a| crate::iteminfo::mouse_close(true, a, self.mouse)) {
-                    eprintln!("assign item box mouse back {} {}", at.0, at.1);
+                    crate::elog!("assign item box mouse back {} {}", at.0, at.1);
                     self.warp = Some(at);
                 }
                 crate::sound::screen(|s| s.stop_all());
@@ -1052,7 +1052,7 @@ impl MapUi {
         if self.mouse.1 < 141 && n == 0 {
             self.map_hold = buttons & 3;
             self.hold_left = false;
-            eprintln!("map hold");
+            crate::elog!("map hold");
         }
         self.redraw(w)?;
         self.message_number(n)
@@ -1066,7 +1066,7 @@ impl MapUi {
             self.hold_left &= buttons & 1 == 0;
             self.hold_done = self.map_hold == 0;
             if self.hold_done {
-                eprintln!("map hold end");
+                crate::elog!("map hold end");
             }
             return Ok(());
         }
@@ -1793,7 +1793,7 @@ impl MapUi {
             // ItemInfoBox 0x260C6: every call of AssignScreen? has the mouse flag 1.
             let moved = crate::iteminfo::mouse_open_for(&ib, &inv, true, self.mouse);
             if let Some(m) = moved {
-                eprintln!("assign item box mouse {} {}", m.0, m.1);
+                crate::elog!("assign item box mouse {} {}", m.0, m.1);
                 self.warp = Some(m);
             }
             self.info_after = Some(moved.unwrap_or(self.mouse));
@@ -1953,7 +1953,7 @@ impl MapUi {
     fn question_open(&mut self) {
         crate::pointer::mouse_save(self.mouse);
         if let Some(at) = crate::confirm::open_warp(self.mouse) {
-            eprintln!("map question mouse {} {}", at.0, at.1);
+            crate::elog!("map question mouse {} {}", at.0, at.1);
             self.warp = Some(at);
         }
     }
@@ -1961,7 +1961,7 @@ impl MapUi {
     /// QuestionBox? 0x27AF7: these two questions have the return flag 1, so the mouse goes back with no distance test.
     fn question_back(&mut self) {
         let at = crate::pointer::mouse_saved();
-        eprintln!("map question mouse back {} {}", at.0, at.1);
+        crate::elog!("map question mouse back {} {}", at.0, at.1);
         self.warp = Some(at);
     }
 
@@ -2387,7 +2387,7 @@ impl MapUi {
         let over = self.sound_held() && (button_down || self.sound_until.is_some_and(|t| crate::dostime::Instant::now() >= t));
         if over {
             self.sound_until = None;
-            eprintln!("assign sound wait end {}", if button_down { "button" } else { "sound" });
+            crate::elog!("assign sound wait end {}", if button_down { "button" } else { "sound" });
         }
         over
     }
@@ -2455,7 +2455,7 @@ impl MapUi {
 
     fn next_box(&mut self) -> Result<(), i32> {
         if let Some((t, ms)) = self.boxes.pop_front() {
-            eprintln!("map box {}", t);
+            crate::elog!("map box {}", t);
             self.box_up = Some(MsgBox { saved: Vec::new(), text: t, since: crate::dostime::Instant::now(), pressed: 0, ms, again: None });
             self.draw_box()?;
         }
@@ -2498,7 +2498,7 @@ impl MapUi {
             // the voice played one buffer under the box; with port fix P12 it played all the box time
             let played = if ja1logic::fanfix::port_on(12) { t0.elapsed() } else { t0.elapsed().min(crate::sound::STREAM_BUFFER_TIME) };
             let left = voice.saturating_sub(played);
-            eprintln!("assign sound tail {}", left.as_millis());
+            crate::elog!("assign sound tail {}", left.as_millis());
             self.sound_until = Some(crate::dostime::Instant::now() + left);
         }
         if let Some(b) = self.box_up.take() {

@@ -415,7 +415,7 @@ impl Menu {
     fn quickstart_rename(&self) {
         if let Some(d) = self.save_dir.as_deref() {
             if let Err(e) = quickstart_copy(d, &self.game_dir) {
-                eprintln!("menu: QICKSTRT.SAV: {}", e);
+                crate::elog!("menu: QICKSTRT.SAV: {}", e);
             }
         }
     }
