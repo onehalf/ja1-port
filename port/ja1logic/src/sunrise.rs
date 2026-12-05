@@ -6,7 +6,6 @@ use super::{op, Ai, Ja1Host, Ja1World, REC};
 const ACCOUNTS_LEN: usize = 0xA8;
 const DAY_COPY: i64 = 0x04;
 const ARRIVALS: i64 = 0x8C;
-const CHANGED_LEN: usize = 640;
 const SOLDIERS_LEN: usize = 8 * REC;
 const IN_CUR_SECTOR: usize = 0x182;
 const HP: usize = 0x183;
@@ -21,8 +20,8 @@ fn sunrise(w: *mut Ja1World, h: *const Ja1Host) {
     put16(acc, ACCOUNTS_LEN, DAY_COPY + 2, (d >> 16) as u16);
     // SPEC GAP: a null stat_changed table is not cleared (put8 skips it).
     let sc = unsafe { (*w).stat_changed };
-    for i in 0..CHANGED_LEN {
-        put8(sc, CHANGED_LEN, i as i64, 0);
+    for i in 0..crate::stat_changed_len() {
+        put8(sc, crate::stat_changed_len(), i as i64, 0);
     }
     let ai = Ai { w, h, s: 0 };
     ai.call(op::SUNRISE_SHOW, &[]);
@@ -83,7 +82,7 @@ mod tests {
     fn sunrise_heals_and_counts() {
         let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
         let mut acc = vec![0u8; ACCOUNTS_LEN];
-        let mut sc = vec![1u8; CHANGED_LEN];
+        let mut sc = vec![1u8; crate::stat_changed_len()];
         let mut sol = vec![0u8; SOLDIERS_LEN];
         w.accounts = acc.as_mut_ptr();
         w.stat_changed = sc.as_mut_ptr();

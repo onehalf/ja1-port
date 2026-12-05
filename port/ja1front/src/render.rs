@@ -13,6 +13,59 @@ pub const WIN_Y: i32 = 28;
 pub const MAP: i32 = 56;
 /// Widest window that fits the 384-pixel buffer after the 32-pixel margin.
 pub const MAX_COLS: i32 = (PITCH - WIN_X) / 16; // 22
+/// The effect pictures' bottom limit in back-buffer rows (`draw_effect`: y > 252 - picture height draws nothing).
+pub const FX_BOTTOM: i32 = 252;
+
+// #98 mod ui_revamp (uirevamp.rs): the wide back buffer of the mod's own draw path as (pitch, height, effect
+// bottom). None = the 1.13b 384 x 854 buffer; the 1.13b path never sets it.
+thread_local! { static WIDE: std::cell::Cell<Option<(i32, i32, i32)>> = const { std::cell::Cell::new(None) }; }
+
+/// The back buffer's row length: 384, or the mod's wide pitch inside `with_wide`.
+pub fn pitch() -> i32 {
+    WIDE.with(|w| w.get().map_or(PITCH, |w| w.0))
+}
+
+/// The back buffer's rows: 854, or the mod's wide height inside `with_wide`.
+pub fn height() -> i32 {
+    WIDE.with(|w| w.get().map_or(HEIGHT, |w| w.1))
+}
+
+/// The effect bottom limit: 252, or inside `with_wide` the same 56 rows under the view's real bottom.
+pub fn fx_bottom() -> i32 {
+    WIDE.with(|w| w.get().map_or(FX_BOTTOM, |w| w.2))
+}
+
+// Insert #15647 B7 (#98 ui_revamp): `with_top(n, f)` = `window` cuts `n` more back buffer rows above the window
+// (the top margin, where the passes draw the part of a sprite of the window's first row that rises above it).
+thread_local! { static TOP: std::cell::Cell<i32> = const { std::cell::Cell::new(0) }; }
+
+/// Runs `f` with `n` (0..=WIN_Y) margin rows above the window kept by `window` / `window_then` (see `TOP`).
+pub fn with_top<R>(n: i32, f: impl FnOnce() -> R) -> R {
+    struct Reset(i32);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TOP.with(|t| t.set(self.0));
+        }
+    }
+    let _reset = Reset(TOP.with(|t| t.replace(n.clamp(0, WIN_Y))));
+    f()
+}
+
+/// Runs `f` with a back buffer for a view of `cols` x `rows` tiles (the 1.13b margins: 32 left and right, 28 top and
+/// bottom). Insert #15017 rule 5: the effect cull uses the real view bottom (252 = 28 + 14 * 12 + 56 in 1.13b).
+pub fn with_wide<R>(cols: i32, rows: i32, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<(i32, i32, i32)>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            WIDE.with(|w| w.set(self.0));
+        }
+    }
+    let rows = rows.max(1);
+    let wide = ((WIN_X + 16 * cols + WIN_X).max(PITCH), (WIN_Y + 14 * (rows + 1) + WIN_Y).max(HEIGHT),
+                WIN_Y + 14 * rows + 56);
+    let _reset = Reset(WIDE.with(|w| w.replace(Some(wide))));
+    f()
+}
 
 pub struct Scene<'a> {
     pub common: &'a Common,
@@ -65,7 +118,7 @@ impl FxSheets {
     /// The two pictures from MAIN.DAT in the directory of JA.EXE.
     pub fn load(exe_path: &str) -> std::io::Result<FxSheets> {
         let dir = std::path::Path::new(exe_path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let main = std::fs::read(dir.join("DAT").join("MAIN.DAT"))?;
+        let main = crate::datacache::read(dir.join("DAT").join("MAIN.DAT"))?;
         let pic = |name: &str, w: usize, h: usize| -> std::io::Result<Vec<u8>> {
             let (pw, ph, px) = crate::panel::pcx(&crate::panel::archive_member(&main, name)?)?;
             // SPEC GAP: a picture of another size is cut or padded with 0 to the size the original loads.
@@ -125,7 +178,7 @@ impl Buf {
     }
     fn sprite(&mut self, px: &[Px], x: i32, y: i32) {
         for p in px {
-            let off = (y + p.row) as i64 * PITCH as i64 + (x + p.col) as i64;
+            let off = (y + p.row) as i64 * pitch() as i64 + (x + p.col) as i64;
             self.put(off, p.val);
         }
     }
@@ -256,7 +309,7 @@ impl<'a> Scene<'a> {
                 if v == 0 {
                     continue;
                 }
-                let off = by as i64 * PITCH as i64 + (sx + j) as i64;
+                let off = by as i64 * pitch() as i64 + (sx + j) as i64;
                 if off < 0 || off as usize >= buf.0.len() {
                     continue;
                 }
@@ -295,7 +348,7 @@ impl<'a> Scene<'a> {
     /// The whole back buffer (384 x 854) after the four steps. The port redraws the panel instead of retaining
     /// the original's per-element screen rectangle (0x46850) for temporary element animations.
     pub fn back_buffer(&self) -> Vec<u8> {
-        let mut buf = Buf(vec![0u8; (PITCH * HEIGHT) as usize]);
+        let mut buf = Buf(vec![0u8; (pitch() * height()) as usize]);
         // cursor.md "Drawing": the full redraw clears under_soldier and the hover label first.
         let mut cenv = self.cursor.as_ref().map(|sc| {
             let mut st = sc.st.borrow_mut();
@@ -480,7 +533,7 @@ impl<'a> Scene<'a> {
             static NO_MAP: [u8; 3136 * 8] = [0; 3136 * 8];
             let recs = self.soldiers.as_ref().map(|sd| sd.records.borrow());
             let marks = recs.as_ref().filter(|r| r.len() >= 48 * REC).map(|r| (&r[..], self.tilemap.unwrap_or(&NO_MAP)));
-            cursor::cursor_pass(&mut buf.0, &self.ts.sprites, env, &mut st, marks);
+            cursor::cursor_pass(&mut buf.0, &self.ts.sprites, env, &mut st, marks, self.ground);
         }
         if let (Some(v), Some(sd)) = (&self.portraits, &self.soldiers) {
             v.borrow_mut().draw(&mut buf.0, &mut sd.records.borrow_mut());
@@ -513,9 +566,10 @@ impl<'a> Scene<'a> {
         let mut bb = self.back_buffer();
         f(&mut bb);
         let (w, h) = ((16 * self.cols) as usize, (14 * self.rows) as usize);
-        let mut out = Vec::with_capacity(w * h);
-        for y in 0..h {
-            let at = (WIN_Y as usize + y) * PITCH as usize + WIN_X as usize;
+        let top = TOP.with(|t| t.get()) as usize;
+        let mut out = Vec::with_capacity(w * (h + top));
+        for y in 0..h + top {
+            let at = (WIN_Y as usize - top + y) * pitch() as usize + WIN_X as usize;
             out.extend_from_slice(&bb[at..at + w]);
         }
         out
@@ -525,7 +579,7 @@ impl<'a> Scene<'a> {
 /// The w x h window at (WIN_X, WIN_Y) of the back buffer: each pixel becomes table[pixel].
 fn dark_rect(bb: &mut [u8], table: &[u8; 256], w: usize, h: usize) {
     for y in 0..h {
-        let at = (WIN_Y as usize + y) * PITCH as usize + WIN_X as usize;
+        let at = (WIN_Y as usize + y) * pitch() as usize + WIN_X as usize;
         if let Some(row) = bb.get_mut(at..at + w) {
             for p in row {
                 *p = table[*p as usize];
@@ -539,7 +593,7 @@ impl<'a> Scene<'a> {
     /// 224 x 168 block at (32, 28) of the back buffer.
     pub fn overview_window(&self, sheet: &[u8], w: &crate::overview::OverviewIn, font0: &crate::panel::Font,
                            cur: Option<&crate::overview::OvCursor>) -> Vec<u8> {
-        let mut bb = vec![0u8; (PITCH * HEIGHT) as usize];
+        let mut bb = vec![0u8; (pitch() * height()) as usize];
         if let Some(fx) = &self.fx {
             crate::overview::draw(&mut bb, self.ts, self.exe, self.common, sheet, fx.sheets, w);
         }
@@ -552,7 +606,7 @@ impl<'a> Scene<'a> {
         let (ow, oh) = (crate::overview::OV_W as usize, crate::overview::OV_H as usize);
         let mut out = Vec::with_capacity(ow * oh);
         for y in 0..oh {
-            let at = (WIN_Y as usize + y) * PITCH as usize + WIN_X as usize;
+            let at = (WIN_Y as usize + y) * pitch() as usize + WIN_X as usize;
             out.extend_from_slice(&bb[at..at + ow]);
         }
         out
@@ -578,13 +632,13 @@ pub fn draw_effect(bb: &mut [u8], sh: &FxSheets, table0: &[u8; 256], c: i32, kin
         h += y;
         y = 0;
     }
-    if w <= 0 || h <= 0 || x >= PITCH - mw || y > 252 - mh {
+    if w <= 0 || h <= 0 || x >= pitch() - mw || y > fx_bottom() - mh {
         return;
     }
     // A source offset outside the picture reads 0 (SPEC GAP: the original reads the memory after it).
     let px = |sheet: &[u8], o: i64| -> u8 { if o >= 0 { sheet.get(o as usize).copied().unwrap_or(0) } else { 0 } };
     let mut put = |r: i32, col: i32, v: u8| {
-        let o = (y + r) as usize * PITCH as usize + (x + col) as usize;
+        let o = (y + r) as usize * pitch() as usize + (x + col) as usize;
         if let Some(d) = bb.get_mut(o) {
             *d = v;
         }
@@ -799,5 +853,26 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 3, "{checked}");
+    }
+
+    /// #98 ui_revamp (Insert #15017 rule 4): the mod's wide back buffer draws a 1.13b-size view with the same bytes,
+    /// and a 40 x 30 view holds the 1.13b view's ground pass; the 1.13b buffer comes back after `with_wide`.
+    #[test]
+    fn wide_buffer_draws_the_same_view() {
+        test_scene(|c, e, t| {
+            let scene = |cols, rows| Scene { common: c, exe: e, ts: t, sector: 38, c0: 5, r0: 5, cols, rows, tilemap: None,
+                                             soldiers: None, cursor: None, lines: Vec::new(), portraits: None, fx: None,
+                                             shadows: true, roofs: true, dark: None, ground: None };
+            let narrow = scene(14, 12).window();
+            let wide = with_wide(56, 56, || scene(14, 12).window());
+            assert_eq!(narrow, wide);
+            assert_eq!((pitch(), height(), fx_bottom()), (PITCH, HEIGHT, FX_BOTTOM));
+            let big = with_wide(40, 30, || {
+                assert_eq!((pitch(), fx_bottom()), (32 + 640 + 32, 28 + 420 + 56));
+                scene(40, 30).window()
+            });
+            assert_eq!(big.len(), 640 * 420);
+            assert!(big.iter().filter(|&&v| v != 0).count() > 640 * 420 / 2, "the whole view draws");
+        });
     }
 }

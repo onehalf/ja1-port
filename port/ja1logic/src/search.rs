@@ -823,10 +823,11 @@ impl Ai {
                 self.fire_now();
                 0
             }
-            // shooting.md batch 2: op 110 take_damage (slot, height, damage, kind, attacker, tile).
+            // shooting.md batch 2: op 110 take_damage (slot, height, damage, kind, attacker, tile); a 7th arg = the
+            // breath cut times (Insert #14744 Pitcher, shoot.rs only; absent = 1).
             op::TAKE_DAMAGE => {
                 let g = |k: usize| args.get(k).copied().unwrap_or(0);
-                self.take_damage(g(1), g(2), g(3) as u8, g(4) as u8, g(5) as u16);
+                self.take_damage_x(g(1), g(2), g(3) as u8, g(4) as u8, g(5) as u16, g(6).max(1));
                 0
             }
             // shooting.md batch 3: op 175 bullet_damage (slot), 180 hit_location (slot, height, damage), 173

@@ -60,6 +60,19 @@ if FAN is not None:
     e.put_115m(only=F27_ONLY)
 if PORT:
     port_lib.fan_fixes(FAN or 0)
+# --goahead (with --port; #70 row 43, extra X09 Go Ahead): 1.15m ResolveSectorBattle 0x3E624..0x3E633 (`call
+# 0x198DD` + the shorter enemies test). The cave 0x198DD (call 0x54A70; jb: not Go Ahead) sits over live 1.13b code,
+# so the call goes to a scratch copy of its Go Ahead path: `bt dword [ebp], 0; jb; sub eax, 4` (guard weight - 4 in
+# a sector the player does not own). Port: ja1_go_ahead_set(1).
+GOAHEAD = "--goahead" in argv
+if GOAHEAD:
+    if not PORT:
+        raise SystemExit("battle_diff: --goahead needs --port")
+    e.put_115m(only=[(0x3E624, 0x3E633)])
+    _cave = e.alloc(16)
+    e.uc.mem_write(_cave, b"\x0F\xBA\x65\x00\x00\x72\x03\x83\xE8\x04\xC3")
+    e.w32(e.rt(0x3E624) + 1, (_cave - (e.rt(0x3E624) + 5)) & 0xFFFFFFFF)
+    port_lib.lib().ja1_go_ahead_set(1)
 rt = e.rt
 log, draws = [], []
 case = {"waits": []}
@@ -182,10 +195,19 @@ def port(kind, s, f, bufs, scalars, dr, waits):
     q, wq = list(dr), list(waits)
     got, plog = [], []
 
+    over = [0]
+
     def random_(n):
         # an empty queue (a port fault) gives changing numbers: Pick a sound must not loop forever on 0
-        v = q.pop(0)[1] if q else (len(got) % n if n > 0 else 0)
-        got.append((n, v))
+        # past the original's draws (a mismatch already): count up so that a port loop that draws until a value
+        # fits ends, and keep `got` small (clock_diff grew past 6 GB this way under a planted fault)
+        if q:
+            v = q.pop(0)[1]
+        else:
+            over[0] += 1
+            v = over[0] % n if n > 0 else 0
+        if len(got) < len(dr) + 64:
+            got.append((n, v))
         return v
 
     def call(op, a):
@@ -276,7 +298,7 @@ def main():
     if missing:
         print(f"battle_diff: never reached: {missing}")
         fails += 1
-    print(f"battle_diff{' (port)' if PORT else ''}{f' --fan {FAN:#x}' if FAN is not None else ''}: {N} cases, {fails} mismatches")
+    print(f"battle_diff{' (port)' if PORT else ''}{f' --fan {FAN:#x}' if FAN is not None else ''}{' --goahead' if GOAHEAD else ''}: {N} cases, {fails} mismatches")
     sys.exit(1 if fails else 0)
 
 

@@ -68,6 +68,49 @@ pub struct Balloon {
     text_on: bool,
     /// Quote 9: the hurt face (mode b = 1 of panel.md "Face animation").
     hurt: bool,
+    /// The merc slot whose face this is (None: Santino and the other balloons at a fixed point).
+    slot: Option<usize>,
+}
+
+/// Plan D part 2 B11 (#98 Insert #15658): where the parts of the last balloon made by `slide` are in the 320 x 200
+/// frame, so the `ui_revamp` canvas can show them as cards: the face box (`face`, BW x BH) and the text drawn on a
+/// zero buffer (frame rect, pixels; None without the Text option or with no text pixel). The text shows from frame
+/// `SLIDE_IN.len()` on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BalloonCards {
+    pub slot: Option<usize>,
+    pub face: (i32, i32, i32, i32),
+    pub text: Option<((i32, i32, i32, i32), Vec<u8>)>,
+}
+
+thread_local! {
+    static CARDS: std::cell::RefCell<Option<BalloonCards>> = const { std::cell::RefCell::new(None) };
+}
+
+/// B11: the rect of the face and its frame line inside the BW x BH face box in balloon frame `n` of `slide` (slide
+/// in, the text frame, slide out; `Balloon::frame`); None when that frame draws no face (w <= 28).
+pub fn face_rect(n: usize) -> Option<(i32, i32, i32, i32)> {
+    let (w, h) = match n {
+        n if n < SLIDE_IN.len() => SLIDE_IN[n],
+        n if n == SLIDE_IN.len() => SLIDE_IN[SLIDE_IN.len() - 1],
+        n => *SLIDE_OUT.get(n - SLIDE_IN.len() - 1)?,
+    };
+    (w > 28).then(|| ((58 - w) / 2 - 1, (52 - h) / 2 - 1, w + 2, h + 2))
+}
+
+/// The card parts of the last balloon made by `slide` (B11).
+pub fn last_cards() -> Option<BalloonCards> {
+    CARDS.with(|l| l.borrow().clone())
+}
+
+/// The bounding rect and pixels of the non-zero pixels of a 320 x 200 buffer (None: all zero).
+pub fn ink_rect(buf: &[u8]) -> Option<((i32, i32, i32, i32), Vec<u8>)> {
+    let on = |x: i32, y: i32| buf[(y * 320 + x) as usize] != 0;
+    let rows: Vec<i32> = (0..200).filter(|&y| (0..320).any(|x| on(x, y))).collect();
+    let cols: Vec<i32> = (0..320).filter(|&x| (0..200).any(|y| on(x, y))).collect();
+    let (&y0, &y1, &x0, &x1) = (rows.first()?, rows.last()?, cols.first()?, cols.last()?);
+    let px = (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| buf[(y * 320 + x) as usize])).collect();
+    Some(((x0, y0, x1 - x0 + 1, y1 - y0 + 1), px))
 }
 
 thread_local! {
@@ -116,7 +159,7 @@ impl Balloon {
     /// Steps 1 .. 4 for record `r` with the decoded quote `text`; `hurt` = the face of quote 9 (the merc message's
     /// quote 9; the native guide's sector line passes false).
     pub fn open_text(main: &InvData, text: Vec<u8>, r: &[u8], hurt: bool, text_on: bool, screen: &[u8]) -> Balloon {
-        let (k, c, p) = (r[0x17A] as i32, r[0x180], r[0x179] as usize);
+        let (k, c, p) = (r[0x17A] as i32, crate::panel::slot_column(r[0x180]), r[0x179] as usize);
         let mut face = face_sheet(main, &p.to_string());
         if hurt {
             for y in 0..23 {
@@ -135,6 +178,7 @@ impl Balloon {
         };
         let mut b = Balloon::at(face, x, y, text, false, screen);
         (b.tx, b.ty, b.text_on, b.hurt) = (if k < 4 { 140 } else { 178 }, y - d - 1, text_on, hurt);
+        b.slot = Some(k as usize);
         b
     }
 
@@ -148,7 +192,7 @@ impl Balloon {
                 save[j * BW + i] = get(screen, bx + i as i32, by + j as i32);
             }
         }
-        Balloon { bx, by, tx: x, ty: y, face, save, text, text_on, hurt: false }
+        Balloon { bx, by, tx: x, ty: y, face, save, text, text_on, hurt: false, slot: None }
     }
 
     /// One slide frame (w, h) onto `p.buf` (step 5); `p` draws the frame.
@@ -431,6 +475,8 @@ pub fn again_text(iso: &str, exe: &str, w: &crate::world::World) -> Option<(u8, 
         0x40 => b"Jack".to_vec(),
         0x41 => b"Brenda".to_vec(),
         0x42 => b"Santino".to_vec(),
+        // #43 mod `dg_mercs`: 0x43..0x4C name nobody in the original; with the mod on they are the mod mercs 67..76.
+        p if ja1logic::has_profile(p as i32) => nick(p as usize),
         _ => return None,
     };
     let cat = crate::sound::CATS.get(q[1] as usize)?;
@@ -439,8 +485,8 @@ pub fn again_text(iso: &str, exe: &str, w: &crate::world::World) -> Option<(u8, 
     let at = 200 * rec.max(0) as usize;
     let raw = shared_raw(&edt, at);
     // Steps 3 (+1 encoded, as the record): profile m's nickname; with m >= 60 the original skips the encode and uses
-    // what g_textBuf holds (issue #2).
-    let rep: Vec<u8> = if w.quote_member < 60 {
+    // what g_textBuf holds (issue #2). #43: a mod merc 67..76 is a merc here (ja1logic::is_aim_merc).
+    let rep: Vec<u8> = if ja1logic::is_aim_merc(w.quote_member as i32) {
         nick(w.quote_member as usize).iter().map(|&b| b.wrapping_add(1)).collect()
     } else {
         w.text_buf.iter().copied().take_while(|&b| b != 0).collect()
@@ -482,6 +528,19 @@ pub fn hate_text(iso: &str, exe: &str, p: u8, other: &[u8]) -> Vec<u8> {
     let rep: Vec<u8> = other.iter().map(|&b| b.wrapping_add(1)).collect();
     str_replace(&raw, &rep, b"NFNCFS");
     crate::aim::decode(&raw)
+}
+
+/// Mod merc_perks, Murderer (Insert #15349 part 2 rule 3): the morning warning of Reuban (speaker `p`) about his pick
+/// `m` (nickname `nick`) in his PST 6 form, "I fix Kaboom tonight!" (the nickname in the retail quote's case). None =
+/// the retail quote 6 with its voice: another speaker, the mod off, or Ivan (the retail text and voice).
+pub fn murder_warning(p: i32, m: i32, nick: &[u8]) -> Option<Vec<u8>> {
+    use ja1logic::perks as pk;
+    if p != pk::REUBAN as i32 || m == pk::IVAN as i32 || !pk::merc_perks_on() || nick.is_empty() {
+        return None;
+    }
+    let name: Vec<u8> = nick.iter().enumerate().map(|(i, b)| if i == 0 { b.to_ascii_uppercase() } else { b.to_ascii_lowercase() })
+        .collect();
+    Some([&b"I fix "[..], &name, b" tonight!"].concat())
 }
 
 /// The boxes of a merc's morning quote as (quote, decoded text). Quote 6: HatedCheck? 0x44C10. Quotes 13 and 14:
@@ -636,6 +695,16 @@ mod record_tests {
         pr[..4].copy_from_slice(b"IVAN");
         pr[0x5A..0x5A + 10].copy_from_slice(b"ABCDEFGHIJ");
         assert_eq!(super::profile_nick(&pr, 0), b"IVAN");
+        // Insert #15349: Reuban's Murderer warning (mod on, not Ivan); else the retail quote
+        {
+            let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            ja1logic::perks::merc_perks_set(true);
+            let got = (super::murder_warning(20, 9, b"KABOOM"), super::murder_warning(20, 18, b"IVAN"),
+                       super::murder_warning(5, 9, b"KABOOM"));
+            ja1logic::perks::merc_perks_set(false);
+            assert_eq!(got, (Some(b"I fix Kaboom tonight!".to_vec()), None, None));
+            assert_eq!(super::murder_warning(20, 9, b"KABOOM"), None, "mod off");
+        }
         assert_eq!(super::profile_nick(&pr, 1), b"ABCDEFGHIJ");
         assert!(super::profile_nick(&pr, -1).is_empty());
     }
@@ -758,13 +827,26 @@ mod record_tests {
         let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
         let d = crate::panel::panel_data(iso, exe).unwrap();
         let b = super::Balloon { bx: 100, by: 60, tx: 0, ty: 0, face: vec![7u8; super::FW * super::FH],
-                                 save: vec![0u8; super::BW * super::BH], text: Vec::new(), text_on: false, hurt: false };
+                                 save: vec![0u8; super::BW * super::BH], text: Vec::new(), text_on: false, hurt: false, slot: None };
         let (frames, _) = super::slide(iso, exe, &d, b, &vec![0u8; 64000]).unwrap();
         let full = &frames[super::SLIDE_IN.len() - 1];
         let spot = super::last_face().unwrap();
         let mut again = full.clone();
         spot.paint(&mut again, 0, 0);
         assert!(again == *full);
+        // B11: each frame's non-zero pixels in the face box (save = 0 here, face = 7) fill exactly `face_rect`.
+        for (n, f) in frames.iter().enumerate() {
+            let on: Vec<(i32, i32)> = (0..super::BH as i32).flat_map(|j| (0..super::BW as i32).map(move |i| (i, j)))
+                .filter(|&(i, j)| f[((60 + j) * 320 + 100 + i) as usize] != 0).collect();
+            match super::face_rect(n) {
+                Some((x, y, w, h)) => {
+                    assert_eq!(on.len() as i32, w * h, "frame {n}");
+                    assert!(on.iter().all(|&(i, j)| (x..x + w).contains(&i) && (y..y + h).contains(&j)), "frame {n}");
+                }
+                None => assert!(on.is_empty(), "frame {n}"),
+            }
+        }
+        assert_eq!(super::face_rect(frames.len()), None);
     }
 }
 
@@ -791,6 +873,11 @@ fn slide(iso: &str, _exe: &str, d: &crate::panel::PanelData, b: Balloon, screen:
     }
     b.draw_text(&mut p);
     out.push(p.buf.to_vec());
+    let mut zero = vec![0u8; 64000];
+    let mut t0 = c.remap[0];
+    b.draw_text(&mut Painter { d, buf: &mut zero, table0: &mut t0, table29: crate::panel::table29(&c) });
+    let cards = BalloonCards { slot: b.slot, face: (b.bx, b.by, BW as i32, BH as i32), text: ink_rect(&zero) };
+    CARDS.with(|l| *l.borrow_mut() = Some(cards));
     for (w, h) in SLIDE_OUT {
         b.frame(&mut p, w, h);
         out.push(p.buf.to_vec());

@@ -63,6 +63,7 @@ fields = [
   [0x134, "u16", "actgrid", "G", "debug page 'actgrid' (cursor.md:551); meaning not traced"],
   [0x136, "u16", "frameOverride", "V", "!= 0: DrawSoldier shows this frame instead of the script word"],
   [0x138, "u8", "inPlay", "V", "1 alive in the sector, 0 dead"],
+  [0x139, "u8", "b139", "T", "1.13b: no reader, no writer (byte gap). 1.15m (#70 row 56, extra X03 AIM): InitSoldierNames 0x4279C writes the in-sector AP here, ChanceToHit cave 0x21161 reads it with switch AIM"],
   [0x13A, "u8[40]", "sees", "V", "knowledge level per opponent (1 seen now, 2..4 older, -1..-3 heard, see g_fresher): enemies index by slot 0..0x27 (UpdateSightings / TargetTile scan 40), mercs/guards by slot-0x28 (ChanceToHit, ai_diff)"],
   [0x16A, "u8", "b16A", "T", "set: 0x17C88 reserves 4 AP more (at most apLeft)"],
   [0x16D, "u8", "deadFlag", "V", "1 after death"],
@@ -225,7 +226,7 @@ fields = [
   [0x96, "u8[8]", "enemySlots", "V", "slot 0x28+k: 1 present (pass 2), 2 (pass 1), FE killed, FF none"],
   [0x9E, "u8", "specialItem", "V", "item an enemy here carries (0x79 Micro-Purifier)"],
   [0x9F, "u8", "homeSector", "T", "used by 0x60680"],
-  [0xA9, "u8", "hasTmp", "V", "a sec%02d.tmp exists (saved with day/quick saves)"],
+  [0xA9, "u8", "hasTmp", "V", "a sec%02d.tmp exists (saved with day/quick saves); set by SetupSectorFromXra 0x2F792 when sector_state byte 2 != 0 (mercs set up here), cleared only by NewGameInit: = sector visited (#103 c15288)"],
   [0xAA, "u8", "bAA", "T", "ownership? (ResolveSectorBattle)"],
   [0xAF, "u8", "mines", "T", "BuryMine 0x3CB24"],
 ]

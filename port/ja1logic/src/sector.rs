@@ -17,6 +17,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 const REC: usize = 0x200;
 const SLOTS: usize = 48;
 const NONE: u16 = 0xC41;
+#[cfg(test)]
 const ITEM_TYPES: usize = 136;
 const WEAPONS: usize = 256;
 const ATTACH: usize = 82;
@@ -78,6 +79,59 @@ const XRA_F01: [(u8, u16, u8, u8); 27] = [
 ];
 
 /// Fix F01 on template `r` (0..15, file order) of XRA record `sector`, as read: the 1.15m bytes.
+/// Mod `ui_revamp` (Insert #15017 rule 5 step 2): the game's view is the shown (wide) view. The front-end sets it
+/// while the mod draws the tactical screen; off = the 1.13b view rules, byte for byte.
+static LOGIC_WIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_logic_wide(on: bool) {
+    LOGIC_WIDE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn logic_wide() -> bool {
+    LOGIC_WIDE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The x margin of a centre on a point (JumpViewToTile? 0x3F490 and Focus): 1.13b 0x70 (half the 224-pixel view of
+/// modes 0 and 1) or 0xA0 (half the 320-pixel view of mode 2), whatever view_w holds; the mod's logic view
+/// (`wide`): half the view width.
+pub fn centre_half(opt_onscreen: i32, view_w: i32, wide: bool) -> i32 {
+    if wide {
+        view_w / 2
+    } else if opt_onscreen < 2 {
+        0x70
+    } else {
+        0xA0
+    }
+}
+
+/// LoadSector step 5, the view after the entry: `tile` = the selected merc's tile (None: no strategic state byte 2,
+/// the fixed view (336, 308)). With the view mode on (`on` != 0) and the tile outside the view, the view centres on it
+/// (JumpViewToTile? 0x3F490: x = px - margin + 16, y = py - view_h / 2 + 14 down to a multiple of 14, then ClampView
+/// 0x24830). With the mod's logic view (`wide`, Insert #15017 rule 5) the margin is half the view width, and the fixed
+/// view becomes the logic view round the fixed 1.13b view's centre (448, 392), on tile corners, in the sector.
+pub fn entry_view(tile: Option<i32>, on: u8, (vx, vy, vw, vh): (i32, i32, i32, i32), wide: bool) -> (i32, i32) {
+    let Some(t) = tile else {
+        if !wide {
+            return (336, 308);
+        }
+        let x = (336 + 112 - vw / 2).div_euclid(16) * 16;
+        let y = (308 + 84 - vh / 2).div_euclid(14) * 14;
+        return (x.max(0).min(0x380 - vw), y.max(0).min(0x310 - vh));
+    };
+    let px = (t % 56) * 16;
+    let py = (t / 56) * 14;
+    let outside = px < vx || px >= vx.wrapping_add(vw) || py < vy || py >= vy.wrapping_add(vh);
+    if on == 0 || !outside {
+        return (vx, vy);
+    }
+    let x = px - centre_half(on as i32, vw, wide) + 16;
+    let mut y = py.wrapping_sub(vh / 2).wrapping_add(14);
+    while y % 14 != 0 {
+        y = y.wrapping_sub(1);
+    }
+    (x.max(0).min(0x380 - vw), y.max(0).min(0x310 - vh))
+}
+
 pub fn xra_fan_fix(sector: usize, r: usize, rec: &mut [u8]) {
     if !crate::fanfix::on(1) {
         return;
@@ -145,7 +199,7 @@ impl Ctx {
         }
     }
     fn item_type(&self, t: u8, off: usize) -> u8 {
-        Self::table(unsafe { (*self.w).item_types }, ITEM_TYPES * 12, 12 * t as usize + off)
+        Self::table(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), 12 * t as usize + off)
     }
     fn weapon_ammo(&self, t: u8) -> u8 {
         Self::table(unsafe { (*self.w).weapons }, WEAPONS * 6, 6 * t as usize + 1)
@@ -386,8 +440,9 @@ impl Ctx {
                 }
             }
         }
-        // 6.
-        for (k, top, field) in [(2usize, 0x26i32, 0x18usize), (5, 0x30, 0x3C)] {
+        // 6. Extra X02 INV (1.15m cave 0x19980): flag 0 keeps the XRA.DAT helmet and vest, no roll.
+        let keep = flag == 0 && crate::fanfix::extra_on(2);
+        for (k, top, field) in [(2usize, 0x26i32, 0x18usize), (5, 0x30, 0x3C)].into_iter().filter(|_| !keep) {
             let base = top - 3;
             let mut picked: Option<u8> = None;
             let mut t = top;
@@ -617,8 +672,11 @@ impl Ctx {
         self.p8(s, 0x17C, (self.random(8) + 2) as u8);
         // 7.
         self.occupy(t, self.g8(s, 0x17A));
-        // 8.
-        self.replace_op(s);
+        // 8. Extra X01 GEAR (1.15m InitXraEnemy 0x2B7CE): the sector start calls Replace soldier after the
+        // equipment roll instead.
+        if !crate::fanfix::extra_on(1) {
+            self.replace_op(s);
+        }
     }
 
     // ---- Tapper ----
@@ -1305,10 +1363,23 @@ impl Ctx {
     }
     /// Armour bonus.
     fn armour_bonus(&self, s: usize) {
-        self.p8(s, 0x1D0, (self.s8f(s, 0x192) > 3) as u8);
-        if self.g8(s, 0x30) == 0x2B {
-            let v = self.s8f(s, 0x1D0) + 5 - (100 - self.s8f(s, 0x32)) / 20;
-            self.p8(s, 0x1D0, v as u8);
+        if crate::fanfix::on(75) {
+            // #70 F75: 1.15m ArmorBonus? also writes the view range +0x19E (InitSoldierNames 0x2C2F3).
+            let (view, bonus) = armour_bonus_115m(self.g8(s, 0x192), self.g8(s, 0x24), self.g8(s, 0x26),
+                                                  self.g8(s, 0x30), self.g8(s, 0x32));
+            self.p8(s, 0x19E, view);
+            self.p8(s, 0x1D0, bonus);
+        } else {
+            self.p8(s, 0x1D0, (self.s8f(s, 0x192) > 3) as u8);
+            if self.g8(s, 0x30) == 0x2B {
+                let v = self.s8f(s, 0x1D0) + 5 - (100 - self.s8f(s, 0x32)) / 20;
+                self.p8(s, 0x1D0, v as u8);
+            }
+        }
+        // Mod merc_perks (Insert #15515 part 11): Ears' Big Ears adds +3 / +5 / +7 by rank on top.
+        let ears = crate::perks::big_ears(self.g8(s, 0x179), self.g8(s, 0x192));
+        if ears > 0 {
+            self.p8(s, 0x1D0, self.g8(s, 0x1D0).wrapping_add(ears));
         }
     }
     /// Wakes (1 / 0).
@@ -1330,9 +1401,12 @@ impl Ctx {
     fn soldier_start(&self, s: usize) {
         let w = self.w;
         let slot = self.g8(s, 0x17A) as usize;
-        // 1.
+        // 1. Fan fix F73 (#70 row 59): 1.15m stops before +0x1F0, the bleed timer (0x2C03F add eax, 8).
+        let last = if crate::fanfix::on(73) { 0x1EE } else { 0x1F0 };
         for o in [0x1EA, 0x1EC, 0x1EE, 0x1F0] {
-            self.p16(s, o, 1000);
+            if o <= last {
+                self.p16(s, o, 1000);
+            }
         }
         // 2.
         let cur = unsafe { (*w).cur_sector };
@@ -1409,7 +1483,12 @@ impl Ctx {
             self.p16(s, 0xF0, 0);
             self.p8(s, 0x1C4, 0);
             self.p8(s, 0x194, 0);
-            self.p8(s, 0x1A5, shared::max_ap(w, self.h, s) as u8);
+            let ap = shared::max_ap(w, self.h, s) as u8;
+            // Extra X03 AIM (#70 row 56; 1.15m 0x2C2EB -> 0x4279C): the AP at sector entry also goes to +0x139.
+            if crate::fanfix::extra_on(3) {
+                self.p8(s, 0x139, ap);
+            }
+            self.p8(s, 0x1A5, ap);
             self.armour_bonus(s);
             // b.
             self.p16(s, 0x11A, 0xA);
@@ -1480,8 +1559,11 @@ impl Ctx {
                 self.p8(s, o, 0);
             }
             self.p32(s, 0xA0, 500);
-            // SetViewPose? 0x2B6A0 (called by UseInventoryItem? 0x1D9B8 when the inventory closes).
-            self.p8(s, 0x19E, view_pose(self.g8(s, 0x192), self.g8(s, 0x24)));
+            // SetViewPose? 0x2B6A0 (called by UseInventoryItem? 0x1D9B8 when the inventory closes). #70 F75: 1.15m
+            // InitSoldierNames 0x2C57A jumps over it; ArmorBonus? (step c) wrote +0x19E.
+            if !crate::fanfix::on(75) {
+                self.p8(s, 0x19E, view_pose(self.g8(s, 0x192), self.g8(s, 0x24)));
+            }
             // i.
             if slot >= 8 {
                 self.p8(s, 0x179, 0x40);
@@ -1543,6 +1625,28 @@ pub fn view_pose(level: u8, item3: u8) -> u8 {
         p = p.wrapping_add(1);
     }
     p
+}
+
+/// #70 F75 (row 94): 1.15m ArmorBonus? 0x5383C. Returns (view range +0x19E, skill bonus +0x1D0) from the level byte
+/// (+0x192), item 3 (goggles 0x27: type +0x24, condition +0x26) and item 4 (extended ear 0x2B: +0x30, +0x32). The view
+/// range is 7, + 1 for level > 2 (signed), + 1 for goggles; the bonus is 5 - (100 - condition) / 20 for the ear, + 1 for
+/// level > 3. An item counts only at condition 10 and up (signed), so a damaged item gives no bonus.
+pub fn armour_bonus_115m(level: u8, item3: u8, cond3: u8, item4: u8, cond4: u8) -> (u8, u8) {
+    let mut view: u8 = 7;
+    if level as i8 > 2 {
+        view += 1;
+    }
+    if item3 == 0x27 && cond3 as i8 >= 10 {
+        view += 1;
+    }
+    let mut bonus: u8 = 0;
+    if item4 == 0x2B && cond4 as i8 >= 10 {
+        bonus = 5u8.wrapping_sub(((100 - cond4 as i8 as i32) / 20) as u8);
+    }
+    if level as i8 > 3 {
+        bonus = bonus.wrapping_add(1);
+    }
+    (view, bonus)
 }
 
 impl Ctx {
@@ -2237,6 +2341,9 @@ impl Ctx {
                 if self.s_get(0x96 + i) as i8 > 0 {
                     self.xra_enemy(k);
                     self.equip(k, (self.s_get(0x96 + i) == 2) as u8);
+                    if crate::fanfix::extra_on(1) {
+                        self.replace_op(k); // X01 GEAR: after the roll (1.15m cave 0x1995D)
+                    }
                     let it = self.s_get(0x9E);
                     if it != 0 && !given {
                         self.p8(k, 0x6C, it);
@@ -2517,26 +2624,11 @@ impl Ctx {
                     return;
                 }
                 let t = self.g16(sel, 0x114) as i16 as i32;
-                let px = (t % 56) * 16;
-                let py = (t / 56) * 14;
-                let on = (*w).opt_onscreen;
-                let (vx, vy, vw, vh) = ((*w).view_x, (*w).view_y, (*w).view_w, (*w).view_h);
-                let outside = px < vx || px >= vx.wrapping_add(vw) || py < vy || py >= vy.wrapping_add(vh);
-                if on != 0 && outside {
-                    let m = if on < 2 { 0x70 } else { 0xA0 };
-                    (*w).view_x = px - m + 16;
-                    let mut y = py.wrapping_sub(vh / 2).wrapping_add(14);
-                    while y % 14 != 0 {
-                        y = y.wrapping_sub(1);
-                    }
-                    (*w).view_y = y;
-                    // JumpViewToTile? 0x3F490 ends in ClampView 0x24830 (loadsector_diff).
-                    (*w).view_x = (*w).view_x.max(0).min(0x380 - vw);
-                    (*w).view_y = (*w).view_y.max(0).min(0x310 - vh);
-                }
+                let view = ((*w).view_x, (*w).view_y, (*w).view_w, (*w).view_h);
+                ((*w).view_x, (*w).view_y) = entry_view(Some(t), (*w).opt_onscreen, view, logic_wide());
             } else {
-                (*w).view_x = 336;
-                (*w).view_y = 308;
+                let view = ((*w).view_x, (*w).view_y, (*w).view_w, (*w).view_h);
+                ((*w).view_x, (*w).view_y) = entry_view(None, (*w).opt_onscreen, view, logic_wide());
             }
         }
     }
@@ -2568,7 +2660,8 @@ pub(crate) fn blast_kind(y: u8) -> u8 {
         y - 0x12
     } else if y <= 0x1D {
         2
-    } else if y == 0x5D {
+    } else if crate::perks::is_rock(y) {
+        // Insert #14788: 0x5D, or the baseball (mod)
         1
     } else {
         3
@@ -3095,6 +3188,7 @@ pub extern "C" fn ja1_enter_sector(w: *mut Ja1World, h: *const Ja1Host, entry_ti
         if let Some(c) = Ctx::new(w, h) {
             if c.soldiers_ok() {
                 c.enter_sector(entry_tile);
+                crate::perks::dug_arrive();
             }
         }
     })
@@ -4485,3 +4579,28 @@ mod guard_world_tests {
         assert_eq!(buf, [0, 0, 0, 0, 5, 0]);
     }
 }
+
+#[cfg(test)]
+mod entry_view_tests {
+    use super::*;
+
+    /// Insert #15017 rule 5 step 2: the entry view with the mod's logic view; off = the 1.13b JumpViewToTile result.
+    #[test]
+    fn entry_view_wide_logic_view() {
+        let t = 30 * 56 + 25; // pixel point (400, 420)
+        let old = (5000, 5000, 224, 168);
+        assert_eq!(entry_view(Some(t), 1, old, false), (400 - 0x70 + 16, 350));
+        assert_eq!(entry_view(Some(t), 1, old, true), (400 - 0x70 + 16, 350), "224 wide: same margin");
+        assert_eq!(entry_view(Some(t), 0, old, true), (5000, 5000), "view mode off: no move");
+        let wide = (5000, 5000, 448, 336);
+        assert_eq!(entry_view(Some(t), 1, wide, true), (400 - 224 + 16, 266));
+        assert_eq!(entry_view(Some(t), 1, wide, false), (400 - 0x70 + 16, 266));
+        assert_eq!(entry_view(Some(t), 1, (192, 266, 448, 336), true), (192, 266), "inside: no move");
+        // No byte 2: (336, 308) in 1.13b; the logic view round (448, 392).
+        assert_eq!(entry_view(None, 1, old, false), (336, 308));
+        assert_eq!(entry_view(None, 1, old, true), (336, 308));
+        assert_eq!(entry_view(None, 1, wide, true), (224, 224));
+        assert_eq!(entry_view(None, 1, (0, 0, 896, 784), true), (0, 0));
+    }
+}
+

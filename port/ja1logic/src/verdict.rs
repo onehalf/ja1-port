@@ -166,6 +166,7 @@ fn day_score(w: *mut Ja1World) -> i32 {
     if wd.idle_day != 0 && v > 0 {
         v = 0;
     }
+    let old_success = a8(w, SUCCESS);
     if v < 0 {
         let streak = a8(w, STREAK).wrapping_add(1);
         a8_put(w, STREAK, streak);
@@ -179,7 +180,14 @@ fn day_score(w: *mut Ja1World) -> i32 {
         a8_put(w, STREAK, 0);
         a8_put(w, SUCCESS, a8(w, SUCCESS).wrapping_add(v as u8));
     }
-    (v as i32).clamp(-3, 3)
+    let clamped = (v as i32).clamp(-3, 3);
+    // #70 row 54 (extra X09 Go Ahead), 1.15m DayScore 0x613A9 -> cave 0x5949D: the success points move by the
+    // clamped score, bad days too (the raw add above is undone), never below 0.
+    if crate::fanfix::go_ahead() {
+        let t = old_success as i32 + clamped;
+        a8_put(w, SUCCESS, if t < 0 { 0 } else { t as u8 });
+    }
+    clamped
 }
 
 struct V<'a> {

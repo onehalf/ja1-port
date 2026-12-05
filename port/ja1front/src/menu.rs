@@ -37,6 +37,8 @@ pub struct Menu {
     main_pal: [u8; 768],
     room_pal: [u8; 768],
     save_dir: Option<PathBuf>,
+    /// The game folder (beside JA.EXE): one place of QICKSTRT.SAV.
+    game_dir: PathBuf,
     pub screen: Screen,
     /// The screen picture and its palette (6-bit).
     pub buf: Vec<u8>,
@@ -71,7 +73,7 @@ pub struct Menu {
 
 /// C: a file GAMEn.SAV (n = 0..9) exists in the save directory.
 pub fn any_game_save(dir: Option<&Path>) -> bool {
-    dir.is_some_and(|d| (0..10).any(|n| d.join(format!("GAME{}.SAV", n)).is_file()))
+    dir.is_some_and(|d| (0..10).any(|n| crate::iso::any_case(&d.join(format!("GAME{}.SAV", n))).is_file()))
 }
 
 fn member(arc: &[u8], name: &str) -> Result<Vec<u8>, i32> {
@@ -89,6 +91,11 @@ fn palette(f: &[u8]) -> Result<[u8; 768], i32> {
 
 const DIFF_ROWS: [&str; 3] = ["EASIER", "NORMAL", "HARDER"];
 const DIFF_Y: [i32; 3] = [80, 100, 120];
+// Extra X09 Go Ahead (#70 row 54): 1.15m NewGameSetup draws and tests a fourth row "GO AHEAD" (string 0xE0CFD; the
+// row loops 0x4F635 / 0x4F758 jl -> jle, Up / Down wrap at 0x4F6D9 over 4 rows). Its y is the y table's word 3
+// (0x96258 = 90, the first Quick-Save row) + 50 = 140 (caves 0x58C8B, 0x59D1B, 0x2117E for the key warp).
+const DIFF_ROWS4: [&str; 4] = ["EASIER", "NORMAL", "HARDER", "GO AHEAD"];
+const DIFF_Y4: [i32; 4] = [80, 100, 120, 140];
 const QS_ROWS: [&str; 2] = ["No Quick-Save in Combat", "Quick-Save Anytime!"];
 const QS_Y: [i32; 2] = [90, 110];
 
@@ -108,14 +115,14 @@ impl Menu {
         crate::sound::screen_main(iso, exe);
         let (c, pd) = (crate::common(iso)?, panel::panel_data(iso, exe)?);
         let dir = Path::new(exe).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let arc = std::fs::read(dir.join("DAT").join("OFFICE.DAT")).map_err(|_| crate::E_FILE)?;
+        let arc = crate::datacache::read(dir.join("DAT").join("OFFICE.DAT")).map_err(|_| crate::E_FILE)?;
         let mm = member(&arc, "MAINMENU.PCX")?;
         let st = member(&arc, "STARTEXT.PCC")?;
         let room = member(&arc, "ROOM.PCX")?;
         let pic = |f: &[u8]| panel::pcx(f).map_err(|_| crate::E_FILE);
         let cont = any_game_save(save_dir.as_deref());
         let mut m = Menu { pd, c, main: pic(&mm)?, rows: pic(&st)?, main_pal: palette(&mm)?, room_pal: palette(&room)?,
-                           save_dir, screen: Screen::Main, buf: vec![0; PW * PH], pal: [0; 768], cont, l: 0, v: 99,
+                           save_dir, game_dir: dir, screen: Screen::Main, buf: vec![0; PW * PH], pal: [0; 768], cont, l: 0, v: 99,
                            s: -1, k: 0, d: 0, chosen: 0, wait_up: None, warp: None, intro: false, trace: None, lines: vec![], fades: vec![] };
         m.open(cont as i32);
         Ok(m)
@@ -201,7 +208,13 @@ impl Menu {
     }
 
     fn rows_of(&self) -> (&'static [&'static str], &'static [i32]) {
-        if self.screen == Screen::Difficulty { (&DIFF_ROWS, &DIFF_Y) } else { (&QS_ROWS, &QS_Y) }
+        if self.screen != Screen::Difficulty {
+            (&QS_ROWS, &QS_Y)
+        } else if ja1logic::fanfix::extra_on(9) {
+            (&DIFF_ROWS4, &DIFF_Y4)
+        } else {
+            (&DIFF_ROWS, &DIFF_Y)
+        }
     }
 
     /// Set Difficulty or Set Quick-Save Mode: the black screen with the title and the plain rows; S = −1.
@@ -339,7 +352,7 @@ impl Menu {
     }
 
     fn poll_choice(&mut self, mut x: i32, mut y: i32, left: bool, keys: &mut VecDeque<u8>) -> Option<Outcome> {
-        let n = if self.screen == Screen::Difficulty { 3 } else { 2 };
+        let n = self.rows_of().0.len() as i32;
         let s0 = self.s;
         if let Some((ext, b)) = Self::key(keys) {
             self.k = b;
@@ -398,15 +411,64 @@ impl Menu {
         None
     }
 
-    /// No GAME0.SAV and a QICKSTRT.SAV in the save directory: QICKSTRT.SAV becomes GAME0.SAV.
+    /// No GAME0.SAV in the save directory: a QICKSTRT.SAV becomes the Quickstart slot GAME0.SAV (`quickstart_copy`).
     fn quickstart_rename(&self) {
         if let Some(d) = self.save_dir.as_deref() {
-            let (g, q) = (d.join("GAME0.SAV"), d.join("QICKSTRT.SAV"));
-            if !g.exists() && q.exists() {
-                if let Err(e) = std::fs::rename(&q, &g) {
-                    eprintln!("menu: QICKSTRT.SAV: {}", e);
-                }
+            if let Err(e) = quickstart_copy(d, &self.game_dir) {
+                eprintln!("menu: QICKSTRT.SAV: {}", e);
             }
         }
+    }
+}
+
+/// Insert #14729 part 3: when `save_dir` has no GAME0.SAV, copy the first QICKSTRT.SAV (any case) of the save folder,
+/// the game folder or `<game folder>/__support/save/` (where GOG puts it) to `save_dir/GAME0.SAV`. The source stays
+/// (the original renames it in its own folder; a copy keeps the GOG file). True = a copy was made.
+pub fn quickstart_copy(save_dir: &Path, game_dir: &Path) -> std::io::Result<bool> {
+    if crate::iso::find_any_case(save_dir, "GAME0.SAV").is_some() {
+        return Ok(false);
+    }
+    let q = [save_dir.to_path_buf(), game_dir.to_path_buf(), game_dir.join("__support").join("save")]
+        .iter().find_map(|d| crate::iso::find_any_case(d, "QICKSTRT.SAV"));
+    match q {
+        Some(q) => std::fs::copy(q, save_dir.join("GAME0.SAV")).map(|_| true),
+        None => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod quickstart_tests {
+    /// Insert #14729 part 3: a GOG-layout folder with only `__support/save/qickstrt.sav` gives saves/GAME0.SAV with
+    /// its bytes and the source stays; a save-folder copy wins over the game-folder ones; an existing GAME0.SAV stays.
+    #[test]
+    fn quickstart_copy_keeps_source() {
+        let d = std::env::temp_dir().join(format!("ja1_quickstart_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (game, saves) = (d.join("game"), d.join("saves"));
+        std::fs::create_dir_all(game.join("__support").join("save")).unwrap();
+        std::fs::create_dir_all(&saves).unwrap();
+        let src = game.join("__support").join("save").join("qickstrt.sav");
+        std::fs::write(&src, b"gog").unwrap();
+        assert!(super::quickstart_copy(&saves, &game).unwrap());
+        assert_eq!(std::fs::read(saves.join("GAME0.SAV")).unwrap(), b"gog");
+        assert_eq!(std::fs::read(&src).unwrap(), b"gog", "the source stays");
+        // GAME0.SAV there: no copy.
+        std::fs::write(saves.join("QICKSTRT.SAV"), b"own").unwrap();
+        assert!(!super::quickstart_copy(&saves, &game).unwrap());
+        assert_eq!(std::fs::read(saves.join("GAME0.SAV")).unwrap(), b"gog");
+        // The save folder's own copy comes first; then the game folder root before __support/save.
+        std::fs::remove_file(saves.join("GAME0.SAV")).unwrap();
+        std::fs::write(game.join("QICKSTRT.SAV"), b"root").unwrap();
+        assert!(super::quickstart_copy(&saves, &game).unwrap());
+        assert_eq!(std::fs::read(saves.join("GAME0.SAV")).unwrap(), b"own");
+        std::fs::remove_file(saves.join("GAME0.SAV")).unwrap();
+        std::fs::remove_file(saves.join("QICKSTRT.SAV")).unwrap();
+        assert!(super::quickstart_copy(&saves, &game).unwrap());
+        assert_eq!(std::fs::read(saves.join("GAME0.SAV")).unwrap(), b"root");
+        // Nothing anywhere: no copy.
+        std::fs::remove_dir_all(&game).unwrap();
+        std::fs::remove_file(saves.join("GAME0.SAV")).unwrap();
+        assert!(!super::quickstart_copy(&saves, &game).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

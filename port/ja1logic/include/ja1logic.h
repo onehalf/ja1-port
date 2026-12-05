@@ -494,6 +494,10 @@ void    ja1_melee_hit(Ja1World *w, const Ja1Host *h, int32_t slot);             
 void    ja1_revive_roll(Ja1World *w, const Ja1Host *h, int32_t slot);                        /* = library op 76 revive_roll */
 void    ja1_merc_dies(Ja1World *w, const Ja1Host *h, int32_t slot, int32_t quiet);   /* = library op 82 merc_dies */
 void    ja1_forget_soldier(Ja1World *w, const Ja1Host *h, int32_t slot);
+int32_t ja1_crowbar(Ja1World *w, const Ja1Host *h, int32_t slot, int32_t tile, int32_t flag);  /* UseCrowbar? 0x3B474 */
+void ja1_use_throw(Ja1World *w, const Ja1Host *h, int32_t slot, int32_t entry);  /* UseThrow? 0x535E8: entry = record offset */
+int32_t ja1_tile_standable(Ja1World *w, const Ja1Host *h, int32_t tile);  /* TileStandable 0x23538 */
+void    ja1_age_knowledge(Ja1World *w, const Ja1Host *h, int32_t side);  /* AgeKnowledge? 0x741F8 */
 /* shooting.md batch 5 */
 void    ja1_start_attack(Ja1World *w, const Ja1Host *h, int32_t slot, int32_t tile);   /* = library op 79 */
 void    ja1_attack_go(Ja1World *w, const Ja1Host *h, int32_t slot);                  /* = library op 80 */

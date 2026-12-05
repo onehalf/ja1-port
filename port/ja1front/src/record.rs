@@ -6,6 +6,10 @@
 //! - `DIR/meta.txt`: port commit, JA.EXE sha256, start time, and one `start` line per game start (new game,
 //!   continue, quick continue, save).
 //!
+//! Insert #15332 part 2: with the event log mod on (eventlog::on) and no `JA1_RECORD_DIR`, the recorder writes
+//! only `events.log`, into the game folder of the play (`set_game_dir`: the save folder, `saves/<GAME>/`); no day
+//! save copies, no meta.txt. Lines are only appended. `JA1_RECORD_DIR` set wins, as before.
+//!
 //! The recorder only reads the world: it draws no random number and writes nothing into the world, so play with
 //! and without it is the same (validate/record_diff.py). Off by default. An error: one stderr line, play goes on.
 
@@ -52,9 +56,10 @@ pub fn on() -> bool {
     with(|_| ()).is_some()
 }
 
-/// One event line into events.log.
+/// One event line into events.log: the recorder's folder with `JA1_RECORD_DIR`, else the game folder while the
+/// event log mod is on (part 2).
 pub fn event(line: &str) {
-    with(|r| {
+    let full = with(|r| {
         if let Some(f) = r.events.as_mut() {
             if let Err(e) = writeln!(f, "{}", line) {
                 eprintln!("record: events.log: {}", e);
@@ -62,6 +67,69 @@ pub fn event(line: &str) {
             }
         }
     });
+    if full.is_none() && crate::eventlog::on() {
+        if let Ok(mut g) = LOG.lock() {
+            if let Some(l) = g.as_mut() {
+                l.write(line);
+            }
+        }
+    }
+}
+
+/// The events.log of the game folder (event log mod on, no `JA1_RECORD_DIR`). The file opens at its first line
+/// (append); an error: one stderr line, no more tries in this folder.
+struct GameLog {
+    dir: PathBuf,
+    file: Option<std::fs::File>,
+    failed: bool,
+}
+
+impl GameLog {
+    fn write(&mut self, line: &str) {
+        if self.failed {
+            return;
+        }
+        if self.file.is_none() {
+            let p = self.dir.join("events.log");
+            match std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+                Ok(f) => self.file = Some(f),
+                Err(e) => {
+                    eprintln!("record: {}: {}", p.display(), e);
+                    self.failed = true;
+                    return;
+                }
+            }
+        }
+        if let Err(e) = writeln!(self.file.as_mut().unwrap(), "{}", line) {
+            eprintln!("record: {}: {}", self.dir.join("events.log").display(), e);
+            self.file = None;
+            self.failed = true;
+        }
+    }
+}
+
+static LOG: Mutex<Option<GameLog>> = Mutex::new(None);
+
+/// The events.log that `event` writes now (`JA1_RECORD_DIR`, else the game folder while the event log mod is on);
+/// the log window reads its span back from it (Insert #15332 part 4).
+pub fn events_path() -> Option<PathBuf> {
+    if let Some(p) = with(|r| r.dir.join("events.log")) {
+        return Some(p);
+    }
+    if !crate::eventlog::on() {
+        return None;
+    }
+    LOG.lock().ok()?.as_ref().map(|l| l.dir.join("events.log"))
+}
+
+/// The game folder of the play (the save folder; `None` = no folder, as a script without `JA1_SAVE_DIR`): where
+/// events.log goes while the event log mod is on and `JA1_RECORD_DIR` is not set.
+pub fn set_game_dir(dir: Option<&Path>) {
+    if let Ok(mut g) = LOG.lock() {
+        if g.as_ref().map(|l| l.dir.as_path()) != dir {
+            *g = dir.map(|d| GameLog { dir: d.to_path_buf(), file: None, failed: false });
+        }
+    }
 }
 
 /// A game start: the first one writes the meta.txt head (commit, JA.EXE sha256, start time); each one appends
@@ -180,6 +248,26 @@ mod tests {
         assert_eq!(free_name(&d, 3), d.join("day3-2.SAV"));
         std::fs::write(d.join("day3-2.SAV"), b"x").unwrap();
         assert_eq!(free_name(&d, 3), d.join("day3-3.SAV"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Insert #15332 part 2: the game folder's events.log only gets lines appended (an old file keeps its lines); a
+    /// missing folder gives one error and no more tries.
+    #[test]
+    fn game_log_appends_and_keeps_old_lines() {
+        let d = std::env::temp_dir().join(format!("ja1reclog_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("events.log"), "ev day 1\n").unwrap();
+        let mut l = GameLog { dir: d.clone(), file: None, failed: false };
+        l.write("ev load quick day 1");
+        l.write("ev day 2");
+        drop(l);
+        let mut l = GameLog { dir: d.clone(), file: None, failed: false };
+        l.write("ev load day day 2");
+        assert_eq!(std::fs::read_to_string(d.join("events.log")).unwrap(), "ev day 1\nev load quick day 1\nev day 2\nev load day day 2\n");
+        let mut bad = GameLog { dir: d.join("no_such_folder"), file: None, failed: false };
+        bad.write("ev day 3");
+        assert!(bad.failed && bad.file.is_none());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

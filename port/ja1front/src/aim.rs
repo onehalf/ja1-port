@@ -30,7 +30,15 @@ extern "C" {
 }
 
 pub const SOLDIER: usize = 0x200;
-const PROFILE: usize = 0x5A;
+pub(crate) const PROFILE: usize = 0x5A;
+/// #76 Insert #14873: the trait header = line 1 of the text panel (x, y); the bio or the trait cards start at
+/// TRAIT_TOP below it (1.13b: the bio at y 93).
+const TRAIT_HEAD: (i32, i32) = (8, 93);
+const TRAIT_TOP: i32 = 104;
+/// #76 Insert #14873: the last text row of the trait cards (the text panel ends at y 169; a 9-px row from 158).
+const TRAIT_LAST_ROW: i32 = 158;
+/// #76 Insert #14881: the space between two trait cards on the TRAIT page.
+const TRAIT_GAP: i32 = 4;
 /// The darkening table of the screen (g_remapTables[30]: the face darkening and the message boxes).
 const DARK: usize = 30;
 
@@ -136,7 +144,7 @@ enum Over {
     /// 1 = a button down, 2 = both up), the voice has a name sample, Item Info on, the kept mouse position and the
     /// mouse position after step 6.
     Item { img: Option<Vec<u8>>, shown: crate::iteminfo::Shown, step: u8, voice: bool, info: bool, kept: (i32, i32),
-           at: (i32, i32) },
+           at: (i32, i32), boxed: Option<crate::iteminfo::Info> },
     /// AddFunds? 0x514A4 mode 1: the shown balance counts down. Nothing else runs: the original waits inside.
     Count(FundsCount),
     /// The screen ends (after the boxes before it).
@@ -150,11 +158,11 @@ pub struct FundsCount {
     left: i32,
     step: i32,
     /// When the next step is due. BusyWait? 0x67250 is a calibrated loop, not the BIOS clock: real time here.
-    next: Option<std::time::Instant>,
+    next: Option<crate::dostime::Instant>,
     /// The face click with the old-debt answer (mode 3) goes on after the count for this profile.
     then_profile: Option<usize>,
     /// For the window's log line: the first step and the number of steps.
-    first: Option<std::time::Instant>,
+    first: Option<crate::dostime::Instant>,
     steps: u32,
 }
 
@@ -229,6 +237,94 @@ struct AimData {
     quotes: Vec<u8>,
 }
 
+/// #76 Insert #14881: does profile `pi` have a TRAIT page (a shown trait name other than the discover "?")?
+/// (perk_display off: no header and no TRAIT page.)
+fn has_trait_page(profiles: &[u8], pi: usize) -> bool {
+    let pers = profiles[pi * PROFILE + 0x2F];
+    ja1logic::perks::trait_line(pi as u8, pers).is_some() && ja1logic::perks::trait_shown(pi as u8, pers).iter().any(|&t| t != "?")
+}
+
+/// #76 Insert #14881: the view drawn for the kept view `view` (AIM_VIEW keeps 2 across mercs; a merc with no TRAIT
+/// page shows the BIO page).
+fn shown_view(view: u8, traits: bool) -> u8 {
+    if view == 2 && !traits { 0 } else { view }
+}
+
+/// #76 Insert #14881: the view after a press on GEAR / BIO: BIO -> GEAR -> TRAIT -> BIO, or 1.13b's BIO <-> GEAR.
+fn next_view(view: u8, traits: bool) -> u8 {
+    match view {
+        0 => 1,
+        1 if traits => 2,
+        _ => 0,
+    }
+}
+
+/// #76 Insert #14881: the GEAR / BIO button label on view `view` = the page the next press opens.
+fn view_label(view: u8, traits: bool) -> &'static [u8] {
+    match view {
+        0 => b"GEAR",
+        1 if traits => b"TRAIT",
+        _ => b"BIO",
+    }
+}
+
+/// Insert #15420: the A.I.M. trait name colours (Good gold, Mixed gray, Bad brick red); Joke = perks::JOKE_INK_AIM per
+/// letter. A name with no kind (the discover "?") keeps the old 0x27.
+const TRAIT_INK_AIM: [u8; 3] = [0x10, 0xE7, 0x5E];
+
+/// The A.I.M. trait header of profile `pi` (trait_line): the full names, or (Insert #15515 part 2 rest) the short
+/// names (perks::short_name) when the full line is wider than the text panel (217): Gary's three names.
+fn trait_head(fonts: &[panel::Font; 3], pi: u8, pers: u8) -> Option<String> {
+    let t = ja1logic::perks::trait_line(pi, pers)?;
+    if panel::text_width(fonts, 2, t.as_bytes()) + 3 <= 217 {
+        return Some(t);
+    }
+    let (label, names) = t.split_once(": ")?;
+    let short: Vec<&str> = names.split(", ").map(|n| ja1logic::perks::short_name(
+        ja1logic::perks::TRAIT_NAMES_ALL.iter().find(|&&a| a == n).copied().unwrap_or(""))).collect();
+    if short.iter().any(|s| s.is_empty()) {
+        return Some(t);
+    }
+    Some(format!("{}: {}", label, short.join(", ")))
+}
+
+/// The top row of the last card line of the TRAIT page of profile `pi` (personality `pers`, rank `rank`) when the cards start at
+/// row `top` (as the page draws them: lines of 9, TRAIT_GAP between two cards).
+fn trait_cards_end(fonts: &[panel::Font; 3], pi: u8, pers: u8, rank: u8, top: i32) -> i32 {
+    let mut y = top;
+    let mut last = top;
+    for t in ja1logic::perks::trait_shown(pi, pers).into_iter().filter(|&t| t != "?") {
+        let text = format!("{}: {}", ja1logic::perks::rank_label(t, rank), ja1logic::perks::trait_card_rank(t, rank));
+        let (ls, _) = crate::msgbox::lines_wrap(&fonts[2].widths, text.as_bytes(), 217);
+        last = y + 9 * (ls.len() as i32 - 1);
+        y += 9 * ls.len() as i32 + TRAIT_GAP;
+    }
+    last
+}
+
+/// Insert #15420: draw trait name `t` at (x, y) in font 2 in the colour of kind `kind`; the answer = the x after it.
+fn trait_name_text(p: &mut Painter, t: &str, x: i32, y: i32, kind: Option<ja1logic::perks::TraitKind>) -> i32 {
+    use ja1logic::perks::TraitKind::*;
+    let ink = match kind {
+        Some(Good) => TRAIT_INK_AIM[0],
+        Some(Mixed) => TRAIT_INK_AIM[1],
+        Some(Bad) => TRAIT_INK_AIM[2],
+        None => 0x27,
+        Some(Joke) => {
+            let (mut x, mut step) = (x, 0);
+            for b in t.bytes() {
+                let (c, n) = ja1logic::perks::joke_ink(&ja1logic::perks::JOKE_INK_AIM, b, step);
+                step = n;
+                p.text(&[b], x, y, false, c.unwrap_or(0x29), 0xFE, 2);
+                x += panel::text_width(&p.d.fonts, 2, &[b]);
+            }
+            return x;
+        }
+    };
+    p.text(t.as_bytes(), x, y, false, ink, 0xFE, 2);
+    x + panel::text_width(&p.d.fonts, 2, t.as_bytes())
+}
+
 /// LoadBioQuoteEdt 0x234E0: the 320 bytes of profile `pi` in EDT/BIOQUOTE.EDT.
 pub(crate) fn bio_record(bio: &[u8], pi: usize) -> &[u8] {
     bio.get(pi * 320..pi * 320 + 320).unwrap_or(&[])
@@ -237,11 +333,14 @@ pub(crate) fn bio_record(bio: &[u8], pi: usize) -> &[u8] {
 pub(crate) fn edt(iso: &str, exe: &str, name: &str) -> Vec<u8> {
     // OpenCDFile 0x38304: the game folder first, then the CD.
     let dir = std::path::Path::new(exe).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    if let Ok(b) = std::fs::read(dir.join("EDT").join(name)) {
-        return b;
-    }
-    let Ok(mut i) = crate::iso::Iso::open(iso) else { return Vec::new() };
-    i.read(&format!("EDT/{}", name)).unwrap_or_default()
+    let mut b = crate::datacache::read(dir.join("EDT").join(name)).ok().unwrap_or_else(|| {
+        crate::iso::Iso::open(iso).ok().and_then(|mut i| i.read(&format!("EDT/{}", name)).ok()).unwrap_or_default()
+    });
+    // Port fix P26 (Insert #14831): the spelling fixes of the quote text, before the DG overlay so a DG pick wins.
+    crate::spellfix::apply(name, &mut b, ja1logic::fanfix::port_on(26));
+    // #43 dg_voices: the lines whose pick is the Deadly Games version (off: no change).
+    crate::dgvoice::overlay(&dir, name, &mut b);
+    b
 }
 
 /// A record's text: up to the first 0, every byte but the space taken − 1.
@@ -347,7 +446,8 @@ pub fn stats_page(main: &[u8], pd: &panel::PanelData, c: &crate::Common, soldier
         num(&mut p, right[i], 6, 274, *y);
     }
     p.text(b"Overall Rating:", 107, 185, false, 0x29, 7, 1);
-    num(&mut p, rating & 0xFF, 3, 195, 185);
+    // Extra X07 RATING: 1.15m 0x22FB0 draws the whole score (1.13b masks it to a byte).
+    num(&mut p, if ja1logic::fanfix::extra_on(7) { rating } else { rating & 0xFF }, 3, 195, 185);
     p.text(b"%", 213, 185, false, 0x1D, 9, 1);
     Some((img, pal))
 }
@@ -388,8 +488,10 @@ pub struct Aim {
     pub pal: [u8; 768],
     /// Mode M of the page, the interview counts, view V (0 = bio, 1 = gear), X of mode 3.
     mode: u8,
-    asked: [u8; 60],
+    asked: [u8; crate::aimgrid::KINDS],
     view: u8,
+    /// #76 Insert #14881: the merc of the last page drawing has a TRAIT page (for the pressed button face).
+    trait_page: std::cell::Cell<bool>,
     transfer: i32,
     tip: Tooltip,
     over: VecDeque<Over>,
@@ -424,6 +526,7 @@ pub struct Aim {
     pub warp: Option<(i32, i32)>,
     /// The quote box: the place of the mouse before and after the move of YesNoPrompt? 0x28D88.
     talk_mouse: Option<((i32, i32), (i32, i32))>,
+    /// #76 merc_perks display: polls with the mouse on the trait line, and whether the trait card shows.
     /// The window sets it: the right button held on the face browses again each 200 ms of the game clock
     /// (crate::dostime). Off in a script (a line has no time): only a press browses.
     pub repeat: bool,
@@ -437,11 +540,11 @@ pub struct Aim {
     msg_close: Option<i64>,
     /// The row playing in the question box: its number, the row, the next frame and the time of the last frame
     /// step (None = the first step comes at once).
-    sanim: Option<(i32, crate::sanim::Anim, usize, Option<std::time::Instant>)>,
+    sanim: Option<(i32, crate::sanim::Anim, usize, Option<crate::dostime::Instant>)>,
     /// #42 mod `aim_browser` (aimgrid.rs): the grid state; None = the setting is off (the screen of the original).
     grid: Option<crate::aimgrid::Grid>,
-    /// #42 Insert #13517 item 7: a quote (an interview answer, a hire) ended on the merc page: back to the grid when
-    /// no box is left.
+    /// #42 Insert #13517 item 7 (Insert #14234: only after a hire): a hire put P on the team: back to the grid when
+    /// no box is left. Other quotes end on the merc page that opened them.
     grid_due: bool,
 }
 
@@ -496,12 +599,11 @@ impl Aim {
     /// remark, the page of P, the picture.
     /// `at_p`: the page that holds P (INDEX); else page 1 (the opening).
     fn grid_enter(&mut self, w: &mut World, at_p: bool) -> String {
-        let mut reasons = [0i32; 60];
-        for (q, r) in reasons.iter_mut().enumerate() {
-            *r = 0xFF & self.call(w, |cw, h| unsafe { ja1_aim_refusal_rule(cw, h, q as i32) });
+        let mut kinds = [crate::aimgrid::Hire::No; crate::aimgrid::KINDS];
+        for q in crate::aimgrid::merc_ids(w.profiles.len() / 0x5A, ja1logic::dg_mercs_on()).collect::<Vec<_>>() {
+            let r = 0xFF & self.call(w, |cw, h| unsafe { ja1_aim_refusal_rule(cw, h, q as i32) });
+            kinds[q] = crate::aimgrid::hire_kind(&w.profiles, &w.soldiers, q, |_| r);
         }
-        let kinds: [crate::aimgrid::Hire; 60] =
-            std::array::from_fn(|q| crate::aimgrid::hire_kind(&w.profiles, &w.soldiers, q, |q| reasons[q]));
         let p = self.p(w);
         if let Some(g) = self.grid.as_mut() {
             g.kinds = kinds;
@@ -578,7 +680,7 @@ impl Aim {
         let deceased = panel::archive_member(&main.main, "DECEASED.PCC").ok().and_then(|m| panel::pcx(&m).ok());
         let d = AimData { scr, deceased, bio: edt(iso, exe, "BIOQUOTE.EDT"), quotes: edt(iso, exe, "AIMQUOTE.EDT") };
         Ok(Aim { d, pd, c, main, iso: iso.to_string(), rng: Rng::new(seed), base: vec![0; 64000], pal,
-                          mode: 0, asked: [0; 60], view: AIM_VIEW.load(std::sync::atomic::Ordering::Relaxed), transfer: 0, tip: Tooltip::default(),
+                          mode: 0, asked: [0; crate::aimgrid::KINDS], view: AIM_VIEW.load(std::sync::atomic::Ordering::Relaxed), trait_page: std::cell::Cell::new(false), transfer: 0, tip: Tooltip::default(),
                           over: VecDeque::new(), buttons: 0, held: None, hold: None, ask_down: None, go_wait: None, msg_wait: None, held_keys: vec![], face_timer: 0, heli: heli_charge(w.difficulty),
                           msg_close: None, fire_who: (0, vec![]), said: Vec::new(), warp: None, talk_mouse: None, repeat: false, rep_at: None, exe: exe.to_string(), timed: false,
                           sanim: None, blink: None, blink_sheet: None, blink_shown: 0,
@@ -655,7 +757,7 @@ impl Aim {
                     }
                 }
                 g => {
-                    self.labels(&mut p);
+                    self.labels(&mut p, w);
                     self.team(&mut p, w);
                     self.page(&mut p, w);
                     if let Some(g) = g {
@@ -691,10 +793,10 @@ impl Aim {
         let Some(Over::Count(c)) = self.over.front_mut() else { return false };
         let mut c = *c;
         let mut more = true;
-        while more && (!timed || c.next.is_none_or(|t| std::time::Instant::now() >= t)) {
+        while more && (!timed || c.next.is_none_or(|t| crate::dostime::Instant::now() >= t)) {
             more = c.step();
             c.steps += 1;
-            let due = c.next.unwrap_or_else(std::time::Instant::now);
+            let due = c.next.unwrap_or_else(crate::dostime::Instant::now);
             c.first.get_or_insert(due);
             c.next = Some(due + COUNT_WAIT);
             self.funds_box(c.shown);
@@ -733,9 +835,12 @@ impl Aim {
 
     /// The labels of the buttons EXIT, INFO and GEAR / BIO (the other view): centred at (x + 19, 183), fg 0x2A,
     /// shadow 3, font 1.
-    fn labels(&self, p: &mut Painter) {
-        let gear: &[u8] = if self.view == 0 { b"GEAR" } else { b"BIO" };
-        for (x, label) in [(11, &b"EXIT"[..]), (59, b"INFO"), (108, gear)] {
+    fn labels(&self, p: &mut Painter, w: &World) {
+        let tr = has_trait_page(&w.profiles, self.p(w));
+        let gear = view_label(shown_view(self.view, tr), tr);
+        // #42 Insert #14021: with the grid mod on, the merc page's first button goes BACK to the grid.
+        let exit: &[u8] = if self.grid.is_some() { b"BACK" } else { b"EXIT" };
+        for (x, label) in [(11, exit), (59, b"INFO"), (108, gear)] {
             p.text(label, x + 19, 183, true, 0x2A, 3, 1);
         }
     }
@@ -768,7 +873,9 @@ impl Aim {
 
     /// The page of P: face, stats, nickname, text panel.
     fn page(&self, p: &mut Painter, w: &World) {
-        page_draw(p, &self.c, &self.d, &self.main, self.p(w), &w.profiles, &w.soldiers, self.view, self.mode);
+        self.trait_page.set(has_trait_page(&w.profiles, self.p(w)));
+        let v = shown_view(self.view, self.trait_page.get());
+        page_draw(p, &self.c, &self.d, &self.main, self.p(w), &w.profiles, &w.soldiers, v, self.mode);
     }
 
     /// One poll: the mouse at (x, y), the buttons held (bit 0 left, bit 1 right) and the keys typed before it (a 0
@@ -780,6 +887,23 @@ impl Aim {
             self.msg_wait = Some(crate::invextra::KeyOrClick::new(self.buttons as u8 & 3));
             crate::invextra::set_latch(self.buttons as u8 & 3);
         }
+        out
+    }
+
+    /// Insert #14709 part 3 (qol_keys, not in 1.13b): one notch of the mouse wheel on the #42 grid = a click on its
+    /// PREV (`down` false) or NEXT page arrow: press and release sound, then the arrow's action (the pages wrap as
+    /// with the arrows). Only with the grid shown and no menu, question, box or held button; else nothing.
+    pub fn wheel(&mut self, w: &mut World, down: bool) -> Poll {
+        let mut out = Poll::default();
+        let free = self.held.is_none() && self.ask_down.is_none() && self.over.is_empty() && self.buttons == 0
+            && self.grid.as_ref().is_some_and(|g| g.shown && g.menu.is_none());
+        if !free || !crate::cursor::qol_keys_on() {
+            return out;
+        }
+        crate::sound::screen_button(&self.iso, &self.exe, 0);
+        crate::sound::screen_button(&self.iso, &self.exe, 1);
+        out.lines.push(format!("aim wheel {}", if down { 1 } else { -1 }));
+        self.button_action(w, 3 + down as usize, &mut out);
         out
     }
 
@@ -838,10 +962,23 @@ impl Aim {
             let k = keys.get(i).copied().unwrap_or(0);
             i += 1;
             let p = self.p(w) as i32;
+            // Insert #14025: the arrow keys browse the merc page; with the grid shown that page is hidden.
+            let page_shown = !self.grid.as_ref().is_some_and(|g| g.shown);
             match (ext, k) {
-                (false, 27) => self.leave(w, &mut out),
-                (true, 0x4B | 0x48 | 0x49) => out.lines.extend(self.browse(w, p, -1)),
-                (true, 0x4D | 0x50 | 0x51) => out.lines.extend(self.browse(w, p, 1)),
+                // Insert #14910 Part B: Escape with the grid's SORT / FILTER menu open closes the menu (no pick), as a
+                // click outside it does; the next Escape leaves.
+                (false, 27) if self.grid.as_ref().is_some_and(|g| g.shown && g.menu.is_some()) => {
+                    if let Some(g) = self.grid.as_mut() {
+                        (g.menu, g.menu_hover) = (None, None);
+                    }
+                    out.lines.push("aim grid menu closed".into());
+                    self.redraw(w);
+                }
+                // #42 Insert #14021: Escape on the merc page = BACK to the grid.
+                (false, 27) if !page_shown || self.grid.is_none() => self.leave(w, &mut out),
+                (false, 27) => out.lines.push(self.grid_enter(w, true)),
+                (true, 0x4B | 0x48 | 0x49) if page_shown => out.lines.extend(self.browse(w, p, -1)),
+                (true, 0x4D | 0x50 | 0x51) if page_shown => out.lines.extend(self.browse(w, p, 1)),
                 (false, b'v' | b'V') => {
                     self.over.push_back(Over::Msg { text: crate::data::exe_text(&self.exe, crate::data::VERSION_AIM).as_bytes().to_vec(), left: false });
                     out.lines.push("aim msg version".into());
@@ -910,7 +1047,8 @@ impl Aim {
                 let values = salary_values(&w.soldiers[k * SOLDIER..]);
                 self.over.push_back(Over::Salary { k, values, at: None });
                 out.lines.push(format!("aim salary {} {:?}", k, values));
-            } else if self.view == 1 && buttons & 3 != 0 && self.item_click(w, x, y, &mut out) {
+            } else if self.view == 1 && !grid_shown && buttons & 3 != 0 && self.item_click(w, x, y, &mut out) {
+                // Insert #14025: the kit items belong to the merc page; with the grid shown they are hidden.
             } else if press & 1 != 0 {
                 self.click(w, x, y, &mut out);
             }
@@ -971,8 +1109,9 @@ impl Aim {
                     self.pal = *aim_pal;
                     self.over.pop_front();
                     out.lines.push("aim info end".into());
-                    // #42 Insert #13517 item 7: back from the statistics page to the grid.
-                    if self.grid.is_some() {
+                    // #42 Insert #14234: back to the screen that opened the statistics page (the merc page; the grid
+                    // only when it was shown).
+                    if self.grid.as_ref().is_some_and(|g| g.shown) {
                         out.lines.push(self.grid_enter(w, true));
                     } else {
                         self.redraw(w);
@@ -1066,7 +1205,6 @@ impl Aim {
         if wait.pass(&input).end.is_some() {
             let (n, boxed) = (wait.face.redraws, quote.is_some());
             self.over.pop_front();
-            self.grid_due = self.grid.as_ref().is_some_and(|g| !g.shown);
             crate::sound::screen(|s| s.speech_stop());
             if boxed {
                 if let Some((before, after)) = self.talk_mouse.take() {
@@ -1146,7 +1284,9 @@ impl Aim {
         let count = if it.get(t as usize * 12 + 6).copied() == Some(1) { it.get(t as usize * 12 + 5).copied().unwrap_or(0) as i8 } else { 1 };
         let info = crate::ctlpanel::get(w, 6) != 0;
         let i = crate::iteminfo::Info { profile: pi as u8, t, count, value: 20, numbers: false, opt_info: info,
-                                        opt_sub: crate::ctlpanel::subtitles(w) };
+                                        opt_sub: crate::ctlpanel::subtitles(w), short: crate::iteminfo::short_text_on(),
+                                        stats: crate::iteminfo::item_stats_on().then(|| crate::iteminfo::Stats {
+                                            pal: crate::iteminfo::Pal::from_vga(&self.pal), ..Default::default() }) };
         let mut img = self.picture();
         let mut table0 = self.c.remap[0];
         let shown = {
@@ -1155,7 +1295,7 @@ impl Aim {
         };
         let it = self.main.item_types.clone();
         let (voice, names) = crate::sound::screen(|snd| {
-            let v = crate::iteminfo::voice(&i, &it, false, &|arc, m| snd.inv_has(arc, m));
+            let v = crate::iteminfo::box_voice(crate::iteminfo::item_voice_on(), &i, &it, false, &|arc, m| snd.inv_has(arc, m));
             let names = snd.item_voice(v.as_deref().unwrap_or(&[]));
             (v.is_some(), names)
         });
@@ -1164,13 +1304,14 @@ impl Aim {
         // Step 6, m = 1 (0x20DF1): the mouse place goes to MouseSavePos2?; outside the box the mouse moves to (237, 102).
         let mut at = (x, y);
         if shown == crate::iteminfo::Shown::Box {
-            if let Some(m) = crate::iteminfo::mouse_open(true, (x, y)) {
+            if let Some(m) = crate::iteminfo::mouse_open_for(&i, &self.main, true, (x, y)) {
                 at = m;
                 self.warp = Some(at);
             }
         }
         let img = (shown != crate::iteminfo::Shown::Nothing).then_some(img);
-        self.over.push_back(Over::Item { img, shown, step: 0, voice, info, kept: (x, y), at });
+        let boxed = (shown == crate::iteminfo::Shown::Box).then_some(i);
+        self.over.push_back(Over::Item { img, shown, step: 0, voice, info, kept: (x, y), at, boxed });
         true
     }
 
@@ -1178,8 +1319,20 @@ impl Aim {
     /// panel.md "Item info box" step 7 for the gear view box.
     fn item_wait(&mut self, x: i32, y: i32, out: &mut Poll) {
         let held = self.buttons & 3 != 0;
-        let Some(Over::Item { img, shown, step, voice, info, kept, at }) = self.over.front_mut() else { return };
+        let Some(Over::Item { img, shown, step, voice, info, kept, at, boxed }) = self.over.front_mut() else { return };
         use crate::iteminfo::Shown;
+        // Insert #14588 item 7 (mod path only): the STEEL preview follows the mouse on the STEEL chip
+        if let (Some(i), Some(img)) = (boxed.as_mut(), img.as_mut()) {
+            if let (Some(on), Some(st)) = (crate::iteminfo::steel_hover(&self.pd.fonts, i, &self.main, (x, y)), i.stats.as_mut()) {
+                if on != st.steel {
+                    st.steel = on;
+                    out.lines.push(format!("steel preview {}", if on { "on" } else { "off" }));
+                    let mut table0 = self.c.remap[0];
+                    let mut p = Painter { d: &self.pd, buf: img, table0: &mut table0, table29: panel::table29(&self.c) };
+                    crate::iteminfo::draw(&mut p, &self.main, *i);
+                }
+            }
+        }
         if *step == 0 && !held {
             *step = 1;
         }
@@ -1368,10 +1521,14 @@ impl Aim {
             }
         }
         match b {
+            // #42 Insert #14021: the merc page's BACK opens the grid at this merc; A.I.M. is left from the grid only.
+            0 if self.grid.as_ref().is_some_and(|g| !g.shown) => out.lines.push(self.grid_enter(w, true)),
             0 => self.leave(w, out),
             1 => self.info(w, out),
             2 => {
-                self.view ^= 1;
+                // #76 Insert #14881: BIO -> GEAR -> TRAIT -> BIO (TRAIT only for a merc with a trait page).
+                let tr = has_trait_page(&w.profiles, self.p(w));
+                self.view = next_view(shown_view(self.view, tr), tr);
                 AIM_VIEW.store(self.view, std::sync::atomic::Ordering::Relaxed);
                 self.redraw(w);
                 out.lines.push(format!("aim view {}", self.view));
@@ -1502,6 +1659,8 @@ impl Aim {
         out.lines.push(format!("aim hire {} slot {}", pi, k));
         if k >= 0 {
             self.mode = 1;
+            // #42 Insert #13517 item 7 (kept by Insert #14234): after a hire, the grid comes back when no box is left.
+            self.grid_due = self.grid.as_ref().is_some_and(|g| !g.shown);
         }
         self.redraw(w);
     }
@@ -1557,7 +1716,7 @@ impl Aim {
             return;
         }
         let first = at.is_none();
-        *at = Some(std::time::Instant::now());
+        *at = Some(crate::dostime::Instant::now());
         let mut k0 = if first { 0 } else { *k };
         if k0 >= a.shown() {
             if wait.is_none() {
@@ -1673,7 +1832,11 @@ impl Aim {
             None if self.held.is_some_and(|b| b < 3) && self.grid.as_ref().is_some_and(|g| g.shown) => {
                 crate::aimgrid::draw_pressed_face(&mut p, self.held.unwrap_or(0));
             }
-            None if self.held.is_some() => pressed_button(&mut p, self.held.unwrap_or(0), self.view),
+            None if self.held == Some(0) && self.grid.is_some() => pressed_face(&mut p, 0, b"BACK"),
+            None if self.held.is_some() => {
+                let tr = self.trait_page.get();
+                pressed_button(&mut p, self.held.unwrap_or(0), shown_view(self.view, tr), tr)
+            }
             Some(Over::Msg { text, left: false }) => {
                 crate::msgbox::draw(&mut p, text, &self.c.remap[DARK], crate::msgbox::frame_colour(DARK))
             }
@@ -1735,9 +1898,11 @@ impl Aim {
 /// AimShowMercBio? 0x21648 with AimDrawStats 0x212D8, AimTextPanel 0x214E8, AimDrawMercItems? 0x2186C and
 /// AimDrawTextPanel 0x215BC: the page of profile `pi` over the clean screen. `view` 0 = the biography, else the gear.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn page_draw(p: &mut Painter, c: &crate::Common, d: &AimData, main: &invdraw::InvData, pi: usize, profiles: &[u8],
              soldiers: &[u8], view: u8, mode: u8) {
     let pr = &profiles[pi * PROFILE..(pi + 1) * PROFILE];
+    crate::screen::sibling_team(soldiers);
     if let Ok(m) = panel::archive_member(&main.main, &pi.to_string()) {
         if let Ok((fw, fh, px)) = panel::pcx(&m) {
             for r in 0..50.min(fh) {
@@ -1789,13 +1954,66 @@ fn page_draw(p: &mut Painter, c: &crate::Common, d: &AimData, main: &invdraw::In
         p.buf[78 * PW as usize + 16..78 * PW as usize + 48].copy_from_slice(&d.scr.2[row + 280..row + 312]);
     }
     p.text(&cstr(&pr[0..10]), 38, 76, true, 0x28, 0x32, 2);    // 0x215BC: colour 0x28
-    if view == 0 {
+    // Mod merc_perks (#76 Insert #14873): the trait header = line 1 of the text panel on the BIO and TRAIT pages
+    // ("Trait:" / "Traits:" in the text colour, the names in the stat value colour); the bio or the cards follow at
+    // TRAIT_TOP. No header (perk_display off, no trait) = the 1.13b page.
+    let head = if view == 1 { None } else { trait_head(&p.d.fonts, pi as u8, pr[0x2F]) };
+    // Insert #15515 part 2 rest: on the TRAIT page the header goes when the cards would not fit under it (Gary's
+    // three cards); the card names name the traits then.
+    let head = if view == 2 && head.is_some() && trait_cards_end(&p.d.fonts, pi as u8, pr[0x2F], ja1logic::perks::rank_of(pi as u8, pr[0x44]), TRAIT_TOP) > TRAIT_LAST_ROW
+    {
+        None
+    } else {
+        head
+    };
+    let top = if head.is_some() { TRAIT_TOP } else { TRAIT_HEAD.1 };
+    if let Some(t) = &head {
+        let (label, names) = t.split_once(": ").unwrap_or(("", t));
+        let l = format!("{}:", label);
+        p.text(l.as_bytes(), TRAIT_HEAD.0, TRAIT_HEAD.1, false, 0x29, 0xFE, 2);
+        let x = TRAIT_HEAD.0 + panel::text_width(&p.d.fonts, 2, l.as_bytes()) + 3;
+        // Insert #15420: name by name in the colour of its kind, ", " in the text colour.
+        let rank = ja1logic::perks::rank_of(pi as u8, pr[0x44]);
+        let mut x = x;
+        for (i, n) in names.split(", ").enumerate() {
+            if i > 0 {
+                p.text(b", ", x, TRAIT_HEAD.1, false, 0x29, 0xFE, 2);
+                x += panel::text_width(&p.d.fonts, 2, b", ");
+            }
+            x = trait_name_text(p, n, x, TRAIT_HEAD.1, ja1logic::perks::trait_kind(n, rank));
+        }
+    }
+    if view == 2 {
+        // Insert #14881: the TRAIT page = one card per trait ("Name:" in 0x27, the text in 0x29), TRAIT_GAP between
+        // two cards. (discover: only the traits that fired once; the "?" has no card)
+        let mut y = top;
+        for t in ja1logic::perks::trait_shown(pi as u8, pr[0x2F]).into_iter().filter(|&t| t != "?") {
+            // Insert #14891: the rank of the merc at his profile level +0x44 names and numbers his card.
+            let rank = ja1logic::perks::rank_of(pi as u8, pr[0x44]);
+            let name = format!("{}:", ja1logic::perks::rank_label(t, rank));
+            let text = format!("{} {}", name, ja1logic::perks::trait_card_rank(t, rank)).into_bytes();
+            let (ls, _) = crate::msgbox::lines_wrap(&p.d.fonts[2].widths, &text, 217);
+            for (i, l) in ls.iter().enumerate() {
+                if y <= TRAIT_LAST_ROW {
+                    if i == 0 && l.starts_with(name.as_bytes()) {
+                        trait_name_text(p, &name, 8, y, ja1logic::perks::trait_kind(t, rank));
+                        let w = panel::text_width(&p.d.fonts, 2, name.as_bytes());
+                        p.text(&l[name.len()..], 8 + w, y, false, 0x29, 0xFE, 2);
+                    } else {
+                        p.text(l, 8, y, false, 0x29, 0xFE, 2);
+                    }
+                }
+                y += 9;
+            }
+            y += TRAIT_GAP;
+        }
+    } else if view == 0 {
         if pr[0x2A] != 0 {
             let rec = bio_record(&d.bio, pi);
             let text = decode(rec);
             let (ls, _) = crate::msgbox::lines_wrap(&p.d.fonts[2].widths, &text, 217);
             for (i, l) in ls.iter().enumerate() {
-                p.text(l, 8, 93 + 9 * i as i32, false, 0x29, 0xFE, 2);
+                p.text(l, 8, top + 9 * i as i32, false, 0x29, 0xFE, 2);
             }
         }
     } else {
@@ -1974,21 +2192,28 @@ fn on_face(x: i32, y: i32) -> bool {
 /// The place of team face k.
 /// strategic.md "The salary panel": PANEL_S.PCC with ten numbers at the place of team record k.
 /// strategic.md "Button faces": the pressed face of screen button b (view = the view before the press).
-pub(crate) fn pressed_button(p: &mut Painter, b: usize, view: u8) {
+/// #76 Insert #14881: `traits` = the merc has a TRAIT page; the pressed GEAR button shows the label of the view after
+/// the press (1.13b: BIO on the bio view, GEAR on the gear view).
+pub(crate) fn pressed_button(p: &mut Painter, b: usize, view: u8, traits: bool) {
     let (x, y, ..) = BUTTONS[b];
     match b {
         0..=2 => {
-            let label: &[u8] = match (b, view) {
-                (0, _) => b"EXIT",
-                (1, _) => b"INFO",
-                (_, 0) => b"BIO",
-                _ => b"GEAR",
+            let label: &[u8] = match b {
+                0 => b"EXIT",
+                1 => b"INFO",
+                _ => view_label(next_view(view, traits), traits),
             };
-            p.element(0x13, x, y, None);
-            p.text(label, x + 18, y + 4, true, 0x2B, 2, 1);
+            pressed_face(p, b, label);
         }
         _ => p.element(if b == 3 { 0x16 } else { 0x17 }, x, y, None),
     }
+}
+
+/// The pressed face of bottom button b (0..2) with `label`.
+fn pressed_face(p: &mut Painter, b: usize, label: &[u8]) {
+    let (x, y, ..) = BUTTONS[b];
+    p.element(0x13, x, y, None);
+    p.text(label, x + 18, y + 4, true, 0x2B, 2, 1);
 }
 
 /// The ten numbers of the salary panel of soldier record `s`: salary, hp, the stats +0x18B .. +0x192.
@@ -2165,6 +2390,121 @@ fn draw_left(p: &mut Painter, s: &[u8], dark: &[u8; 256]) {
 }
 
 #[cfg(test)]
+mod trait_page_tests {
+    use super::*;
+
+    /// Insert #14881 todo 7: BIO -> GEAR -> TRAIT -> BIO with a TRAIT page, BIO <-> GEAR without; a kept view 2 shows
+    /// the BIO page with the label GEAR on a merc with no TRAIT page, and its next press opens GEAR.
+    #[test]
+    fn view_cycle() {
+        assert_eq!((next_view(0, true), next_view(1, true), next_view(2, true)), (1, 2, 0));
+        assert_eq!((next_view(0, false), next_view(1, false)), (1, 0));
+        assert_eq!((shown_view(2, true), shown_view(2, false), shown_view(1, false)), (2, 0, 1));
+        let label = |v: u8, t: bool| view_label(shown_view(v, t), t);
+        assert_eq!((label(0, true), label(1, true), label(2, true)), (&b"GEAR"[..], &b"TRAIT"[..], &b"BIO"[..]));
+        assert_eq!((label(0, false), label(1, false), label(2, false)), (&b"GEAR"[..], &b"BIO"[..], &b"GEAR"[..]));
+        assert_eq!(next_view(shown_view(2, false), false), 1);
+    }
+
+    /// Insert #14873 todo 6: the trait header ("Trait:" + 3 px + the names, font 2) fits the 217-px text panel line for
+    /// every profile (NEWPROF personality), mod on and off, show and discover (no name found, each name found).
+    #[test]
+    fn trait_header_fits() {
+        use ja1logic::perks;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe, np) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"), root.join("rom/EDT/NEWPROF.EDT"));
+        if !iso.exists() || !exe.exists() || !np.exists() {
+            return;
+        }
+        let np = std::fs::read(np).unwrap();
+        let d = panel::panel_data(iso.to_str().unwrap(), exe.to_str().unwrap()).unwrap();
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut widest = (0, String::new());
+        // Insert #15515 part 2 rest: also with Gary on the team (Larry's Sibling Rivalry); Gary's header is short.
+        for (on, team) in [(true, vec![]), (true, vec![perks::GARY]), (false, vec![perks::GARY])] {
+            perks::merc_perks_set(on);
+            perks::sibling_team_set(team);
+            for (disp, finds) in [(0u8, vec![0u8]), (1, vec![0, perks::FOUND_MOD, perks::FOUND_RETAIL, perks::FOUND_MOD | perks::FOUND_RETAIL])] {
+                perks::perk_display_set(disp);
+                for p in 0..64usize {
+                    for &f in &finds {
+                        perks::found_clear();
+                        if f != 0 {
+                            perks::find(p as u8, f);
+                        }
+                        if let Some(t) = trait_head(&d.fonts, p as u8, np[p * PROFILE + 0x2F]) {
+                            let (label, names) = t.split_once(": ").unwrap();
+                            let w = panel::text_width(&d.fonts, 2, format!("{label}:").as_bytes()) + 3
+                                + panel::text_width(&d.fonts, 2, names.as_bytes());
+                            if w > widest.0 {
+                                widest = (w, t.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        perks::found_clear();
+        perks::perk_display_set(0);
+        perks::merc_perks_set(true);
+        perks::sibling_team_set([perks::GARY]);
+        let gary = trait_head(&d.fonts, perks::GARY, np[perks::GARY as usize * PROFILE + 0x2F]);
+        let larry = trait_head(&d.fonts, perks::LARRY, np[perks::LARRY as usize * PROFILE + 0x2F]);
+        perks::sibling_team_set([]);
+        perks::merc_perks_set(false);
+        assert!(widest.0 > 100 && widest.0 <= 217, "header {widest:?}");
+        assert_eq!(gary.as_deref(), Some("Traits: Roachburn, Rivalry, Informer"));
+        assert!(larry.as_deref().unwrap_or("").contains("Sibling Rivalry"), "{larry:?}");
+    }
+
+    /// Insert #14891 part 3: the TRAIT page cards of every profile with a trait (mod on, show) at Rank I, II and III
+    /// (names "Quick Draw II", the numbers of the rank) end at or above TRAIT_LAST_ROW, as the page draws them.
+    #[test]
+    fn trait_page_fits_every_rank() {
+        use ja1logic::perks;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe, np) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"), root.join("rom/EDT/NEWPROF.EDT"));
+        if !iso.exists() || !exe.exists() || !np.exists() {
+            return;
+        }
+        let np = std::fs::read(np).unwrap();
+        let d = panel::panel_data(iso.to_str().unwrap(), exe.to_str().unwrap()).unwrap();
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        perks::merc_perks_set(true);
+        perks::perk_display_set(0);
+        let mut lowest = (0, 0usize, 0u8);
+        let mut no_head = vec![];
+        perks::sibling_team_set([perks::GARY]);
+        for p in 0..64usize {
+            for rank in 1..=3u8 {
+                // As the page: the cards start under the header, or at the header row when they would not fit.
+                let mut y = TRAIT_TOP;
+                if trait_cards_end(&d.fonts, p as u8, np[p * PROFILE + 0x2F], rank, TRAIT_TOP) > TRAIT_LAST_ROW {
+                    y = TRAIT_HEAD.1;
+                    no_head.push((p, rank));
+                }
+                for t in perks::trait_shown(p as u8, np[p * PROFILE + 0x2F]) {
+                    let text = format!("{}: {}", perks::rank_label(t, rank), perks::trait_card_rank(t, rank)).into_bytes();
+                    let (ls, _) = crate::msgbox::lines_wrap(&d.fonts[2].widths, &text, 217);
+                    let last = y + 9 * (ls.len() as i32 - 1);
+                    if last > lowest.0 {
+                        lowest = (last, p, rank);
+                    }
+                    y += 9 * ls.len() as i32 + TRAIT_GAP;
+                }
+            }
+        }
+        perks::sibling_team_set([]);
+        perks::merc_perks_set(false);
+        assert!(lowest.0 <= TRAIT_LAST_ROW, "lowest card line {lowest:?} (no header: {no_head:?})");
+        assert!(no_head.iter().all(|&(p, _)| p == perks::GARY as usize || p == perks::LARRY as usize), "{no_head:?}");
+        assert_eq!(perks::rank_label("Quick Draw", 2), "Quick Draw II");
+        assert_eq!((perks::rank_label("Native", 3), perks::rank_label("Relentless", 3), perks::rank_label("?", 2)),
+                   ("Native".into(), "Relentless III".into(), "?".into()));
+    }
+}
+
+#[cfg(test)]
 mod count_tests {
     use super::*;
 
@@ -2259,7 +2599,7 @@ mod count_tests {
         let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
         let mut w = World::new_game(iso, exe, 0, 0).unwrap();
         let (mut a, _) = Aim::new(iso, exe, &mut w, 1).unwrap();
-        a.grid = Some(crate::aimgrid::Grid { kinds: [crate::aimgrid::Hire::Yes; 60], ..crate::aimgrid::Grid::new() });
+        a.grid = Some(crate::aimgrid::Grid { kinds: [crate::aimgrid::Hire::Yes; crate::aimgrid::KINDS], ..crate::aimgrid::Grid::new() });
         a.mode = 0;
         a.timed = true;
         a.redraw(&w);
@@ -2277,6 +2617,62 @@ mod count_tests {
             }
         }
     }
+    /// #42 Insert #14234: with the grid on, an overlay that the merc page opened (a talk: interview answer, refusal,
+    /// quote; the INFO statistics page) ends on the merc page of P, not on the grid. Only a hire still goes back to
+    /// the grid (Insert #13517 item 7).
+    #[test]
+    fn merc_page_overlays_come_back_to_the_merc_page() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let setup = |w: &mut World| {
+            let (mut a, _) = Aim::new(iso, exe, w, 1).unwrap();
+            a.grid = Some(crate::aimgrid::Grid { kinds: [crate::aimgrid::Hire::Yes; crate::aimgrid::KINDS], ..crate::aimgrid::Grid::new() });
+            a.grid.as_mut().unwrap().shown = false;
+            a.timed = false;
+            a.mode = 0;
+            a.over.clear();
+            a.redraw(w);
+            a
+        };
+        let shown = |a: &Aim| a.grid.as_ref().unwrap().shown;
+        // A talk (quote) ends with a click: the merc page stays.
+        let mut w = World::new_game(iso, exe, 0, 0).unwrap();
+        let mut a = setup(&mut w);
+        let p = a.p(&w);
+        a.quote(&mut w, 0, &mut Poll::default());
+        assert!(matches!(a.over.front(), Some(Over::Talk { .. })));
+        a.poll(&mut w, 200, 150, 1, &[]);
+        let out = a.poll(&mut w, 200, 150, 0, &[]);
+        assert!(a.over.is_empty(), "talk still open");
+        assert!(!shown(&a), "talk end opened the grid: {:?}", out.lines);
+        assert_eq!(a.p(&w), p);
+        // INFO ends with a click: the merc page stays.
+        let mut a = setup(&mut w);
+        let mut out = Poll::default();
+        a.info(&mut w, &mut out);
+        if matches!(a.over.front(), Some(Over::Info { .. })) {
+            a.poll(&mut w, 200, 150, 1, &[]);
+            a.poll(&mut w, 200, 150, 0, &[]);
+            assert!(a.over.is_empty(), "info still open");
+            assert!(!shown(&a), "info end opened the grid");
+            assert_eq!(a.p(&w), p);
+        }
+        // A hire: the grid comes back when the talk ends (item 7 kept).
+        let mut a = setup(&mut w);
+        let mut out = Poll::default();
+        a.hire(&mut w, 10, &mut out);
+        assert!(out.lines.iter().any(|l| l.starts_with("aim hire") && !l.ends_with("slot -1")), "{:?}", out.lines);
+        for b in [1, 0] {
+            out.lines.extend(a.poll(&mut w, 200, 150, b, &[]).lines);
+        }
+        assert!(shown(&a), "hire did not go back to the grid: {:?} over {}", out.lines, a.over.len());
+    }
+
     /// #2 row 65, port fix P23: a held click on a gear item of a merc with the dark face (the stamp 0x3C, mode 1)
     /// draws the open eyes over the stamp in 1.13b; with P23 the page stays as it is. A light face gets the eyes both
     /// ways.
@@ -2326,7 +2722,7 @@ mod count_tests {
         let mut w = World::new_game(iso, exe, 0, 0).unwrap();
         let (mut a, _) = Aim::new(iso, exe, &mut w, 1).unwrap();
         use crate::iteminfo::Shown;
-        let item = |shown, voice| Over::Item { img: None, shown, step: 1, voice, info: false, kept: (5, 6), at: (100, 100) };
+        let item = |shown, voice| Over::Item { img: None, shown, step: 1, voice, info: false, kept: (5, 6), at: (100, 100), boxed: None };
         let mut press = |a: &mut Aim, x, y, shown, voice, held| {
             a.over.clear();
             a.over.push_back(item(shown, voice));
@@ -2420,7 +2816,7 @@ mod count_tests {
         let k1 = k(&a);
         a.sanim_step(&mut w, 300, 190, &mut out);
         assert_eq!(k(&a), k1, "the next frame came before the frame time");
-        std::thread::sleep(std::time::Duration::from_millis(ms as u64 + 15));
+        crate::dostime::pause(std::time::Duration::from_millis(ms as u64 + 15));
         a.sanim_step(&mut w, 300, 190, &mut out);
         assert_ne!(k(&a), k1, "no next frame after the frame time");
         a.sanim_stop();

@@ -3106,7 +3106,8 @@ def merc_entry(w, tile, facing):
         elif sel < 12:                   # #2 row 48: the byte goes over the locals after placed[8]
             tile = over(tile, sel - 8)
         elif sel < 16:
-            last = over(last, sel - 12)      # stays signed: -1 with one byte changed
+            last = over(last, sel - 12) & 0xFFFFFFFF      # signed 32-bit: -1 with one byte changed (15: 0x01FFFFFF > 0)
+            last -= (last >> 31) << 32
         elif sel in (24, 25):
             ring2 = 1
         elif sel == 32:
@@ -6179,12 +6180,12 @@ POCKET_SLOTS = 0x93D59         # u8 per pocket 1..6 (+1): the item entry index i
 
 def revive_roll(s, w):
     """ReviveRoll? 0x401B4 (animation op 0x1EA; a collapsed soldier, hp > 0, in play, not unconscious): noise kind 3
-    at loudness 7 from its tile. A medical item (0x0F / 0x10) in hand counts; else each pocket (entry from 0x93D59)
+    at loudness 7 from its tile. A knife (0x0F / 0x10; the snake fight, guide s013) in hand counts; else each pocket (entry from 0x93D59)
     holding one is swapped into the hand when two Random(100) rolls fall below dexterity, or always for a profile
     0x3C+ (not a hired merc) or an aiType-1 soldier (counted too). Random(5) = 0: animation 0x3D, nothing else. Chance = ((hpMax -
-    hp - wounds) / 2 + hp) x energy / 100 - (100 - dexterity) / 4, +80 % with a medical item, +40 % for a profile
+    hp - wounds) / 2 + hp) x energy / 100 - (100 - dexterity) / 4, +80 % with a knife, +40 % for a profile
     0x3C+ or aiType 1, at most 95. Random(100) at or above it: the death routine 0x3A8C0(s, 0). Else animation 0x3F:
-    with a medical item stats 4/3/2 practise by 25 (animation 0x3F again); without one by 10, then Random(30) damage
+    with a knife stats 4/3/2 practise by 25 (animation 0x3F again); without one by 10, then Random(30) damage
     (kind 2, no attacker), AnimStep and StopWalk."""
     if s8(s[0x183]) <= 0 or not s[0x182] or not s[0x138] or s[0x188]:
         return
@@ -8581,8 +8582,8 @@ def _mark(w, t, v):
 
 
 def explode_marks(w, t, cls):
-    """0x33820 (EAX = tile, DL = class): byte-4 marks round a broken object. 0x23938 gives 0 / 1 (byte 4 != 0), so its
-    tests against 0x50, 0x51, 0x49, ... never pass (kept as in the original)."""
+    """0x33820 (EAX = tile, DL = class): shadow ids (byte 4) round a broken object. 0x23938 gives 0 / 1 (byte 4 != 0), so its
+    tests against the shadow ids 0x50, 0x51, 0x49, ... never pass (kept as in the original; meant: byte 4 & 0x7F, #2 row 24)."""
     def q(x):
         return 1 if w.tile8(x, 4) else 0
     o = w.tile8(t, 1)

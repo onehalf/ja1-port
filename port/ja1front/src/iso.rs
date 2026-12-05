@@ -8,15 +8,21 @@ use std::io::{self, Read, Seek, SeekFrom};
 pub fn game_file(exe: Option<&str>, iso: &mut Iso, name: &str) -> io::Result<Vec<u8>> {
     if let Some(dir) = exe.and_then(|e| std::path::Path::new(e).parent()) {
         if let Some(b) = read_any_case(dir, name) {
-            return Ok(b);
+            return Ok(crate::fix113b::apply(name, b));
         }
     }
-    iso.read(name)
+    // Insert #14729 part 1: a GOG 1.13 file (game folder or CD) reads as its 1.13b bytes.
+    iso.read(name).map(|b| crate::fix113b::apply(name, b))
 }
 
 /// The file `name` (parts split by a backslash) under `dir`: DOS finds a name in any case, so each part that is not there
 /// as written matches a folder entry with no regard to case.
-fn read_any_case(dir: &std::path::Path, name: &str) -> Option<Vec<u8>> {
+pub fn read_any_case(dir: &std::path::Path, name: &str) -> Option<Vec<u8>> {
+    crate::datacache::file(&find_any_case(dir, name)?).ok().map(|d| (*d).clone())
+}
+
+/// The path of `name` under `dir` with the read_any_case rule (None when a part is not there in any case).
+pub fn find_any_case(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
     let mut at = dir.to_path_buf();
     for part in name.split(['\\', '/']) {
         let exact = at.join(part);
@@ -27,11 +33,37 @@ fn read_any_case(dir: &std::path::Path, name: &str) -> Option<Vec<u8>> {
                 .find(|p| p.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(part)))?
         };
     }
-    std::fs::read(at).ok()
+    Some(at)
+}
+
+/// Insert #14698 B4: `path` when it is there, else the same path with each missing part matched in any letter case
+/// (a lowercase extract, `innoextract --lowercase`, on a case-sensitive disk); `path` again when no match. New files
+/// keep the uppercase names that the callers write.
+pub fn any_case(path: &std::path::Path) -> std::path::PathBuf {
+    if path.exists() {
+        return path.to_path_buf();
+    }
+    let mut base = path;
+    let mut rest = vec![];
+    while let (Some(p), Some(n)) = (base.parent(), base.file_name()) {
+        rest.push(n.to_string_lossy().into_owned());
+        base = p;
+        if base.as_os_str().is_empty() || base.exists() {
+            break;
+        }
+    }
+    rest.reverse();
+    let dir = if base.as_os_str().is_empty() { std::path::Path::new(".") } else { base };
+    match find_any_case(dir, &rest.join("/")) {
+        Some(p) if base.as_os_str().is_empty() => p.strip_prefix(".").map(|q| q.to_path_buf()).unwrap_or(p),
+        Some(p) => p,
+        None => path.to_path_buf(),
+    }
 }
 
 pub struct Iso {
     file: File,
+    path: std::path::PathBuf,
     block: u64,
     root_lba: u32,
     root_len: u32,
@@ -78,7 +110,7 @@ impl Iso {
                     if block == 0 {
                         return Err(bad("block size 0"));
                     }
-                    return Ok(Iso { file, block, root_lba, root_len });
+                    return Ok(Iso { file, path: std::path::PathBuf::from(path), block, root_lba, root_len });
                 }
                 255 => break,
                 _ => {}
@@ -88,10 +120,8 @@ impl Iso {
     }
 
     fn read_extent(&mut self, lba: u32, len: u32) -> io::Result<Vec<u8>> {
-        let mut v = vec![0u8; len as usize];
-        self.file.seek(SeekFrom::Start(lba as u64 * self.block))?;
-        self.file.read_exact(&mut v)?;
-        Ok(v)
+        let d = crate::datacache::extent(&mut self.file, &self.path, lba as u64 * self.block, len as u64)?;
+        Ok((*d).clone())
     }
 
     fn list(&mut self, lba: u32, len: u32) -> io::Result<Vec<(String, Entry)>> {
@@ -201,23 +231,32 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// OpenCDFile order (#24): the 1.13b game folder's QUESTS.DAT / XRA.DAT win over the CD; a file only on the CD
-    /// (DAT\TILES0.DAT) and a missing game folder give the CD bytes.
+    /// OpenCDFile order (#24) + Insert #14729 part 1: the 1.13b game folder's QUESTS.DAT / XRA.DAT win over the CD; a
+    /// GOG 1.13 folder (rom/), the CD alone and the 1.13b folder all give the 1.13b bytes (204 + 4 bytes off the CD
+    /// copies, no double apply); a 1.13 file with one byte changed stays as read; a file only on the CD
+    /// (DAT\TILES0.DAT) gives the CD bytes.
     #[test]
     fn game_file_order() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
-        if !iso.exists() || !exe.exists() {
+        let (iso, exe, gog) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"), root.join("rom/JA.EXE"));
+        if !iso.exists() || !exe.exists() || !gog.exists() {
             return;
         }
         let mut cd = Iso::open(iso.to_str().unwrap()).unwrap();
         let exe = exe.to_str().unwrap();
         for (f, n) in [("DAT\\QUESTS.DAT", 204), ("DAT\\XRA.DAT", 4)] {
-            let a = game_file(Some(exe), &mut cd, f).unwrap();
-            let b = cd.read(f).unwrap();
-            assert_eq!(a.len(), b.len());
-            assert_eq!(a.iter().zip(&b).filter(|(x, y)| x != y).count(), n, "{}", f);
-            assert_eq!(game_file(None, &mut cd, f).unwrap(), b);
+            let want = super::read_any_case(&root.join("build/game113b"), f).unwrap();
+            let raw = cd.read(f).unwrap();
+            assert_eq!(want.len(), raw.len());
+            assert_eq!(want.iter().zip(&raw).filter(|(x, y)| x != y).count(), n, "{}", f);
+            assert_eq!(game_file(Some(exe), &mut cd, f).unwrap(), want, "1.13b folder {}", f);
+            assert_eq!(game_file(Some(gog.to_str().unwrap()), &mut cd, f).unwrap(), want, "GOG folder {}", f);
+            assert_eq!(game_file(None, &mut cd, f).unwrap(), want, "CD {}", f);
+            assert_eq!(game_file(Some(exe), &mut cd, &f.replace('\\', "/").to_lowercase()).unwrap(), want);
+            let mut edit = raw.clone();
+            edit[0] ^= 1;
+            assert_eq!(crate::fix113b::apply(f, edit.clone()), edit, "edited {}", f);
+            assert!(crate::fix113b::is_113(f, &raw) && !crate::fix113b::is_113(f, &want));
         }
         let t = cd.read("DAT\\TILES0.DAT").unwrap();
         assert_eq!(game_file(Some(exe), &mut cd, "DAT\\TILES0.DAT").unwrap(), t);

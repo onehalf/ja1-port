@@ -237,6 +237,8 @@ pub unsafe fn merc_message(w: *mut Ja1World, h: *const Ja1Host, slot: u8, how: i
         }
         (*w).show_timer = 5000;
         (*w).shown_slot = me as i32;
+        // #76 perk_display discover: a trait quote fires the trait (perks::found_quote).
+        ja1logic::perks::found_quote(r[0x179], r[0x19C], how as i32);
     }
     let (m, focus) = if how == 3 {
         (ViewMove::Tile(near), near)
@@ -279,7 +281,8 @@ pub fn show_marks(world: &mut crate::world::World, marks: &[(usize, u8)], on: bo
     }
 }
 
-/// Host op 167 speech_ready (CountLiveMercs? 0x410C4): the number of the 8 merc records with profile +0x179 < 0x3C,
+/// Host op 167 speech_ready (CountLiveMercs? 0x410C4): the number of the 8 merc records with profile +0x179 < 0x3C
+/// (an A.I.M. merc: ja1logic::is_aim_merc, so 67..76 too with the mod `dg_mercs` on),
 /// +0x182 != 0 and s8 +0x183 > 0.
 ///
 /// # Safety
@@ -293,7 +296,7 @@ pub unsafe fn live_mercs(w: *const Ja1World) -> i32 {
 
 /// The count of `live_mercs` over the 8 merc records `mercs` (8 x 512 bytes).
 pub fn live_count(mercs: &[u8]) -> i32 {
-    mercs.chunks(512).take(8).filter(|r| r.len() == 512 && r[0x179] < 0x3C && r[0x182] != 0 && r[0x183] as i8 > 0).count() as i32
+    mercs.chunks(512).take(8).filter(|r| r.len() == 512 && ja1logic::is_aim_merc(r[0x179] as i32) && r[0x182] != 0 && r[0x183] as i8 > 0).count() as i32
 }
 
 /// Host op 168 sector_speech (slot, sector) = 0x297D4: when record `slot` +0x30 != 0, time compression off, the
@@ -429,7 +432,7 @@ mod marks_tests {
         assert_eq!(own.from, (0, 0));
         assert_eq!(crate::focus::take_slides(), vec![own]);
         // an older slide waits and the move makes none (the view is on the soldier now): the balloon holds none
-        let old = crate::focus::Slide { from: (16, 14), target: (32, 28), steps: 1 };
+        let old = crate::focus::Slide { from: (16, 14), target: (32, 28), steps: 1, tile: -1 };
         crate::focus::push_slide(old);
         let u = unsafe { moved_view(wp, ViewMove::Near(3)) };
         assert_eq!(u.slide, None);

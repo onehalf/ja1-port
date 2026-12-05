@@ -312,7 +312,8 @@ impl Ai {
         }
         // 2.
         // SPEC GAP: "homeDay = 6, 4, 2 for difficulty 0, 1, 2"; a difficulty above 2 uses 2 (as the decisions do).
-        let home_day = match self.w_difficulty() { 0 => 6, 1 => 4, _ => 2 };
+        // X09 Go Ahead (1.15m 0x3E078 -> cave 0x42114): the limit is 0, the enemy may want the home sector from day 1.
+        let home_day = if crate::fanfix::go_ahead() { 0 } else { match self.w_difficulty() { 0 => 6, 1 => 4, _ => 2 } };
         if n == 0x3B && home_day >= self.w_day() {
             return NEVER;
         }

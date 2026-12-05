@@ -2,6 +2,15 @@
 //! and draws its static scene as docs/spec/tactical_map.md says. Library part with a C interface; the `ja1front`
 //! binary (feature `gui`) shows it in an SDL2 window.
 pub mod aim;
+pub mod datacache;
+pub mod tz;
+pub mod savewrite;
+pub mod version;
+pub mod fix113b;
+pub mod dgvoice;
+pub mod spellfix;
+pub mod enemyrow;
+pub mod dgconvert;
 pub mod aimgrid;
 pub mod tactkeys;
 pub mod guardopen;
@@ -15,6 +24,8 @@ pub mod battlebox;
 pub mod assign_items;
 pub mod ctlpanel;
 pub mod quicksave;
+pub mod quickkeep;
+pub mod setupcheat;
 pub mod replaypic;
 pub mod cursor;
 pub mod data;
@@ -22,11 +33,17 @@ pub mod dayend;
 pub mod confirm;
 pub mod config;
 pub mod setup;
+pub mod games;
 pub mod drag;
 pub mod dayloop;
+pub mod daylog;
+pub mod dgsave;
+pub mod perksave;
 pub mod dostime;
+pub mod testinput;
 pub mod enter;
 pub mod events;
+pub mod eventlog;
 pub mod record;
 pub mod ending;
 pub mod eod;
@@ -51,6 +68,14 @@ pub mod iteminfo;
 pub mod sanim;
 pub mod tilepopup;
 pub mod panel;
+pub mod progview;
+pub mod menubar;
+pub mod uirevamp;
+pub mod mapdesk;
+pub mod guardwin;
+pub mod holdhint;
+pub mod glyphs;
+pub mod helpcard;
 pub mod pause;
 pub mod payroll;
 pub mod popup;
@@ -143,7 +168,7 @@ fn world_files(iso_path: &str, exe_path: &str) -> Result<Arc<(Vec<u8>, Vec<u8>)>
     if let Some(f) = lock().world_files.get(&key) {
         return Ok(f.clone());
     }
-    let exe = std::fs::read(exe_path).map_err(|_| E_FILE)?;
+    let exe = crate::datacache::read(exe_path).map_err(|_| E_FILE)?;
     let jagged = Iso::open(iso_path).and_then(|mut i| i.read("DAT/JAGGED.DAT")).map_err(|_| E_FILE)?;
     let f = Arc::new((exe, jagged));
     lock().world_files.insert(key, f.clone());
@@ -623,7 +648,7 @@ pub unsafe extern "C" fn ja1f_cursor_draw(
             let recs = std::slice::from_raw_parts(soldiers as *const u8, 48 * 512);
             let cc = if ((occ & 0x7F) as usize) < 48 { recs[(occ & 0x7F) as usize * 512 + 0x9C] } else { 0 };
             cursor::target_mark(buf, &t.sprites, &mut env, st, occ, cc);
-            cursor::cursor_pass(buf, &t.sprites, &mut env, st, Some((recs, tm)));
+            cursor::cursor_pass(buf, &t.sprites, &mut env, st, Some((recs, tm)), None);
             std::slice::from_raw_parts_mut(table0 as *mut u8, 256).copy_from_slice(&env.table0);
             Ok(())
         };
@@ -868,7 +893,7 @@ impl sab::SabIo for FilmTrace<'_> {
     fn timer_start(&mut self) {}
     fn fade(&mut self, _s: &mut sab::Sab, _pal: [u8; 1024], _steps: i32, _from: i32, _to: i32) {}
     fn film(&mut self, _s: &mut sab::Sab, _name: &str, _x: i32, _y: i32, _flag: i32, _loops: i32) {}
-    fn film_wait(&mut self, _start: std::time::Instant, after_ms: u64) {
+    fn film_wait(&mut self, _start: crate::dostime::Instant, after_ms: u64) {
         self.lines += &format!("tick {}\n", after_ms);
     }
     fn film_key(&mut self, s: &sab::Sab, j: i32) -> Option<i8> {
@@ -2389,6 +2414,7 @@ pub unsafe extern "C" fn ja1f_draw_inventory(
             time_w: v.time_w,
             tiles: std::slice::from_raw_parts(v.tiles, 3136 * 8),
             ground: std::slice::from_raw_parts(v.ground, 200 * 12),
+            lost: [0; 3],
         };
         let mut painter = panel::Painter { d: &d, buf, table0, table29: panel::table29(&c) };
         let r = invdraw::draw_inventory(&mut painter, &id, &env, soldiers, scr);
@@ -2912,6 +2938,7 @@ pub unsafe extern "C" fn ja1f_replay_anim(
 
 /// The wrapper of the inventory screen 0x54D50 after the screen: invscreen::after_screen + wrapper_end, the code the
 /// window runs. `opener` = the merc that opened the screen, `mode` = the view mode, `ends` = panel ends (in and out).
+/// Result: 0, or with fan fix F72 0x100 | the slot that the caller selects (SelectSoldier?(slot, 1, 0), 1.15m 0x54D1C).
 ///
 /// # Safety
 /// `w` / `h` valid library world and host; `ends` one byte.
@@ -2922,8 +2949,24 @@ pub unsafe extern "C" fn ja1f_inv_after(w: *mut host::Ja1World, h: *const host::
     }
     let (wp, hp, ep) = (w as usize, h as usize, ends as usize);
     guard(move || {
-        invscreen::after_screen(wp as *mut host::Ja1World, hp as *const host::Ja1Host, opener as usize);
+        let chosen = invscreen::after_screen(wp as *mut host::Ja1World, hp as *const host::Ja1Host, opener as usize);
         invscreen::wrapper_end(mode as u8, &mut *(ep as *mut u8));
+        chosen.map_or(0, |c| 0x100 | c as i32)
+    })
+}
+
+/// Fan fix F72: the wrapper 0x54D50 before the screen (1.15m 0x54DA6): invscreen::before_screen.
+///
+/// # Safety
+/// `w` a valid library world.
+#[no_mangle]
+pub unsafe extern "C" fn ja1f_inv_before(w: *mut host::Ja1World) -> i32 {
+    if w.is_null() {
+        return E_ARG;
+    }
+    let wp = w as usize;
+    guard(move || {
+        invscreen::before_screen(wp as *mut host::Ja1World);
         0
     })
 }
@@ -3431,7 +3474,7 @@ pub unsafe extern "C" fn ja1f_item_info(iso: *const c_char, exe: *const c_char, 
         let mut table0 = c.remap[0];
         let mut p = panel::Painter { d: &d, buf: scr, table0: &mut table0, table29: panel::table29(&c) };
         let i = iteminfo::Info { profile: profile as u8, t: t as u8, count: count as i8, value: value as i16,
-                                 numbers: a == 1, opt_info: opts & 1 != 0, opt_sub: opts & 2 != 0 };
+                                 numbers: a == 1, opt_info: opts & 1 != 0, opt_sub: opts & 2 != 0, short: false, stats: None };
         iteminfo::draw(&mut p, &inv, i).result()
     })
 }
@@ -3632,7 +3675,7 @@ pub unsafe extern "C" fn ja1f_assign_select(iso: *const c_char, exe: *const c_ch
 
 /// The panel buttons of the assignment screen (strategic.md "The panel buttons"): a left press at (x, y) selects a
 /// merc as ja1f_assign_select, then each of the `npress` presses `presses` (x, y as i32 pairs; each = left down,
-/// then up at the same place) acts. Stops after a deselect. `stat_changed` (640) is for the picture of the
+/// then up at the same place; x < 0 = the key byte -1 - x, extra X08 ARROWS) acts. Stops after a deselect. `stat_changed` (640) is for the picture of the
 /// deselect. `state` (12 x i32, in/out) = [view, current record (nrec or more = none), top type, shown types 0..3,
 /// V, last listed slot, selected slot (out, 99 = none), loader result (out), mouse moved (out: x * 1000 + y or -1)];
 /// `records` = `nrec` (≤ 16) store records of 3 bytes from record 0 on.
@@ -3687,6 +3730,22 @@ pub unsafe extern "C" fn ja1f_assign_panel(iso: *const c_char, exe: *const c_cha
         let mut selected = true;
         for j in 0..npress as usize {
             let (px, py) = (pr[2 * j], pr[2 * j + 1]);
+            if px < 0 {
+                // A key (x = -1 - key byte): extra X08 ARROWS runs a panel button without its press (mapui key).
+                let Some(i) = assign::arrow_button((-1 - px) as u8) else { continue };
+                match i {
+                    0 | 1 => {
+                        k = assign::other_merc(k, last, i == 1);
+                        s[10] = assign::show_merc(&mut pp, &mut sp, &inv, so, k, fa, ac, &mut st);
+                    }
+                    _ => {
+                        if st.scroll(i == 3) {
+                            assign::store_again(&mut pp, &mut sp, &inv, &mut st);
+                        }
+                    }
+                }
+                continue;
+            }
             if assign::panel_face_at(px, py) {
                 assign::draw(&mut pp, &inv, &c.remap[30], so, fa, sc, ac);
                 sp.buf[..64000].copy_from_slice(&pp.buf[..64000]);
@@ -3900,10 +3959,11 @@ pub unsafe extern "C" fn ja1f_assign_items(iso: *const c_char, exe: *const c_cha
             (Ok(c), Ok(d), Ok(i)) => (c, d, i),
             (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return e,
         };
-        let Ok(exe_bytes) = std::fs::read(exe) else { return E_FILE };
+        let Ok(exe_bytes) = crate::datacache::read(exe) else { return E_FILE };
         let tab = |off: usize, n: usize| exe_bytes.get(off..off + n).map(|b| b.to_vec());
-        let (Some(item_types), Some(weapons), Some(attach)) = (tab(900764, 1632), tab(900309, 1536), tab(899918, 328))
+        let (Some(mut item_types), Some(weapons), Some(attach)) = (tab(900764, 1632), tab(900309, 1536), tab(899918, 328))
         else { return E_FILE };
+        invdraw::add_ball_row(&mut item_types); // Insert #14788: rules read row 136 with merc_perks on
         let mut store = assign_items::ItemStore {
             view: s[0] as u8,
             records: (0..*nr as usize).map(|j| [recs[3 * j], recs[3 * j + 1], recs[3 * j + 2]]).collect(),
@@ -3940,7 +4000,7 @@ pub unsafe extern "C" fn ja1f_assign_items(iso: *const c_char, exe: *const c_cha
         w.stash_counts = co.as_mut_ptr();
         let mut h = assign_items::AssignHost {
             pp, sp, inv: &inv, soldiers: so.as_mut_ptr(), faces: fa, store, world: &mut w,
-            events: Default::default(), log: vec![(1, 0)], loader, quote: None, answer: s[11], show_info: false, info_under: None, info_mouse: false, info_shot: None,
+            events: Default::default(), log: vec![(1, 0)], loader, quote: None, answer: s[11], show_info: false, info_under: None, info_mouse: false, info_box: None, info_shot: None, band: None, pal: Default::default(),
             opt_info: crate::iteminfo::OPT_INFO, opt_sub: crate::iteminfo::OPT_SUB, extra: None,
         };
         let jh = assign_items::ja1_host(&mut h);
@@ -4778,6 +4838,251 @@ pub unsafe extern "C" fn ja1f_npc_balloon(iso: *const c_char, exe: *const c_char
     })
 }
 
+/// #43 `dg_mercs` save check (tools/dgconvert.py --check, one process per switch value). `mode` 0: a new game of
+/// the game folder of `exe`; with 77 profile records, records 67..76 go to `out[0..900]`, then each changes (byte k
+/// of record 67 + k XOR 0xA5), soldier slot 0 gets profile 67, the day save goes to `dir`/DAY.SAV with its side
+/// file, and the records 67..76 of that save loaded again go to `out[900..1800]`. `mode` 1: loads `dir`/DAY.SAV
+/// only. Returns the record count of the profile table (64 or 77), -100 when the load is refused, or an error.
+#[no_mangle]
+pub unsafe extern "C" fn ja1f_dg_trip(iso: *const c_char, exe: *const c_char, dir: *const c_char, mode: i32, out: *mut u8) -> i32 {
+    let (Some(iso), Some(exe), Some(dir)) = (cstr(iso), cstr(exe), cstr(dir)) else { return E_ARG };
+    if out.is_null() {
+        return E_ARG;
+    }
+    let out = out as usize;
+    guard(move || {
+        let path = std::path::Path::new(dir).join("DAY.SAV");
+        let recs = |w: &crate::world::World| w.profiles[67 * 0x5A..77 * 0x5A].to_vec();
+        if mode == 1 {
+            return match crate::world::World::load(iso, exe, &path.to_string_lossy()) {
+                Ok(w) => (w.profiles.len() / 0x5A) as i32,
+                Err(_) => -100,
+            };
+        }
+        let Ok(mut w) = crate::world::World::new_game(iso, exe, 0, 0) else { return E_ARG };
+        if mode == 2 {
+            // Morning stat marks of a mod merc: Postie (70) in slot 0 with 100 strength progress gains 1 strength;
+            // stat_changed[70 * 10 + 2] holds the mark (out[0]), out[1] = the strength after, out[2] = table bytes / 10.
+            let o = std::slice::from_raw_parts_mut(out as *mut u8, 3);
+            w.soldiers[0x179] = 70;
+            w.soldiers[0x182] = 1;
+            w.soldiers[0x183] = 40;
+            w.soldiers[0x184] = 40;
+            w.soldiers[0x18B] = 50;
+            w.soldiers[0x200 + 0x182] = 0;
+            w.stat_progress[2] = 100;
+            w.stat_progress[3] = 0;
+            let mut host = crate::play::PlayHost::new(1);
+            crate::play::Session::new(&mut w, &mut host).stat_changes();
+            o[0] = w.stat_changed.get(702).copied().unwrap_or(0xFF);
+            o[1] = w.soldiers[0x18B];
+            o[2] = (w.stat_changed.len() / 10) as u8;
+            return 0;
+        }
+        if mode == 3 {
+            // Death count of a mod merc (death.rs step 9): Postie (70) in slot 0 dies (quiet): out[0] = dead mercs,
+            // out[1] = dead natives (mod on 1/0; mod off he counts as a native, 0/1, as the original's < 0x3C test).
+            let o = std::slice::from_raw_parts_mut(out as *mut u8, 2);
+            w.soldiers[0x179] = 70;
+            w.soldiers[0x182] = 1;
+            w.soldiers[0x183] = 1;
+            let mut host = crate::play::PlayHost::new(1);
+            crate::play::Session::new(&mut w, &mut host).kill(0, 1);
+            o[0] = w.update.dead_mercs as u8;
+            o[1] = w.update.dead_npc as u8;
+            return 0;
+        }
+        if mode == 4 {
+            // Insert #13986: DG Hamous (68) is not in the game, Hamous stays the JA1 guide 61. out[0] = non-zero bytes
+            // of profile record 68 (capped), out[1] = 68 in the A.I.M. grid list (aimgrid::merc_ids), out[2] = the
+            // A.I.M. ids of that list, out[3] = ja1_aim_refusal_rule(68) (0xFF = no profile), out[4] = has_profile(68),
+            // out[5] / out[6] = the guide offer with guides_hired 1 (offer count, first offer): guide Hamous 61 as the
+            // original, with merc 1 in slot 0 (guide_wait 40: the chance passes always).
+            let o = std::slice::from_raw_parts_mut(out as *mut u8, 7);
+            let rec = w.profiles.get(68 * 0x5A..69 * 0x5A).unwrap_or(&[]);
+            o[0] = rec.iter().filter(|&&b| b != 0).count().min(255) as u8;
+            let ids: Vec<usize> = crate::aimgrid::merc_ids(w.profiles.len() / 0x5A, ja1logic::dg_mercs_on()).collect();
+            o[1] = ids.contains(&68) as u8;
+            o[2] = ids.len() as u8;
+            let mut host = crate::play::PlayHost::new(1);
+            o[3] = crate::play::Session::new(&mut w.clone(), &mut host).aim_refusal(68) as u8;
+            o[4] = ja1logic::has_profile(68) as u8;
+            let mut g = w.clone();
+            g.soldiers[0x179] = 1;
+            g.soldiers[0x182] = 1;
+            g.soldiers[0x183] = 40;
+            g.soldiers[0x200 + 0x182] = 0;
+            g.guides_hired = 1;
+            g.guide_wait = 40;
+            let mut host = crate::play::PlayHost::new(1);
+            host.guide_yes = true;
+            crate::play::Session::new(&mut g, &mut host).guide_advice();
+            o[5] = host.offers.len() as u8;
+            o[6] = host.offers.first().copied().unwrap_or(0xFF) as u8;
+            return 0;
+        }
+        if mode == 5 {
+            // The other is_aim_merc swaps of ac5ad5f7. out[0] / out[1] = how often ReviveRoll? (aim.rs revive_roll, op
+            // 76) lets slot 0 get up in 200 seeds as Postie (70) / as merc 1 with the same bytes (natives get +40 %,
+            // so mod off 70 gets up more often; mod on both equal); out[2] = CountLiveMercs (sighting::live_count)
+            // with Postie alone in slot 0 (mod on 1, mod off 0).
+            let o = std::slice::from_raw_parts_mut(out as *mut u8, 3);
+            for (i, p) in [70u8, 1].iter().enumerate() {
+                let mut up = 0;
+                for seed in 1..=200u32 {
+                    let mut w = w.clone();
+                    let r = &mut w.soldiers[..0x200];
+                    r[0x179] = *p;
+                    r[0x182] = 1;
+                    r[0x138] = 1;
+                    r[0x188] = 0;
+                    r[0x183] = 10;
+                    r[0x184] = 60;
+                    r[0x185] = 0;
+                    r[0x18A] = 100;
+                    r[0x18C] = 50;
+                    r[0xBA] = 0;
+                    for k in 0..7 * 12 {
+                        r[k] = 0; // no first-aid kit in hand or pocket
+                    }
+                    let mut host = crate::play::PlayHost::new(seed);
+                    crate::play::Session::new(&mut w, &mut host).revive_roll(0);
+                    up += (w.soldiers[0x183] as i8 > 0 && w.soldiers[0x16D] == 0) as u8;
+                }
+                o[i] = up;
+            }
+            let mut s = vec![0u8; 8 * 0x200];
+            s[0x179] = 70;
+            s[0x182] = 1;
+            s[0x183] = 40;
+            o[2] = crate::sighting::live_count(&s) as u8;
+            return 0;
+        }
+        if mode == 6 {
+            // Lines of the mod mercs 67..76 (not 68) as the window reads them: DAY 0..32 (tactical balloon, balloon::quote_text),
+            // PST 0 (payroll dismiss, pay_screens' record), PST 1..14 (morning boxes, balloon::say_boxes with the other
+            // merc "Fox"). out[48 k + j] = the text length of line j (DAY 0..32, then PST 0..14) of merc 67 + k, capped
+            // at 255 (the wait without a voice is 80 ms per byte: 0 = the balloon closes at once). Returns the count of
+            // empty lines.
+            let o = std::slice::from_raw_parts_mut(out as *mut u8, 480);
+            let pst = crate::aim::edt(iso, exe, "PSTQUOTE.EDT");
+            let mut empty = 0;
+            for k in 0..10usize {
+                let p = 67 + k as u8;
+                if p as i32 == ja1logic::DG_EMPTY {
+                    continue; // Insert #13986: no merc 68
+                }
+                let mut r = vec![0u8; 0x200];
+                r[0x179] = p;
+                for j in 0..48usize {
+                    let n = if j < 33 {
+                        balloon::quote_text(iso, exe, &r, j as i32).len()
+                    } else if j == 33 {
+                        balloon::record_text(&pst, 15 * p as usize).len()
+                    } else {
+                        let v = balloon::say_boxes(iso, exe, p, j as i32 - 33, b"Fox", false);
+                        v.iter().map(|(_, t)| t.len()).min().unwrap_or(0)
+                    };
+                    o[48 * k + j] = n.min(255) as u8;
+                    empty += (n == 0) as i32;
+                }
+            }
+            return empty;
+        }
+        if mode == 7 {
+            // #43 dg_voices: DAY lines of mercs 0..59 as the window gets them. out[5 (33 p + q)] = 1 when the text
+            // (balloon::quote_text) is the DGALT record, 0 when it is the plain DAYQUOTE.EDT record, 2 else; the next
+            // 4 bytes = the FNV-1a hash of the voice bytes (sound.rs cat_voice, LE; 0 = none). Returns the count of DG texts.
+            let o = std::slice::from_raw_parts_mut(out as *mut u8, 60 * 33 * 5);
+            let dir = std::path::Path::new(exe).parent().map(|d| d.to_path_buf()).unwrap_or_default();
+            let alt = crate::datacache::read(dir.join("DGALT").join("DAYQUOTE.EDT")).unwrap_or_default();
+            let plain = crate::datacache::read(dir.join("EDT").join("DAYQUOTE.EDT")).unwrap_or_default();
+            let mut dg = 0;
+            for p in 0..60u8 {
+                let mut r = vec![0u8; 0x200];
+                r[0x179] = p;
+                for q in 0..33i32 {
+                    let at = 200 * (33 * p as usize + q as usize);
+                    let t = balloon::quote_text(iso, exe, &r, q);
+                    let dec = |b: &[u8]| crate::aim::decode(b.get(at..at + 200).unwrap_or(&[]));
+                    let k = 5 * (33 * p as usize + q as usize);
+                    o[k] = if !alt.is_empty() && t == dec(&alt) && alt[at..at + 200].iter().any(|&b| b != 0) {
+                        1
+                    } else if t == dec(&plain) {
+                        0
+                    } else {
+                        2
+                    };
+                    dg += (o[k] == 1) as i32;
+                    let v = sound::Sound::with_files(iso, exe).voice_probe(13, p as i32, q).map_or(0, |d| {
+                        d.iter().fold(0x811C_9DC5u32, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+                    });
+                    o[k + 1..k + 5].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+            return dg;
+        }
+        if mode == 8 {
+            // #43 dg_voices: AIM (14 per merc) then PST (15 per merc) lines of mercs 0..59 as the window gets them:
+            // out[5 k] = 1 when the text (aim::edt, the file the A.I.M. screen and the morning boxes read) is the DGALT
+            // record, 0 when it is the plain record, 2 else; the next 4 bytes = the FNV-1a of the voice (sound.rs
+            // cat_voice with the A / B halves; 0 = none). Returns the count of DG texts.
+            let o = std::slice::from_raw_parts_mut(out as *mut u8, 60 * 29 * 5);
+            let dir = std::path::Path::new(exe).parent().map(|d| d.to_path_buf()).unwrap_or_default();
+            let mut dg = 0;
+            let mut k = 0;
+            for (file, js, kind) in [("AIMQUOTE.EDT", 14usize, 14), ("PSTQUOTE.EDT", 15, 15)] {
+                let got = crate::aim::edt(iso, exe, file);
+                let alt = crate::datacache::read(dir.join("DGALT").join(file)).unwrap_or_default();
+                let plain = crate::datacache::read(dir.join("EDT").join(file)).unwrap_or_default();
+                for p in 0..60usize {
+                    for q in 0..js {
+                        let at = 200 * (js * p + q);
+                        let rec = |b: &[u8]| b.get(at..at + 200).map(|r| r.to_vec());
+                        let t = rec(&got);
+                        o[k] = if t.is_some() && t == rec(&alt) && alt[at..at + 200].iter().any(|&b| b != 0) {
+                            1
+                        } else if t == rec(&plain) {
+                            0
+                        } else {
+                            2
+                        };
+                        dg += (o[k] == 1) as i32;
+                        let v = sound::Sound::with_files(iso, exe).voice_probe(kind, p as i32, q as i32).map_or(0, |d| {
+                            d.iter().fold(0x811C_9DC5u32, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+                        });
+                        o[k + 1..k + 5].copy_from_slice(&v.to_le_bytes());
+                        k += 5;
+                    }
+                }
+            }
+            return dg;
+        }
+        let n = (w.profiles.len() / 0x5A) as i32;
+        if n < 77 {
+            return n;
+        }
+        let o = std::slice::from_raw_parts_mut(out as *mut u8, 1800);
+        o[..900].copy_from_slice(&recs(&w));
+        for k in 0..10 {
+            w.profiles[(67 + k) * 0x5A + k] ^= 0xA5;
+        }
+        w.soldiers[0x179] = 67;
+        let s = w.save_bytes();
+        if std::fs::write(&path, &s).is_err() {
+            return E_ARG;
+        }
+        crate::dgsave::after_write(&path, &s, &w.profiles);
+        match crate::world::World::load(iso, exe, &path.to_string_lossy()) {
+            Ok(w2) => {
+                o[900..].copy_from_slice(&recs(&w2));
+                n
+            }
+            Err(_) => -100,
+        }
+    })
+}
+
 /// newgame_diff: the last 4 profile records of a new game (`World::new_game`; EDT\\NEWPROF.EDT bytes 5400..5760: the day
 /// save holds only the first 60 records) into `out` (360 bytes). Returns 360, or an error below 0.
 #[no_mangle]
@@ -5008,7 +5313,7 @@ pub unsafe extern "C" fn ja1f_aim_button(iso: *const c_char, exe: *const c_char,
         };
         let mut table0 = c.remap[0];
         let mut p = panel::Painter { d: &d, buf: screen, table0: &mut table0, table29: panel::table29(&c) };
-        aim::pressed_button(&mut p, b as usize, view as u8);
+        aim::pressed_button(&mut p, b as usize, view as u8, false);
         0
     })
 }
@@ -5748,8 +6053,8 @@ pub unsafe extern "C" fn ja1f_map_pass(
 }
 
 /// The mouse on the merc slots over a tape (slotmouse_diff). `soldiers`: 8 records. `state` = [cont, hover, last, over,
-/// selected, alt, where]: where 0 = off the map, 1 = on the map, 2 = off the map with g_redrawOff 2, 3 = 0x92DCC at 0
-/// (`pass_runs`); written back. `tape`: n x [x, y, buttons]; entry 0 is the pass, the rest the open switch
+/// selected, alt, where, view mode 0x92DDF, busy 0x92DCE]: where 0 = off the map, 1 = on the map, 2 = off the map with
+/// g_redrawOff 2, 3 = 0x92DCC at 0 (`pass_runs`); written back. `tape`: n x [x, y, buttons]; entry 0 is the pass, the rest the open switch
 /// view. `ans` = [on screen, use cost, AP enough, ground item]. `out`: calls x 8 ints. Answers the number of calls.
 #[no_mangle]
 pub unsafe extern "C" fn ja1f_slot_mouse(soldiers: *mut u8, state: *mut i32, tape: *const i32, n: i32, ans: *const i32,
@@ -5761,7 +6066,7 @@ pub unsafe extern "C" fn ja1f_slot_mouse(soldiers: *mut u8, state: *mut i32, tap
     let (so, st, ta, an, ou) = (soldiers as usize, state as usize, tape as usize, ans as usize, out as usize);
     guard(move || {
         let soldiers = std::slice::from_raw_parts_mut(so as *mut u8, 8 * soldier::REC);
-        let st = std::slice::from_raw_parts_mut(st as *mut i32, 7);
+        let st = std::slice::from_raw_parts_mut(st as *mut i32, 9);
         let tape = std::slice::from_raw_parts(ta as *const i32, 3 * n as usize);
         let an = std::slice::from_raw_parts(an as *const i32, 4);
         let out = std::slice::from_raw_parts_mut(ou as *mut i32, 8 * cap as usize);
@@ -5784,7 +6089,7 @@ pub unsafe extern "C" fn ja1f_slot_mouse(soldiers: *mut u8, state: *mut i32, tap
         if !slotmouse::pass_runs((st[6] != 3) as u8) {
             // The handler returned: no call and no byte changes.
         } else if st[6] == 1 {
-            sm.on_map(&mut calls);
+            sm.on_map(SlotMouse::use_item_clears(st[7] as u8, st[8] as u8, selected), &mut calls);
         } else {
             let mut on_screen = |_: u8| an[0] != 0;
             let mut act = |sm: &mut SlotMouse, k: u8, a: Act, r: &mut [u8], calls: &mut Vec<Call>| {
@@ -6962,15 +7267,17 @@ pub unsafe extern "C" fn ja1f_inv_image(iso_path: *const c_char, exe_path: *cons
     };
     let Ok(again) = invdraw::inv_data(iso, exe) else { return E_FILE };
     *same = std::sync::Arc::ptr_eq(&d, &again) as i32;
-    if d.inv.len() > cap as usize {
+    // Insert #14788: the CD part only (the baseball picture and the empty places before it are port additions).
+    let n = d.inv_off.get(ja1logic::perks::BALL_PIC as usize).copied().unwrap_or(d.inv.len()).min(d.inv.len());
+    if n > cap as usize {
         return E_ARG;
     }
-    let o = std::slice::from_raw_parts_mut(out, d.inv.len());
-    o.copy_from_slice(&d.inv);
-    for (t, &e) in o.chunks_exact_mut(4).zip(&d.inv_off) {
+    let o = std::slice::from_raw_parts_mut(out, n);
+    o.copy_from_slice(&d.inv[..n]);
+    for (t, &e) in o.chunks_exact_mut(4).zip(d.inv_off.iter().take_while(|&&e| e < n)) {
         t.copy_from_slice(&base.wrapping_add(e as u32).to_le_bytes());
     }
-    d.inv.len() as i32
+    n as i32
 }
 
 /// ArcSeek 0x534A4 on the archive bytes: writes offset and size. Returns 0, or -2 when no member has that name.
@@ -7852,7 +8159,7 @@ pub unsafe extern "C" fn ja1f_item_voice_list(iso: *const std::os::raw::c_char, 
     let (iso, exe) = (std::ffi::CStr::from_ptr(iso).to_string_lossy(), std::ffi::CStr::from_ptr(exe).to_string_lossy());
     let Ok(inv) = invdraw::inv_data(&iso, &exe) else { return -1 };
     let i = iteminfo::Info { profile: profile as u8, t: t as u8, count: count as i8, value: value as i16, numbers: false,
-                             opt_info: false, opt_sub: false };
+                             opt_info: false, opt_sub: false, short: false, stats: None };
     let mut snd = sound::Sound::with_files(&iso, &exe);
     let v = iteminfo::voice(&i, &inv.item_types, b != 0, &|arc, m| snd.inv_has(arc, m));
     let names = snd.item_voice(v.as_deref().unwrap_or(&[]));
@@ -8102,6 +8409,9 @@ pub unsafe extern "C" fn ja1f_merc_text(rec: *const u8, text: i32, out: *mut u8,
 #[no_mangle]
 pub unsafe extern "C" fn ja1f_game_file(iso: *const c_char, exe: *const c_char, name: *const c_char, out: *mut u8,
                                         cap: i32) -> i32 {
+    // sweeprows_diff changes the game folder between calls (the game never does): each call checks the disk again
+    // (datacache checks a cached file at most once per 5 s, Insert #15454 part 3).
+    crate::datacache::recheck();
     let (Some(iso), Some(exe), Some(name)) = (cstr(iso), cstr(exe), cstr(name)) else { return E_ARG };
     let Ok(mut i) = iso::Iso::open(iso) else { return E_FILE };
     let Ok(b) = iso::game_file(Some(exe), &mut i, name) else { return -1 };

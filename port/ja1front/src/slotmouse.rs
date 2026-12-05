@@ -110,7 +110,7 @@ pub fn left_acts(r: &[u8]) -> bool {
 /// A point on the face of slot k (not on the bar area): for script lines, which name a slot and not a mouse point.
 pub fn face_point(k: u8, column: u8) -> (i32, i32) {
     let (x, y) = slot_origin(k);
-    (x + if column == 0 { 20 } else { 10 }, y + 20)
+    (x + if crate::panel::slot_column(column) == 0 { 20 } else { 10 }, y + 20)
 }
 
 /// 0x119DE: the writes of a "cont" click and the order it gives.
@@ -179,13 +179,25 @@ impl SlotMouse {
         self.frame_end(out);
     }
 
-    /// One pass with the mouse on the map (0x14225): only the "cont" goes. This path does not reach the frame end at
-    /// 0x146DD, so a hover frame stays while the mouse jumps from a bar area to the map.
-    pub fn on_map(&mut self, out: &mut Vec<Call>) {
+    /// One pass with the mouse on the map (0x14225): the "cont" goes. This path does not reach the frame end at
+    /// 0x146DD; in the tactical view (0x92DDF != 0) it calls UseItemAt 0x1D9B8, whose start (0x1DA0D..0x1DA28) clears the
+    /// hover when no busy display is up (0x92DCE = 0) and a merc 0..7 is selected (0x284F11): `use_item_clears`. So the
+    /// hover frame goes when the mouse jumps from a bar area to the map (live, fight59 and sector 60, #2 c13046 and row 43);
+    /// it stays in the overview view, during a walk's busy display, and with no merc selected.
+    pub fn on_map(&mut self, use_item_clears: bool, out: &mut Vec<Call>) {
         if self.cont < NONE {
             out.push(Call::Redraw(self.cont));
             self.cont = NONE;
         }
+        if use_item_clears && self.hover != NONE {
+            self.clear_hover(out);
+        }
+    }
+
+    /// UseItemAt 0x1D9B8 runs its hover clear: tactical view (0x92DDF != 0), no busy display (0x92DCE = 0), a merc 0..7
+    /// selected (0x284F11). (0x92DCC is set whenever the pass runs: `pass_runs`.)
+    pub fn use_item_clears(view_mode: u8, busy: u8, selected: u8) -> bool {
+        view_mode != 0 && busy == 0 && selected < 8
     }
 
     /// 0x146DD: the frame after the slots.

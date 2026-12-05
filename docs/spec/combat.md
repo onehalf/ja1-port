@@ -334,7 +334,8 @@ Original: UseCost 0x59AE8 (EAX soldier, DX spot, BX tile, CL g, kind on the stac
   6 AP. Animation 0x13 on the own tile, else 0x12 facing it.
 - 0x76: another tile, 10 AP, animation 0x0C. 0x87: another tile, 8 AP, animation 0x0C (sound −50); not
   affordable clears the task. 0x45 on a door-class tile: 5 AP, animation 0x2E.
-- 0x46 (a drink with charges): with charges left, Random(100) below its condition plays a sound and uses a charge.
+- 0x46 (the camera; message 5 is shared with the drinks, so it is no drink): with charges left, Random(100) below
+  its condition plays a sound and uses a charge (click.rs:526). No other game effect.
 - Any other item clears the task.
 After a click that did something the merc panel updates unless Ctrl is held.
 
@@ -782,13 +783,13 @@ when it dies a death routine runs (not yet specified).
 
 ## Getting up after a collapse
 
-A collapsed soldier (hp above 0, in play, conscious) rolls to get up when its animation reaches that step. It makes
-a small noise (kind 3, loudness 7). A medical item (0x0F or 0x10) in hand helps; otherwise each pocket holding one
+What a player sees: a water snake attacks a soldier in deep water, and the soldier fights it (the snake and the knife: strategy guide docs/guide/md/s013.md, merc columns RK = "the chance of automatically readying a knife while encountering a snake while moving through water", KS = "the base chance of defeating a snake when attacked"; the attack starts in soldier_update.md step 11, chance per sector). A collapsed soldier (hp above 0, in play, conscious) rolls to get up when its animation reaches that step. It makes
+a small noise (kind 3, loudness 7). A knife (0x0F knife or 0x10 combat knife; item names docs/help/item_lines.tsv) in hand helps; otherwise each pocket holding one
 is moved to the hand when two Random(100) rolls both fall below dexterity, or always for soldiers that are not hired
 mercs (profile 0x3C or above) or of AI type 1. One time in five (Random(5) = 0) it only plays a struggle animation.
 Otherwise the chance is ((hpMax − hp − wounds) / 2 + hp) × energy / 100 − (100 − dexterity) / 4, then +80 % with a
-medical item, +40 % for non-mercs or AI type 1, at most 95. A Random(100) at or above the chance kills the soldier
-(death routine). Below it the soldier gets up: with a medical item it practises stats 4, 3 and 2 by 25; without one
+knife, +40 % for non-mercs or AI type 1, at most 95. A Random(100) at or above the chance kills the soldier
+(death routine). Below it the soldier gets up: with a knife it practises stats 4, 3 and 2 by 25; without one
 by 10 and then takes Random(30) damage (kind 2) and continues its animation.
 
 Port: library op 76 revive_roll (`aim.rs` `ja1_revive_roll`, ReviveRoll? 0x401B4), tested by `ai_diff.py --port
@@ -1155,7 +1156,10 @@ tiles exchange their item references.
 - 0x44, 0x52, 0x70 run their own tile events (0x52 with a click);
 - 0x29, 0x3F, 0x71 explode (kind 3) when armed;
 - any other set explosive (condition below 0) explodes when armed with its blast kind (0x16–0x1B → 4–9, 0x1C/0x1D → 2,
-  0x5D → 1, else 3), most with a click.
+  0x5D → 1, up to 0x15 → 0, else 3), most with a click. Kind 0 covers the Smoke Bomb 0x14 and the Eagle Smokeball
+  0x15 (ExplosiveKind? 0x5AB78: `sub al, 0x16; cmp al, 7; ja` sends 0x11..0x15 to 0; #85, 2026-11-27). Live (1.13b, tac60,
+  validate/live_smoke_throw.py, #85 c14444): a thrown Smoke Bomb leaves the hand and does nothing: no cloud, no ground item,
+  no damage, no tile change (bug list #2 row 69; the port matches).
 When something happened the tile's object reacts (or, for a reset item, the item is re-placed for the merc).
 
 **Springing a ground item, exact steps** (library op 108 trigger_item (slot, tile, byte g, byte armed) → int; S =
@@ -1631,7 +1635,11 @@ window on the tile (the Use animation's step, ai.md word 0x1C2). The tile is tak
 The front-end shows door_anim as a short film and sound: the door kind (big: "I_PD", else "I_DR") and the action
 by r (6 / 9 key "KEY", 7 / 10 lock pick "PCK", 8 / 11 hand "HAN"); phase 0 is the try, phase 1 the outcome
 (success for r ≥ 9, failure otherwise). The films (sound.md "Op 210") play at (x, y) on the screen with the game
-stopped: the try film, then the outcome film; the next game frame draws over them.
+stopped: the try film, then the outcome film; the next game frame draws over them. PlayDoorFx 0x3B03C plays each
+film inside the door's move, at its op 210, so a film shows before the sight update and before any merc bark of
+the same move; the outcome film's sounds start when the try film ends. The window does the same (#14168): it plays
+the films at op 210 inside the pass, not after it. The drown / injection picture of op 71 (LoadPopups? 0x288DC)
+also shows inside the pass at its op.
 
 ## Reload
 

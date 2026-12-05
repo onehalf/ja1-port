@@ -76,7 +76,7 @@ pub fn fire_args(soldiers: &[u8], k: usize) -> (i32, i32, i32) {
 /// DrawTeamSlotMarks? 0x4508C: the slots that get element 0x67: k = 0.. while soldier k is present, k < 8, profile < 60.
 pub fn slot_marks(soldiers: &[u8]) -> Vec<i32> {
     (0..8usize).take_while(|&k| soldiers[k * 0x200 + 0x182] != 0)
-        .filter(|&k| soldiers[k * 0x200 + 0x179] < 60).map(|k| k as i32).collect()
+        .filter(|&k| ja1logic::is_aim_merc(soldiers[k * 0x200 + 0x179] as i32)).map(|k| k as i32).collect()
 }
 
 /// The result of a wait.

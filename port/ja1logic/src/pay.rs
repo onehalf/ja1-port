@@ -8,11 +8,12 @@ use super::{op, Ai, Ja1Host, Ja1World, REC};
 
 const SOLDIERS_LEN: usize = 48 * REC;
 const ITEM: usize = 12;
-const ITEM_TYPES_LEN: usize = 136 * 12;
 const LISTED_LEN: usize = 32;
 const STASH_LEN: usize = 136;
 const PROFILE: usize = 0x5A;
-const PROFILES_LEN: usize = 64 * PROFILE;
+fn profiles_len() -> usize {
+    crate::profile_table() * PROFILE
+}
 const PROGRESS_ROW: usize = 0x12;
 const PROGRESS_LEN: usize = 8 * PROGRESS_ROW;
 const GREED_LEN: usize = 256;
@@ -168,10 +169,12 @@ pub(super) fn collect_cash(w: *mut Ja1World) {
 /// Store an item (`stash_item`): true when it passed its first tests (type not 0, room below 100).
 fn stash_item(w: *mut Ja1World, h: *const Ja1Host, e: &mut Item) -> bool {
     let t = e.get(w, 0);
-    if t == 0 {
+    // Insert #14788 (+ #14893: the three balls 0x88..0x8A): the store (136 counts, saved as the retail stash) has no
+    // place for a ball: it refuses it like a full type.
+    if t == 0 || crate::perks::is_ball(t) {
         return false;
     }
-    let c = get8(unsafe { (*w).item_types }, ITEM_TYPES_LEN, t as i64 * 12 + 6);
+    let c = get8(unsafe { (*w).item_types }, crate::perks::item_types_len(), t as i64 * 12 + 6);
     let k: i32 = if c < 2 { 1 } else { e.get(w, 1) as i8 as i32 };
     if k + get8(unsafe { (*w).stash_counts }, STASH_LEN, t as i64) as i32 >= 100 {
         return false;
@@ -220,10 +223,10 @@ pub(super) fn stash_copy(w: *mut Ja1World, h: *const Ja1Host, c: [u8; ITEM]) {
 /// Merc leaves (`merc_leaves`).
 pub(super) fn merc_leaves(w: *mut Ja1World, h: *const Ja1Host, slot: i32, status: u8) {
     let pb = sb(w, slot, PROFILE_ID) as i64 * PROFILE as i64;
-    let pp = |w: *mut Ja1World, off: usize, v: u8| put8(unsafe { (*w).profiles }, PROFILES_LEN, pb + off as i64, v);
-    let pg = |w: *mut Ja1World, off: usize| get8(unsafe { (*w).profiles }, PROFILES_LEN, pb + off as i64);
+    let pp = |w: *mut Ja1World, off: usize, v: u8| put8(unsafe { (*w).profiles }, profiles_len(), pb + off as i64, v);
+    let pg = |w: *mut Ja1World, off: usize| get8(unsafe { (*w).profiles }, profiles_len(), pb + off as i64);
     pp(w, P_TEAM_STATUS, status);
-    put16(unsafe { (*w).profiles }, PROFILES_LEN, pb + P_SALARY as i64, s16(w, slot, SALARY));
+    put16(unsafe { (*w).profiles }, profiles_len(), pb + P_SALARY as i64, s16(w, slot, SALARY));
     for (s, p) in STATS {
         pp(w, p, sb(w, slot, s));
     }
@@ -272,6 +275,7 @@ fn team_shift(w: *mut Ja1World, h: *const Ja1Host, to: i32, from: i32) {
         sb_put(w, to, i, v);
     }
     sb_put(w, to, SLOT, to as u8);
+    crate::perks::slot_move(to as usize, from as usize); // mod merc_perks: per-slot port state moves with the record
     hcall(w, h, op::FACE_MOVE, &[to & 0xFF, from & 0xFF]);
     s16_put(w, from, SALARY, 0);
     s16_put(w, from, SALARY2, 0);
@@ -301,15 +305,20 @@ pub(super) fn team_compact(w: *mut Ja1World, h: *const Ja1Host, redraw: u8) {
     }
 }
 
+/// Pay the mercs, the runs-off test: merc `k` carries greed x his salary or more (greed = the profile's greed byte;
+/// mod merc_perks, Insert #15515 part 6: Jimmy's Honest Criminal uses perks::honest_greed).
+fn carries_too_much(w: *mut Ja1World, k: i32) -> bool {
+    let p = sb(w, k, PROFILE_ID);
+    let greed = crate::perks::honest_greed(p, get8(unsafe { (*w).greed }, GREED_LEN, p as i64) as i32);
+    cash_count(w, k, 0) >= greed.wrapping_mul(s16(w, k, SALARY) as i32)
+}
+
 /// Pay the mercs (`pay_mercs`).
 pub(super) fn pay_mercs(w: *mut Ja1World, h: *const Ja1Host) {
     let mut k = 0i32;
     while k < 8 && sb(w, k, IN_CUR_SECTOR) != 0 {
         let s19c = sb(w, k, B19C);
-        let runs = sb(w, k, HP) != 0 && s19c != 1 && s19c != 7 && {
-            let greed = get8(unsafe { (*w).greed }, GREED_LEN, sb(w, k, PROFILE_ID) as i64) as i32;
-            cash_count(w, k, 0) >= greed.wrapping_mul(s16(w, k, SALARY) as i32)
-        };
+        let runs = sb(w, k, HP) != 0 && s19c != 1 && s19c != 7 && carries_too_much(w, k);
         if !runs {
             k += 1;
             continue;
@@ -381,11 +390,11 @@ mod tests {
             w: Box::new(unsafe { std::mem::zeroed() }),
             acc: vec![0; ACCOUNTS_LEN],
             sol: vec![0; SOLDIERS_LEN],
-            prof: vec![0; PROFILES_LEN],
+            prof: vec![0; profiles_len()],
             stash: vec![0; STASH_LEN],
             prog: vec![0; PROGRESS_LEN],
             greed: vec![0; GREED_LEN],
-            it: vec![0; ITEM_TYPES_LEN],
+            it: vec![0; crate::perks::item_types_len()],
             listed: vec![0; LISTED_LEN],
         };
         t.w.accounts = t.acc.as_mut_ptr();
@@ -397,6 +406,34 @@ mod tests {
         t.w.item_types = t.it.as_ptr();
         t.w.listed = t.listed.as_ptr();
         t
+    }
+
+    /// Insert #15515 part 6: Jimmy's Honest Criminal. Greed 3, salary 800: with 1600 cash he runs off with the mod on
+    /// (greed 2), not with the mod off (needs 2400); another merc with greed 3 stays; 2400 cash: runs both ways.
+    #[test]
+    fn honest_criminal_greed() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut t = world();
+        let w: *mut Ja1World = &mut *t.w;
+        t.greed[5] = 3;
+        t.greed[6] = 3;
+        t.sol[IN_CUR_SECTOR] = 1;
+        t.sol[SALARY..SALARY + 2].copy_from_slice(&800u16.to_le_bytes());
+        let run = |t: &mut T, p: u8, units: u8, on: bool| {
+            crate::perks::merc_perks_set(on);
+            t.sol[PROFILE_ID] = p;
+            // units of 80 (= $800 each; a unit is a signed byte): at +2, then +8, +9
+            t.sol[0..10].copy_from_slice(&[MONEY, units, 80, 0, 0, 0, 0, 0, 80, if units > 2 { 80 } else { 0 }]);
+            let w: *mut Ja1World = &mut *t.w;
+            let r = carries_too_much(w, 0);
+            crate::perks::merc_perks_set(false);
+            r
+        };
+        let _ = w;
+        assert!(run(&mut t, 5, 2, true), "Jimmy, 1600, mod on: runs");
+        assert!(!run(&mut t, 5, 2, false), "Jimmy, 1600, mod off: stays");
+        assert!(!run(&mut t, 6, 2, true), "another merc: stays");
+        assert!(run(&mut t, 5, 3, false) && run(&mut t, 5, 3, true), "2400: runs");
     }
 
     #[test]
@@ -417,6 +454,8 @@ mod tests {
 
     #[test]
     fn compact_shifts_down() {
+        // team_compact moves the perk slot state while merc_perks is on: hold the lock of the tests that switch it.
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut t = world();
         let w: *mut Ja1World = &mut *t.w;
         t.sol[REC + IN_CUR_SECTOR] = 1;
@@ -432,6 +471,30 @@ mod tests {
         assert_eq!(t.prog[PROGRESS_ROW], 0);
         assert_eq!(t.sol[7 * REC + SLOT], 99);
         assert_eq!(t.sol[7 * REC + PROFILE_ID], 99);
+    }
+
+    /// Insert #14910 Part B: with merc_perks on, the alone count and Dug In bits of the merc in slot 1 move to slot 0
+    /// when the team closes up; mod off: the per-slot state stays.
+    #[test]
+    fn compact_moves_perk_slot_state() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut got = vec![];
+        for on in [true, false] {
+            let mut t = world();
+            let w: *mut Ja1World = &mut *t.w;
+            t.sol[REC + IN_CUR_SECTOR] = 1;
+            crate::perks::merc_perks_set(true);
+            crate::perks::alone_set(&[0, 2]);
+            crate::perks::dug_set(&[3, 0]);
+            crate::perks::merc_perks_set(on);
+            team_compact(w, std::ptr::null(), 0);
+            got.push((crate::perks::alone_bytes()[..2].to_vec(), crate::perks::dug_bytes()[..2].to_vec()));
+        }
+        crate::perks::merc_perks_set(true);
+        crate::perks::alone_set(&[]);
+        crate::perks::dug_set(&[]);
+        crate::perks::merc_perks_set(false);
+        assert_eq!(got, vec![(vec![2, 0], vec![0, 3]), (vec![0, 2], vec![3, 0])]);
     }
 
     #[test]

@@ -5,6 +5,7 @@ use crate::soldier::REC;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const PW: i32 = 320;
@@ -12,8 +13,8 @@ pub const PH: i32 = 200;
 /// The stat popup picture (panel.md "Stat popup").
 pub const POP_W: i32 = 100;
 pub const POP_H: i32 = 42;
-const POP_X: i32 = 173;
-const POP_Y: i32 = 18;
+pub const POP_X: i32 = 173;
+pub const POP_Y: i32 = 18;
 const SHEET_H: usize = 160;
 
 fn bad(msg: String) -> io::Error {
@@ -130,7 +131,7 @@ fn text_width_of(fonts: &[Font; 3], font: usize, b: u8) -> i32 {
     w as i8 as i32
 }
 
-const W0: [u8; 131] = {
+pub(crate) const W0: [u8; 131] = {
     let mut w = [4u8; 131];
     let mut i = 91;
     while i < 111 {
@@ -169,22 +170,45 @@ pub struct PanelData {
     pub deadface: Vec<u8>,
     /// POPINV.PCC, 100 x 42 (the stat popup picture).
     pub popinv: Vec<u8>,
+    /// Insert #15143 part 2a: the inventory stat box area of INVAMB.PCC (drawn at (48, 14), inventory.md step 6) as
+    /// STAT_GROUND (x0, y0, w, h) on the screen: its ground and engraved words; empty when the picture is missing.
+    pub stat_ground: Vec<u8>,
+    /// Insert #14737: the stone patch of the inventory tip fill (STONE_W x STONE_H, `stone_patch` of INVAMB.PCC);
+    /// empty when the picture is missing.
+    pub stone: Vec<u8>,
     /// CD DAT/JAGGED.DAT (the eye rows are its first bytes).
     pub jagged: Vec<u8>,
+    /// The game folder (the folder of JA.EXE).
+    pub dir: PathBuf,
+    /// #43 mod `dg_mercs`: the eye rows of faces 67..76 (game folder DAT/DGEYES.DAT, 10 bytes; JAGGED.DAT cannot
+    /// grow: its byte 64 on is sector data). Empty when the mod is off or the file is absent.
+    pub dg_eyes: Vec<u8>,
 }
 
+/// #43 mod `dg_mercs`: the face sheet rows the converter writes (tools/dgconvert.py: row 6 of cells ends at 6 * 29 + 29).
+pub const FACE_ROWS_DG: usize = 203;
+
 impl PanelData {
+    /// The eye row of face n (LoadMercFace 0x286C4 reads JAGGED.DAT byte n); #43 mod `dg_mercs`: faces 67..76 take
+    /// DGEYES.DAT when it is there.
+    pub fn eye_row(&self, n: usize) -> Option<&u8> {
+        match n.checked_sub(67).and_then(|i| self.dg_eyes.get(i)) {
+            Some(e) if n <= 76 => Some(e),
+            _ => self.jagged.get(n),
+        }
+    }
+
     pub fn load(iso: &mut Iso, exe_path: &str) -> io::Result<PanelData> {
         let dir = game_dir(exe_path);
-        let main = std::fs::read(dir.join("DAT").join("MAIN.DAT"))?;
+        let main = crate::datacache::read(crate::config::faces_main(&dir))?;
         let (w, h, sheet) = pcx(&archive_member(&main, "PANELS.PCC")?)?;
         if w != 320 || h < SHEET_H {
             return Err(bad(format!("PANELS.PCC is {} x {}", w, h)));
         }
         let sheet = sheet[..320 * SHEET_H].to_vec();
-        let (w, h, faces) = pcx(&archive_member(&main, "FACES.PCX")?)?;
-        if w != 320 || h < 200 {
-            return Err(bad(format!("FACES.PCX is {} x {}", w, h)));
+        let (w, fh, faces) = pcx(&archive_member(&main, "FACES.PCX")?)?;
+        if w != 320 || fh < 200 {
+            return Err(bad(format!("FACES.PCX is {} x {}", w, fh)));
         }
         let (w, h, dead) = pcx(&archive_member(&main, "DEADFACE.PCC")?)?;
         if w < 28 || h < 25 {
@@ -202,8 +226,11 @@ impl PanelData {
         for y in 0..POP_H as usize {
             popinv[y * POP_W as usize..(y + 1) * POP_W as usize].copy_from_slice(&pop[y * w..y * w + POP_W as usize]);
         }
+        let amb = archive_member(&main, "INVAMB.PCC").ok().and_then(|m| pcx(&m).ok());
+        let stone = amb.as_ref().map(|(w, h, px)| stone_patch(*w, *h, px)).unwrap_or_default();
+        let stat_ground = amb.as_ref().map(|(w, h, px)| stat_ground_of(*w, *h, px)).unwrap_or_default();
         let font = |name: &str, pitch: usize, height: usize, widths: &'static [u8; 131]| -> io::Result<Font> {
-            let sheet = std::fs::read(dir.join(name))?;
+            let sheet = crate::datacache::read(dir.join(name))?;
             if sheet.len() < pitch * height {
                 return Err(bad(format!("{} is {} bytes", name, sheet.len())));
             }
@@ -211,7 +238,15 @@ impl PanelData {
         };
         let fonts = [font("JA_SMALL.FNT", 442, 7, &W0)?, font("JA_M_ENG.FNT", 659, 6, &W1)?, font("JA_BIG.FNT", 789, 11, &W2)?];
         let jagged = iso.read("DAT/JAGGED.DAT")?;
-        Ok(PanelData { sheet, fonts, faces: faces[..320 * 200].to_vec(), deadface, popinv, jagged })
+        let dg_eyes = if crate::config::dg_mercs_on() {
+            crate::iso::read_any_case(&dir, "DAT\\DGEYES.DAT").unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        // #43 mod `dg_mercs`: faces 67..76 are cells 1..10 of sheet row 6 (y 174..202), so a converted sheet keeps 203
+        // rows; the original cut (200 rows, face 66 and up refused) stays with the mod off.
+        let rows = if crate::config::dg_mercs_on() && fh >= FACE_ROWS_DG { FACE_ROWS_DG } else { 200 };
+        Ok(PanelData { sheet, fonts, faces: faces[..320 * rows].to_vec(), deadface, popinv, stone, stat_ground, jagged, dir, dg_eyes })
     }
 }
 
@@ -252,9 +287,39 @@ pub fn note_face_light(k: usize, e: u8) {
     }
 }
 
+/// The frame changes since the last `take_face_lights`, per slot (0 = no change); the notes stay.
+pub fn peek_face_lights() -> [u8; 8] {
+    FACE_LIGHTS.with(|c| c.get())
+}
+
 /// The frame changes since the last call, per slot (0 = no change).
 pub fn take_face_lights() -> [u8; 8] {
     FACE_LIGHTS.with(|c| c.replace([0; 8]))
+}
+
+thread_local! {
+    /// Insert #14823 A: the slots whose death op 186 death_show reported since the last `take_dead_faces` (bit k).
+    static DEAD_FACES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Op 186 death_show (MercDies? 0x3A4A4) for slot k: its face becomes the last death-morph frame (the morph of a loud
+/// death in the window overwrites it frame by frame first, see `Screen::morph_frame`).
+pub fn note_dead_face(k: usize) {
+    if k < 8 {
+        DEAD_FACES.with(|c| c.set(c.get() | 1 << k));
+    }
+}
+
+/// Clear slot k's pending dead face (its morph frames now fill the buffer).
+pub fn drop_dead_face(k: usize) {
+    if k < 8 {
+        DEAD_FACES.with(|c| c.set(c.get() & !(1 << k)));
+    }
+}
+
+/// The pending dead faces since the last call (bit k = slot k).
+pub fn take_dead_faces() -> u8 {
+    DEAD_FACES.with(|c| c.replace(0))
 }
 
 /// 0x46A4C: the 32 x 28 sheet area of frame picture `e` over a face buffer. BlitRemap 0x522E4 with table 0 and key 0,
@@ -283,7 +348,7 @@ pub fn load_face(iso_path: &str, d: &PanelData, n: i32, kind: i32, out: &mut [u8
     match kind {
         0 => {
             let (cx, cy) = (28 * (n % 11), 29 * (n / 11));
-            if cy + 29 > 200 {
+            if cy + 29 > d.faces.len() / 320 {
                 return Err(crate::E_ARG);
             }
             for r in 0..29 {
@@ -291,7 +356,7 @@ pub fn load_face(iso_path: &str, d: &PanelData, n: i32, kind: i32, out: &mut [u8
                 let at = if r < 25 { (2 + r) * 32 + 2 } else { (28 + r - 25) * 32 };
                 out[at..at + 28].copy_from_slice(src);
             }
-            let eye = *d.jagged.get(n).ok_or(crate::E_FILE)?;
+            let eye = *d.eye_row(n).ok_or(crate::E_FILE)?;
             Ok(Some(eye))
         }
         1 => {
@@ -302,7 +367,7 @@ pub fn load_face(iso_path: &str, d: &PanelData, n: i32, kind: i32, out: &mut [u8
         }
         2 => {
             // The 10 frames play in order into (2, 2); only frame 9 stays.
-            load_morph(iso_path, n as i32, 9, out)?;
+            load_morph(iso_path, Some(&d.dir), n as i32, 9, out)?;
             Ok(None)
         }
         _ => Err(crate::E_ARG),
@@ -310,13 +375,17 @@ pub fn load_face(iso_path: &str, d: &PanelData, n: i32, kind: i32, out: &mut [u8
 }
 
 /// Frame i (0..9) of face n's death morph `MORF<n>.PCC` (CD DAT/MF1.DAT for n < 30, else DAT/MF2.DAT; 10 frames of
-/// 28 x 25 side by side) into a face buffer at (2, 2).
-pub fn load_morph(iso_path: &str, n: i32, i: usize, out: &mut [u8]) -> Result<(), i32> {
+/// 28 x 25 side by side) into a face buffer at (2, 2). The game folder `dir` first (OpenCDFile 0x38304 order; the GOG
+/// folder copies equal the CD files; #43: a mod's mixed archive goes there).
+pub fn load_morph(iso_path: &str, dir: Option<&Path>, n: i32, i: usize, out: &mut [u8]) -> Result<(), i32> {
     if n < 0 || i > 9 || out.len() < 1024 {
         return Err(crate::E_ARG);
     }
-    let mut iso = Iso::open(iso_path).map_err(|_| crate::E_FILE)?;
-    let arc = iso.read(if n < 30 { "DAT/MF1.DAT" } else { "DAT/MF2.DAT" }).map_err(|_| crate::E_FILE)?;
+    let name = if n < 30 { "DAT\\MF1.DAT" } else { "DAT\\MF2.DAT" };
+    let arc = match dir.and_then(|d| crate::iso::read_any_case(d, name)) {
+        Some(a) => a,
+        None => Iso::open(iso_path).and_then(|mut iso| iso.read(name)).map_err(|_| crate::E_FILE)?,
+    };
     let m = archive_member(&arc, &format!("MORF{}.PCC", n)).map_err(|_| crate::E_FILE)?;
     let (w, h, px) = pcx(&m).map_err(|_| crate::E_FILE)?;
     if w < 280 || h < 25 {
@@ -445,7 +514,21 @@ const SIDE: [[(i32, i32); 5]; 2] = [
 
 /// The offsets of a slot's parts for column byte +0x180: [0] the face, [2] the bar area.
 pub fn slot_side(column: u8) -> &'static [(i32, i32); 5] {
-    &SIDE[if column == 0 { 0 } else { 1 }]
+    &SIDE[if slot_column(column) == 0 { 0 } else { 1 }]
+}
+
+/// Plan D part 4 (b) (Insert #15658; B4 of Insert #15647, the maintainer: "they should all be facing the same way"): the
+/// column byte +0x180 as the slot drawing and the slot hit tests read it. With `ui_revamp` on every slot uses the
+/// left layout (0): the slot art (elements 0/7 and 4/11) is the same picture in both columns, only the face and bar
+/// places differ by this byte, so the right slots draw the left layout through their own draw calls. The soldier
+/// record keeps its 1.13b byte (saves, logic). Mod off = the byte as it is.
+pub fn slot_column(column: u8) -> u8 {
+    slot_column_in(crate::uirevamp::on(), column)
+}
+
+/// `slot_column` with the mod setting given.
+pub fn slot_column_in(revamp: bool, column: u8) -> u8 {
+    if revamp { 0 } else { column }
 }
 const DYING_TINT: [u8; 4] = [112, 118, 117, 116];
 const ASSIGN: [&[u8]; 8] = [b"ON DUTY", b"REST", b"TRAIN", b"DOCTOR", b"PATIENT", b"REPAIR", b"FIRE", b"ESCORT"];
@@ -705,6 +788,432 @@ pub fn draw_cont(p: &mut Painter, slot: u8, soldiers: &[u8]) {
     }
 }
 
+// ---- #79 mod `spotted_eye` (Insert #14172 + #14200; port mod, not in the original, default off) ----
+/// The `spotted_eye` setting (JA1_SPOTTED_EYE = 1), read once.
+/// #79 Insert #14397 todo 3.4 `hidden_spotter` (live switch, default on).
+pub fn hidden_spotter_on() -> bool {
+    crate::config::live::get("hidden_spotter", || crate::config::read::hidden_spotter(std::env::var("JA1_HIDDEN_SPOTTER").ok().as_deref()))
+}
+
+pub fn spotted_eye_on() -> bool {
+    crate::config::live::get("spotted_eye", || crate::config::read::spotted_eye(std::env::var("JA1_SPOTTED_EYE").ok().as_deref()))
+}
+
+/// The freshness rank of a sight level (ai.md "Share sightings": 1 > 2 > -1 > 3 > -2 > 4 > -3 > 0).
+fn spot_rank(v: i8) -> u8 {
+    match v {
+        1 => 7,
+        2 => 6,
+        -1 => 5,
+        3 => 4,
+        -2 => 3,
+        4 => 2,
+        -3 => 1,
+        _ => 0,
+    }
+}
+
+/// What the enemies know of merc `slot`: the freshest of the side knowledge byte and the sight flags (+0x13A + slot)
+/// of the enemies in play (slots 0x28..0x2F, in the sector, in play, health 15 or more). The side byte alone is not
+/// enough: an enemy's flag goes to 1 when it sees the merc, but the side byte follows only at a Share sightings of an
+/// enemy (seen 2026-11-27 in DAY_fight48d: enemy 43 sees all mercs and shoots, knowledge[0..7] stays 0).
+/// Insert #14397 todo 3.4: with `hidden_spotter` off only enemies the squad sees now (side knowledge byte of the
+/// enemy = 1) count, and the merc's own side byte (no single enemy behind it) does not.
+pub fn spotted_level(soldiers: &[u8], knowledge: &[u8], slot: usize) -> i8 {
+    spotted_level_with(soldiers, knowledge, slot, hidden_spotter_on())
+}
+
+/// spotted_level with `hidden_spotter` = `hidden`.
+/// Insert #15793: the side byte counts only while an enemy is in the sector and in play (+0x182, +0x138, +0x183 not 0).
+/// Nothing clears it when the last enemy dies, so after a won fight it would keep the eye / ear mark (display only).
+pub fn spotted_level_with(soldiers: &[u8], knowledge: &[u8], slot: usize, hidden: bool) -> i8 {
+    let live = (0x28..0x30usize).any(|e| {
+        soldiers.get(e * REC..(e + 1) * REC).is_some_and(|s| s[0x182] != 0 && s[0x138] != 0 && s[0x183] != 0)
+    });
+    let mut best = if hidden && live { knowledge.get(slot).copied().unwrap_or(0) as i8 } else { 0 };
+    for e in 0x28..0x30usize {
+        let Some(s) = soldiers.get(e * REC..(e + 1) * REC) else { break };
+        if s[0x182] == 0 || s[0x138] == 0 || (s[0x183] as i8) < 15 {
+            continue;
+        }
+        if !hidden && knowledge.get(e).copied() != Some(1) {
+            continue;
+        }
+        let f = s[0x13A + slot] as i8;
+        if spot_rank(f) > spot_rank(best) {
+            best = f;
+        }
+    }
+    best
+}
+
+/// The mark of a sight level: 1 = red eye (an enemy sees the merc now), 2..4 = amber eye (seen before), -1..-3 = grey
+/// ear (heard only), else none.
+pub fn spotted_mark(level: i8) -> Option<u8> {
+    match level {
+        1 => Some(SPOT_RED),
+        2..=4 => Some(SPOT_AMBER),
+        -3..=-1 => Some(SPOT_GREY),
+        _ => None,
+    }
+}
+
+/// Mark colours (tactical palette, the nearest entries to the mock colours of #79 c14202 / build2.py): red, amber,
+/// grey, blue, white, orange; pupil = 0xFF.
+pub const SPOT_RED: u8 = 0x72;
+pub const SPOT_AMBER: u8 = 0x12;
+pub const SPOT_GREY: u8 = 0xE6;
+const MARK_BLUE: u8 = 0xA1;
+const MARK_WHITE: u8 = 0x68;
+const MARK_ORANGE: u8 = 0x9C;
+const SPOT_PUPIL: u8 = 0xFF;
+/// The icons of the mock on #79 (c14199 eye / ear, c14202 the own-state marks): 1 = colour, 2 = pupil.
+const EYE: [&[u8]; 5] = [b"0011100", b"0100010", b"1002001", b"0100010", b"0011100"];
+const EAR: [&[u8]; 6] = [b"01100", b"10010", b"10100", b"10100", b"01000", b"10000"];
+const DROP: [&[u8]; 6] = [b"00100", b"00100", b"01110", b"11111", b"11111", b"01110"];
+const DROP1: [&[u8]; 6] = [b"00100", b"00100", b"01010", b"10001", b"10001", b"01110"];
+const LOCK: [&[u8]; 7] = [b"0001000", b"0111110", b"0101010", b"1112111", b"0101010", b"0111110", b"0001000"];
+const SWIM: [&[u8]; 6] = [b"0000000", b"0100100", b"1011011", b"0000000", b"0100100", b"1011011"];
+const ALONE: [&[u8]; 7] = [b"00100", b"01110", b"00100", b"01110", b"10101", b"01010", b"01010"];
+
+/// #79 own-state marks (Insert #14203), highest priority first: place A shows the first active one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Own {
+    /// Heavy bleed: the bleeding mark +0x186 = 1 and the bleed runs (combat.md "Bleeding").
+    BleedHeavy,
+    /// Light bleed: wounds +0x185 > 12, no mark, the bleed runs.
+    Bleed,
+    /// Relentless lock: MoveMercTo step 2 refuses a move order now (DAY quote 8, personality.md row 3).
+    Lock,
+    /// Cannot swim (+0x19C = 5) in a swim animation: the tire step 5 test.
+    NoSwim,
+    /// Nervous (+0x19C = 4), health 15 or more, no merc within 5 tiles: the ActiveFrame step 3 test.
+    Alone,
+}
+
+/// The own-state marks of merc `slot` that are active now, priority order. Each test is the game code's own (shared
+/// with ja1logic): bleed = turns.rs bleed step 1, swim = tire step 5, alone = update.rs ActiveFrame step 3 with the
+/// NearestMerc EDX 0x63, lock = MoveMercTo step 2 (ai::relentless_lock, on the map `tiles`, 8 bytes per tile).
+pub fn own_marks(soldiers: &[u8], tiles: &[u8], slot: usize) -> Vec<Own> {
+    let mut v = Vec::new();
+    let Some(s) = soldiers.get(slot * REC..(slot + 1) * REC) else { return v };
+    let (wounds, mark) = (s[0x185] as i8, s[0x186] as i8);
+    if ja1logic::ai::bleed_runs(wounds, mark, s[0x1B9]) {
+        v.push(if mark == 1 { Own::BleedHeavy } else { Own::Bleed });
+    }
+    let tile5 = |t: i32| if (0..3136).contains(&t) { tiles.get(t as usize * 8 + 5).copied().unwrap_or(0) } else { 0 };
+    let hp_of = |o: usize| soldiers.get(o * REC + 0x183).map_or(0, |&h| h as i8 as i32);
+    let tile_of = |o: usize| soldiers.get(o * REC + 0x114..o * REC + 0x116).map_or(-1, |b| i16::from_le_bytes([b[0], b[1]]) as i32);
+    if ja1logic::ai::relentless_lock_now(s, slot, tile5, hp_of, tile_of, ja1logic::ai::tile_distance) {
+        v.push(Own::Lock);
+    }
+    if ja1logic::ai::swim_tired(s[0x19C], ja1logic::ai::rec_anim(s)) {
+        v.push(Own::NoSwim);
+    }
+    if s[0x19C] == 4 && s[0x183] as i8 >= 15 && ja1logic::ai::nearest_merc_now(soldiers, slot, 0x63) > 5 {
+        v.push(Own::Alone);
+    }
+    v
+}
+
+/// The icon and colour of an own-state mark.
+fn own_icon(m: Own) -> (&'static [&'static [u8]], u8) {
+    match m {
+        Own::BleedHeavy => (&DROP, SPOT_RED),
+        Own::Bleed => (&DROP1, SPOT_RED),
+        Own::Lock => (&LOCK, MARK_ORANGE),
+        Own::NoSwim => (&SWIM, MARK_BLUE),
+        Own::Alone => (&ALONE, MARK_WHITE),
+    }
+}
+
+/// Insert #14238 item 9: the 9 x 9 socket of a mark (build2.py `socket()`, recessed): top and left edge 2 (top row
+/// x 1, 2, 7 = 84), bottom and right edge 42 (bottom-left and top-right corner 2), fill 84, the icon centred in the
+/// 7 x 7 fill. Colours = PANELS.PCC element 4 (the bar frame).
+pub fn socket(icon: &[&[u8]], col: u8) -> [[u8; 9]; 9] {
+    let mut g = [[84u8; 9]; 9];
+    for i in 0..9 {
+        g[0][i] = if matches!(i, 1 | 2 | 7) { 84 } else { 2 };
+        g[i][0] = 2;
+        g[8][i] = if i > 0 { 42 } else { 2 };
+        g[i][8] = if i > 0 { 42 } else { 2 };
+    }
+    let (w, h) = (icon[0].len(), icon.len());
+    let (ox, oy) = (1 + (7 - w) / 2, 1 + (7 - h) / 2);
+    for (y, row) in icon.iter().enumerate() {
+        for (x, &c) in row.iter().enumerate() {
+            match c {
+                b'1' => g[oy + y][ox + x] = col,
+                b'2' => g[oy + y][ox + x] = SPOT_PUPIL,
+                _ => {}
+            }
+        }
+    }
+    g
+}
+
+fn put_socket(p: &mut Painter, x0: i32, y0: i32, g: &[[u8; 9]; 9]) {
+    for (y, row) in g.iter().enumerate() {
+        for (x, &c) in row.iter().enumerate() {
+            p.put(x0 + x as i32, y0 + y as i32, c);
+        }
+    }
+}
+
+/// #79 Insert #14203 item 7: the place of the marks (0 = A corners, 1 = B row beside the face, 2 = C card only) and
+/// show / hide (ja1.cfg marks_place / marks_shown through their variables). Insert #14531 item 7: live options (the H
+/// card MODS page and keys B / Shift+B change them).
+pub fn marks_place() -> u8 {
+    crate::config::live::value("marks_place", || crate::config::read::marks_place(std::env::var("JA1_MARKS_PLACE").ok().as_deref()))
+}
+
+pub fn marks_shown() -> bool {
+    crate::config::live::get("marks_shown", || crate::config::read::marks_shown(std::env::var("JA1_MARKS_SHOWN").ok().as_deref()))
+}
+
+/// Key B (`shift` false): the next place A -> B -> C -> A; Shift+B: show / hide (the place stays). The choice goes to
+/// ja1.cfg (it stays after a restart). 1.13b reads neither key on the tactical screen (#79 c14249). The script line.
+pub fn marks_key(shift: bool) -> String {
+    let (place, shown) = if shift { (marks_place(), !marks_shown()) } else { ((marks_place() + 1) % 3, marks_shown()) };
+    let (pv, sv) = (["a", "b", "c"][place as usize], if shown { "on" } else { "off" });
+    let r = if shift { crate::config::live::set("marks_shown", shown) } else { crate::config::live::set_value("marks_place", place) };
+    format!("marks place {} shown {}{}", pv, sv, if r.is_err() { " (config not written)" } else { "" })
+}
+
+/// #79 one mark of a merc: an enemy-knowledge mark (its colour: red = seen now, amber = seen before, grey = heard)
+/// or an own-state mark.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mark {
+    Seen(u8),
+    Own(Own),
+}
+
+/// The icon and colour of a mark.
+fn mark_icon(m: Mark) -> (&'static [&'static [u8]], u8) {
+    match m {
+        Mark::Seen(col) => (if col == SPOT_GREY { &EAR } else { &EYE }, col),
+        Mark::Own(o) => own_icon(o),
+    }
+}
+
+/// #82 help card MERCS page: every mark this build draws, in the card's order (the enemy marks, then the own-state
+/// marks by priority).
+pub const ALL_MARKS: [Mark; 8] = [Mark::Seen(SPOT_RED), Mark::Seen(SPOT_AMBER), Mark::Seen(SPOT_GREY),
+    Mark::Own(Own::BleedHeavy), Mark::Own(Own::Bleed), Mark::Own(Own::Lock), Mark::Own(Own::NoSwim), Mark::Own(Own::Alone)];
+
+/// One mark's socket (9 x 9) at (x, y), as on a face.
+pub fn draw_mark(p: &mut Painter, x: i32, y: i32, m: Mark) {
+    let (shape, col) = mark_icon(m);
+    put_socket(p, x, y, &socket(shape, col));
+}
+
+/// The card word of a mark (Insert #14203 / #14238 item 10).
+pub fn mark_word(m: Mark) -> &'static str {
+    match m {
+        Mark::Seen(SPOT_RED) => "SEEN NOW",
+        Mark::Seen(SPOT_AMBER) => "SEEN BEFORE",
+        Mark::Seen(_) => "HEARD",
+        Mark::Own(Own::BleedHeavy) => "BLEEDING HEAVY",
+        Mark::Own(Own::Bleed) => "BLEEDING",
+        Mark::Own(Own::Lock) => "LOCKED ON TARGET",
+        Mark::Own(Own::NoSwim) => "CAN'T SWIM",
+        Mark::Own(Own::Alone) => "ALONE",
+    }
+}
+
+/// Every active mark of merc `slot` (the enemy mark first, then the own-state marks by priority); none for a merc
+/// out of the current sector or out of play.
+pub fn slot_marks(soldiers: &[u8], knowledge: &[u8], tiles: &[u8], slot: usize) -> Vec<Mark> {
+    let Some(s) = soldiers.get(slot * REC..(slot + 1) * REC) else { return Vec::new() };
+    if slot >= 8 || s[0x182] == 0 || s[0x138] == 0 {
+        return Vec::new();
+    }
+    let seen = spotted_mark(spotted_level(soldiers, knowledge, slot)).map(Mark::Seen);
+    seen.into_iter().chain(own_marks(soldiers, tiles, slot).into_iter().map(Mark::Own)).collect()
+}
+
+/// One mark socket on the screen: merc `slot`, top-left corner (x, y), the mark.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MarkSocket {
+    pub slot: usize,
+    pub x: i32,
+    pub y: i32,
+    pub mark: Mark,
+}
+
+/// #79 the sockets on the screen (Insert #14203 + #14238). Place A: the top-right corner of the face picture
+/// (31 x 28) gets the enemy mark, the top-left corner the first own-state mark (Insert #14397 todo 3.1, the maintainer's go on
+/// #79 c14529: the bottom-right corner hid the AP number). Place B: every mark in a row
+/// beside the face over the view (the enemy mark first), 10 pixels apart: the left column grows right from x 50, the
+/// right column grows left from x 261 (2 pixels from the panel on both sides; SPEC GAP: #79 c14202 says "from x 263"
+/// for the right column). Place C (card only), Shift+B hidden and a switch view up: none.
+pub fn mark_sockets(soldiers: &[u8], knowledge: &[u8], tiles: &[u8]) -> Vec<MarkSocket> {
+    let mut v = Vec::new();
+    let place = marks_place();
+    if !marks_shown() || place == 2 {
+        return v;
+    }
+    // Insert #14397 todo 3.2 (the maintainer: "mark icons should disappear when right clicking on merc icon"): sockets show on the
+    // plain tactical screen only, so none while any slot shows the switch view (view byte +0x17F not 0).
+    if (0..8usize).any(|j| soldiers.len() >= (j + 1) * REC && soldiers[j * REC + 0x17F] != 0) {
+        return v;
+    }
+    for slot in 0..8usize {
+        if soldiers.len() < (slot + 1) * REC {
+            break;
+        }
+        let marks = slot_marks(soldiers, knowledge, tiles, slot);
+        if marks.is_empty() {
+            continue;
+        }
+        let s = &soldiers[slot * REC..(slot + 1) * REC];
+        let (bx, by) = (if slot < 4 { 0 } else { 272 }, 14 + 42 * (slot as i32 % 4));
+        let side = slot_side(s[0x180]);
+        let (fx, fy) = (bx + side[0].0, by + side[0].1);
+        if place == 1 {
+            for (i, &mark) in marks.iter().enumerate() {
+                let x = if slot < 4 { 50 + 10 * i as i32 } else { 261 - 10 * i as i32 };
+                v.push(MarkSocket { slot, x, y: fy, mark });
+            }
+            continue;
+        }
+        if let Some(&mark) = marks.iter().find(|m| matches!(m, Mark::Seen(_))) {
+            v.push(MarkSocket { slot, x: fx + 31 - 9, y: fy, mark });
+        }
+        if let Some(&mark) = marks.iter().find(|m| matches!(m, Mark::Own(_))) {
+            v.push(MarkSocket { slot, x: fx, y: fy, mark });
+        }
+    }
+    v
+}
+
+/// The socket under screen pixel (x, y), if any.
+pub fn mark_socket_at(sockets: &[MarkSocket], x: i32, y: i32) -> Option<MarkSocket> {
+    sockets.iter().copied().find(|m| (m.x..m.x + 9).contains(&x) && (m.y..m.y + 9).contains(&y))
+}
+
+/// The long-hover target under screen pixel (x, y) (Insert #14410 todo 3). Place A: the socket on the face. Place B:
+/// the row over the view is display only (the mouse goes to the map); the merc's face picture (31 x 28) is the target
+/// and gives that merc's first row socket (its card and frame).
+pub fn mark_hover_at(sockets: &[MarkSocket], soldiers: &[u8], x: i32, y: i32) -> Option<MarkSocket> {
+    if marks_place() != 1 {
+        return mark_socket_at(sockets, x, y);
+    }
+    sockets.iter().copied().find(|m| {
+        let s = &soldiers[m.slot * REC..(m.slot + 1) * REC];
+        let (bx, by) = (if m.slot < 4 { 0 } else { 272 }, 14 + 42 * (m.slot as i32 % 4));
+        let side = slot_side(s[0x180]);
+        let (fx, fy) = (bx + side[0].0, by + side[0].1);
+        (fx..fx + 31).contains(&x) && (fy..fy + 28).contains(&y)
+    })
+}
+
+/// #79 the marks on the faces (and over "cont"): every socket of `mark_sockets`. Nothing with the mod off.
+pub fn draw_spotted(p: &mut Painter, soldiers: &[u8], knowledge: &[u8], tiles: &[u8]) {
+    for m in mark_sockets(soldiers, knowledge, tiles) {
+        let (shape, col) = mark_icon(m.mark);
+        put_socket(p, m.x, m.y, &socket(shape, col));
+    }
+}
+
+/// Insert #14238 item 10: real time on one socket before the card opens.
+pub const MARK_CARD_MS: u128 = 500;
+/// The card's colours: the name (yellow), the words (tan), the glyph shadow; the hover frame (panel.md step 9).
+const CARD_YELLOW: u8 = 237;
+const CARD_TAN: u8 = 41;
+const CARD_SHADOW: u8 = 8;
+const CARD_HOVER: u8 = 0x27;
+
+/// The card rectangle (x, y, w, h) of merc `slot` with `rows` marks whose longest word has `longest` letters: at the
+/// stat card's place (slot x + 48 left column, slot x - width right column, top = slot top; raised to stay on the
+/// screen). Width 20 + 4 x longest, height 16 + 11 x rows.
+pub fn mark_card_rect(slot: usize, rows: usize, longest: usize) -> (i32, i32, i32, i32) {
+    let (w, h) = (20 + 4 * longest as i32, 16 + 11 * rows as i32);
+    let (ox, oy) = slot_origin(slot as u8);
+    let x = if slot < 4 { ox + 48 } else { ox - w };
+    (x, oy.min(PH - h), w, h)
+}
+
+/// The card rectangle of merc `slot` now (`mark_card_rect` of its marks), or None when it has no mark (no card).
+pub fn mark_card_box(soldiers: &[u8], knowledge: &[u8], tiles: &[u8], slot: usize) -> Option<(i32, i32, i32, i32)> {
+    let marks = slot_marks(soldiers, knowledge, tiles, slot);
+    let longest = marks.iter().map(|&k| mark_word(k).len()).max()?;
+    Some(mark_card_rect(slot, marks.len(), longest))
+}
+
+/// POPINV's frame is 3 px (top / left: light, dark, texture; bottom / right: dark, light, rim). Insert #14372 (#79
+/// c14367 option B): the card frame is a 9-slice of it. The POPINV pixel (x, y) of card pixel (xx, yy) of a w x h
+/// card, or None inside: the 4 corners = POPINV's 3 x 3 corners as they are; top edge = column 10 rows 0..2, bottom
+/// = column 60 rows 39..41, left = row 25 columns 0..2, right = row 25 columns 97..99. An edge never covers a corner.
+pub(crate) fn frame9(xx: i32, yy: i32, w: i32, h: i32) -> Option<(i32, i32)> {
+    const E: i32 = 3;
+    let fx = if xx < E { Some(xx) } else if xx >= w - E { Some(POP_W - (w - xx)) } else { None };
+    let fy = if yy < E { Some(yy) } else if yy >= h - E { Some(POP_H - (h - yy)) } else { None };
+    match (fx, fy) {
+        (Some(x), Some(y)) => Some((x, y)),
+        (None, Some(y)) => Some((if yy < E { 10 } else { 60 }, y)),
+        (Some(x), None) => Some((x, 25)),
+        (None, None) => None,
+    }
+}
+
+/// POPINV leather over (x0, y0, w, h): 16 x 16 blocks from the card's blank areas (x 33..48 / 77..96, rows 2..38),
+/// a fixed choice per block (no random numbers), framed by `frame9`.
+pub(crate) fn leather(p: &mut Painter, x0: i32, y0: i32, w: i32, h: i32) {
+    const B: i32 = 16;
+    for yy in 0..h {
+        for xx in 0..w {
+            let (bi, bj) = (xx / B, yy / B);
+            let sx = if (bi + bj) % 2 == 0 { 33 } else { 77 + (bi * 3 + bj) % 5 };
+            let sy = 2 + (bi * 7 + bj * 11) % 22;
+            let (i, j) = (xx % B, yy % B);
+            let i = if (bi + 2 * bj) % 3 == 0 { B - 1 - i } else { i };
+            let j = if (2 * bi + bj) % 2 == 1 { B - 1 - j } else { j };
+            let v = match frame9(xx, yy, w, h) {
+                Some((fx, fy)) => p.d.popinv[(fy * POP_W + fx) as usize],
+                None => p.d.popinv[((sy + j) * POP_W + sx + i) as usize],
+            };
+            p.put(x0 + xx, y0 + yy, v);
+        }
+    }
+}
+
+/// The merc's name as the card shows it (+0x16E nickname, first byte +0x20 as slot_name; upper case).
+pub(crate) fn card_name(s: &[u8]) -> Vec<u8> {
+    let mut name: Vec<u8> = s[0x16E..].iter().copied().take_while(|&b| b != 0).collect();
+    if let Some(b) = name.first_mut() {
+        *b = b.wrapping_add(0x20);
+    }
+    name.iter().map(|b| b.to_ascii_uppercase()).collect()
+}
+
+/// Insert #14238 item 10: the long-hover card of socket `m` over the drawn frame: the hover frame (colour 0x27, 1 px
+/// round the socket), then the card (POPINV leather): row 1 the merc name (font 0, yellow), then one 11 px row per
+/// active mark (socket at x + 4, word at x + 16, font 0, tan, shadow 8). The caller draws it on the frame copy only, so
+/// the screen under it comes back when it closes.
+pub fn draw_mark_card(p: &mut Painter, soldiers: &[u8], knowledge: &[u8], tiles: &[u8], m: &MarkSocket) {
+    let marks = slot_marks(soldiers, knowledge, tiles, m.slot);
+    if marks.is_empty() {
+        return;
+    }
+    for i in -1..10 {
+        p.put(m.x + i, m.y - 1, CARD_HOVER);
+        p.put(m.x + i, m.y + 9, CARD_HOVER);
+        p.put(m.x - 1, m.y + i, CARD_HOVER);
+        p.put(m.x + 9, m.y + i, CARD_HOVER);
+    }
+    let (x, y, w, h) = mark_card_box(soldiers, knowledge, tiles, m.slot).unwrap_or_default();
+    leather(p, x, y, w, h);
+    let name = card_name(&soldiers[m.slot * REC..(m.slot + 1) * REC]);
+    p.text(&name, x + 5, y + 5, false, CARD_YELLOW, CARD_SHADOW, 0);
+    for (i, &k) in marks.iter().enumerate() {
+        let ry = y + 14 + 11 * i as i32;
+        let (shape, col) = mark_icon(k);
+        put_socket(p, x + 4, ry, &socket(shape, col));
+        p.text(mark_word(k).as_bytes(), x + 16, ry + 2, false, CARD_TAN, CARD_SHADOW, 0);
+    }
+}
+
 /// The centre of `draw_cont`'s "cont" (None for no slot): face corner of the slot's side + (15, 12).
 pub fn cont_at(slot: u8, soldiers: &[u8]) -> Option<(i32, i32)> {
     let slot = slot as usize;
@@ -712,7 +1221,7 @@ pub fn cont_at(slot: u8, soldiers: &[u8]) -> Option<(i32, i32)> {
         return None;
     }
     let (bx, by) = (if slot < 4 { 0 } else { 272 }, 14 + 42 * (slot as i32 % 4));
-    let side = &SIDE[if soldiers[slot * REC + 0x180] == 0 { 0 } else { 1 }];
+    let side = slot_side(soldiers[slot * REC + 0x180]);
     Some((bx + side[0].0 + 15, by + side[0].1 + 12))
 }
 
@@ -727,7 +1236,7 @@ pub fn draw_slot(p: &mut Painter, env: &SlotEnv, soldiers: &mut [u8]) {
     let sel = env.slot == env.selected;
     let k = if sel { 7 } else { 0 };
     // SPEC GAP: a column byte +0x180 other than 0/1 is not described; any non-zero value is taken as right.
-    let side = &SIDE[if s[0x180] == 0 { 0 } else { 1 }];
+    let side = slot_side(s[0x180]);
     let (fx, fy) = (bx + side[0].0, by + side[0].1);
     let (hx, hy) = (bx + side[2].0, by + side[2].1);
     let in_cur = s[0x182] != 0;
@@ -743,12 +1252,7 @@ pub fn draw_slot(p: &mut Painter, env: &SlotEnv, soldiers: &mut [u8]) {
         health_bar(p, s, hx, hy, if sel { 3 } else { 0 });
         let kh = if sel { 3 } else { 0 };
         if in_play {
-            let energy = s8(s, 0x18A);
-            let mut v = energy / 4;
-            if v == 0 && energy > 0 {
-                v = 1;
-            }
-            bar_shape(p, v, 89 + kh, 83, 82, bx + side[3].0, by + side[3].1);
+            energy_shape(p, s, bx, by, kh);
             let v = s8(s, 0x1A5).min(25);
             bar_shape(p, v, 90 + kh, 85, 84, bx + side[4].0, by + side[4].1);
         }
@@ -772,9 +1276,22 @@ pub fn draw_slot(p: &mut Painter, env: &SlotEnv, soldiers: &mut [u8]) {
     }
 }
 
+/// Health, health max and wounds as the 25-row health bars draw them (panel + assignment). Insert #15349 part 3:
+/// Reuban's joke top lets health max go above 100 (up to 127), and the bars' formulas then draw past their box. Above
+/// 100 the three values shrink to the scale of 100 (round down), so the bar fills its box at full health; the
+/// numbers on the card stay real. Only with joke_traits on (the one way above 100); else the values as they are, so a
+/// record above 100 draws as retail does (the assignment / ledger diff tests feed such records).
+pub(crate) fn bar_health(hp: i32, hp_max: i32, wounds: i32) -> (i32, i32, i32) {
+    if hp_max > 100 && ja1logic::perks::joke_traits_on() {
+        (hp * 100 / hp_max, 100, wounds * 100 / hp_max)
+    } else {
+        (hp, hp_max, wounds)
+    }
+}
+
 fn health_bar(p: &mut Painter, s: &[u8], hx: i32, hy: i32, kh: usize) {
     let (x, mut y) = (hx + 1, hy + 1);
-    let (hp, hp_max, wounds) = (s8(s, 0x183), s8(s, 0x184), s8(s, 0x185));
+    let (hp, hp_max, wounds) = bar_health(s8(s, 0x183), s8(s, 0x184), s8(s, 0x185));
     let gap = (100 - hp_max) / 4;
     let mut nh = if hp == 0 { 0 } else { (hp - 1) / 4 + 1 };
     let nw = if wounds == 0 { 0 } else { (wounds - 1) / 4 + 1 };
@@ -797,6 +1314,42 @@ fn health_bar(p: &mut Painter, s: &[u8], hx: i32, hy: i32, kh: usize) {
     if nh > 0 {
         p.element(81, x, y, None);
         p.bar_rows(80, x, y + 1, nh - 1);
+    }
+}
+
+/// The energy bar of record `s` at slot origin (bx, by); `kh` = 3 for the selected slot (element 0x59 + kh).
+fn energy_shape(p: &mut Painter, s: &[u8], bx: i32, by: i32, kh: usize) {
+    let side = slot_side(s[0x180]);
+    let energy = s8(s, 0x18A);
+    let mut v = energy / 4;
+    if v == 0 && energy > 0 {
+        v = 1;
+    }
+    bar_shape(p, v, 89 + kh, 83, 82, bx + side[3].0, by + side[3].1);
+}
+
+/// DrawEnergyBar? 0x32610 without its copy: the energy bar of record `s` into the panel buffer when its strip slot
+/// +0x17A is below 8 and it is in play (+0x138); the selected slot (0x284F11) takes the bright empty element. Returns
+/// the strip slot drawn.
+pub fn energy_bar(p: &mut Painter, s: &[u8], selected: u8) -> Option<u8> {
+    let k = s[0x17A];
+    if k >= 8 || s[0x138] == 0 {
+        return None;
+    }
+    let (bx, by) = slot_origin(k);
+    energy_shape(p, s, bx, by, if k == selected { 3 } else { 0 });
+    Some(k)
+}
+
+/// CopySlotToScreen 0x33204 (its blit only): the 48 x 42 block of strip slot k from the panel buffer to the screen.
+pub fn copy_slot(panel: &[u8], screen: &mut [u8], k: u8) {
+    if k >= 8 {
+        return;
+    }
+    let (x, y) = slot_origin(k);
+    for r in y as usize..(y + 42) as usize {
+        let o = r * PW as usize + x as usize;
+        screen[o..o + 48].copy_from_slice(&panel[o..o + 48]);
     }
 }
 
@@ -878,7 +1431,7 @@ impl ViewPortraits<'_> {
     fn one(&mut self, buf: &mut [u8], soldiers: &mut [u8], slot: usize) {
         let s = &mut soldiers[slot * REC..(slot + 1) * REC];
         let (bx, by) = (if slot < 4 { 0 } else { 272 }, 14 + 42 * (slot as i32 % 4));
-        let side = &SIDE[if s[0x180] == 0 { 0 } else { 1 }];
+        let side = slot_side(s[0x180]);
         let (fx, fy) = (bx + side[0].0, by + side[0].1);
         let mut table0 = self.table0;
         let mut p = Painter { d: self.d, buf, table0: &mut table0, table29: self.table29 };
@@ -1024,7 +1577,7 @@ fn portrait(p: &mut Painter, env: &SlotEnv, s: &mut [u8], fx: i32, fy: i32, bx: 
     // RedrawMercSlot 0x331A4(old, 1) at once. The window sets its strip hover from the mouse at every motion (0xFF =
     // none, main.rs) and draws the whole frame each pass, so the old slot's frame goes in the same frame.
     if env.hover == env.slot && hp > 0 {
-        let side = &SIDE[if s[0x180] == 0 { 0 } else { 1 }];
+        let side = slot_side(s[0x180]);
         let (hx, hy) = (bx + side[2].0, by + side[2].1);
         p.frame(hx, hy, hx + 10, hy + 26, 0x27);
     }
@@ -1097,7 +1650,7 @@ pub fn draw_switch_view(p: &mut Painter, env: &SlotEnv, soldiers: &[u8]) {
         switch_face(p, env.slot, env.selected, i, s[0x16A + i] != 0, false);
     }
     slot_name(p, s, bx, by, sel);
-    let side = &SIDE[if s[0x180] == 0 { 0 } else { 1 }];
+    let side = slot_side(s[0x180]);
     slot_frames(p, env, s, bx + side[0].0, by + side[0].1, bx, by);
 }
 
@@ -1233,7 +1786,7 @@ pub fn popup_number(p: &mut Painter, r: &[u8], n: usize) {
 
 /// Step 3: the 100 x 42 block at (173, 18) of `panel` goes to `screen` next to the slot origin (sx, sy) of slot k.
 pub fn popup_to_screen(panel: &[u8], screen: &mut [u8], k: usize, sx: i32, sy: i32) {
-    let x0 = if k < 4 { sx + 48 } else { sx - 100 };
+    let (x0, _) = popup_corner(k, sx, sy, 0);
     for y in 0..POP_H {
         for x in 0..POP_W {
             let off = ((sy + y) * PW + x0 + x) as i64;
@@ -1241,6 +1794,807 @@ pub fn popup_to_screen(panel: &[u8], screen: &mut [u8], k: usize, sx: i32, sy: i
                 screen[off as usize] = panel[((POP_Y + y) * PW + POP_X + x) as usize];
             }
         }
+    }
+}
+
+// ---- #73 mod `stat_tips` (Insert #13869 todo 2; port mod, not in the original, default off) ----
+/// Rows the quick card grows by for n text rows (#73 mock: 4 rows = 31 picture rows of the card's own texture).
+pub fn stat_ext(n: usize) -> i32 {
+    7 * n as i32 + 3
+}
+
+/// #79 place C (Insert #14397 todo 3.3, the maintainer: "a different font color"): the mark words on the stat card in the
+/// yellow of a selected merc's strip name (slot_name fg 0x16), a colour no stat row uses.
+pub const MARK_WORD: u8 = 0x16;
+
+/// Red of the #73 mock (tactical palette 194): a stat lost for good today and its cause row.
+pub const STAT_RED: u8 = 194;
+/// Insert #15420: the trait name colours on the tactical palette (Good, Mixed, Bad); a Joke name takes JOKE_ROW, a
+/// row colour that stat_text draws as ja1logic::perks::JOKE_INK_TAC per letter.
+pub const TRAIT_INK_TAC: [u8; 3] = [CARD_YELLOW, 231, 94];
+pub const JOKE_ROW: u8 = 0xFF;
+
+/// Insert #15420: the colour of a shown trait label (any case, rank number and ':' allowed) on the tactical palette;
+/// `old` = the colour for a label that is no trait name (the discover "?").
+pub fn trait_ink_tac(label: &str, old: u8) -> u8 {
+    use ja1logic::perks::TraitKind::*;
+    match ja1logic::perks::trait_kind_label(label) {
+        Some(Good) => TRAIT_INK_TAC[0],
+        Some(Mixed) => TRAIT_INK_TAC[1],
+        Some(Bad) => TRAIT_INK_TAC[2],
+        Some(Joke) => JOKE_ROW,
+        None => old,
+    }
+}
+/// #76 Insert #14330: blue = a stat above its base from a perk today (tactical palette 160 = (81, 195, 251): the
+/// light blue that reads on the card leather next to red 194 and the yellow 237 numbers).
+pub const STAT_BLUE: u8 = 160;
+
+/// The text rows of the card extension from the `ja1_stat_penalty` numbers `pen` (out[0..6]) and the stats lost
+/// today `lost` (agility, dexterity, wisdom points): (label, value, value colour). AP per turn in the card's yellow
+/// (237); one red cause row per lost stat (leg = agility, arm = dexterity, head = wisdom: HitLocationDamage's parts
+/// and the game's own "critical ... injury, losing" message); the cut rows in the second number colour (41); a cut
+/// row with no cut says NONE.
+pub fn stat_rows(pen: &[i32; 7], lost: &[i32; 3]) -> Vec<(&'static str, String, u8)> {
+    // Insert #13903: a chance cut shows as a share of the chance before it (the game applies it so), not as points:
+    // wound cut / c1, energy cut / (c1 - wound cut). Round half up; a cut that rounds to 0 shows 1.
+    let cut = |ap: i32, hit: i32, of: i32| {
+        let mut v = Vec::new();
+        if ap != 0 {
+            v.push(format!("AP-{}", ap));
+        }
+        if let Some(n) = hit_share(hit, of) {
+            v.push(format!("HIT{}{}%", if hit < 0 { '+' } else { '-' }, n));
+        }
+        if v.is_empty() { "NONE".to_string() } else { v.join(" ") }
+    };
+    let mut r = vec![("AP/TURN:", format!("{} OF {}", pen[0], pen[1]), 237)];
+    for (i, (label, stat)) in [("LEG HIT:", "AGILITY"), ("ARM HIT:", "DEXTERITY"), ("HEAD HIT:", "WISDOM")].iter().enumerate().rev() {
+        if lost[i] > 0 {
+            r.push((*label, format!("{} -{}", stat, lost[i]), STAT_RED));
+        }
+    }
+    r.push(("WOUNDS :", cut(pen[2], pen[4], pen[6]), 41));
+    r.push(("BREATH :", cut(pen[3], pen[5], pen[6] - pen[4]), 41));
+    r
+}
+
+/// The percent of chance cut `hit` of chance `of`: round(100 x |hit| / of), half up, at least 1; None = no cut or
+/// no chance to cut (of <= 0). A negative cut (the chance grows: odd stat bytes) shows its size with a `+`.
+pub fn hit_share(hit: i32, of: i32) -> Option<i32> {
+    if hit == 0 || of <= 0 {
+        return None;
+    }
+    let a = hit.unsigned_abs() as i64;
+    Some(((200 * a + of as i64) / (2 * of as i64)).max(1) as i32)
+}
+
+/// The (WOUNDS, TIRED) HIT shares of `ja1_stat_penalty` numbers `pen` as the card shows them (0 = no HIT part).
+pub fn hit_shares(pen: &[i32; 7]) -> (i32, i32) {
+    (hit_share(pen[4], pen[6]).unwrap_or(0), hit_share(pen[5], pen[6] - pen[4]).unwrap_or(0))
+}
+
+/// The card's top-left corner on the screen for slot k with slot origin (sx, sy): the original's place, raised
+/// so a card grown by `ext` rows (42 + ext rows) stays on the 200-row screen.
+pub fn popup_corner(k: usize, sx: i32, sy: i32, ext: i32) -> (i32, i32) {
+    let x0 = if k < 4 { sx + 48 } else { sx - 100 };
+    (x0, sy.min(PH - POP_H - ext))
+}
+
+/// Stat number n of the card (POPUP index) again in `colour` (the #73 red of a stat lost today): the same two
+/// passes as popup_number, so only the glyph pixels change colour.
+pub fn popup_number_in(p: &mut Painter, r: &[u8], n: usize, colour: u8) {
+    let (o, signed, dx, dy, _) = POPUP[n];
+    let v = if signed { r[o] as i8 as i32 } else { u16_at(r, o) as i32 };
+    let mut s = v.to_string().into_bytes();
+    while s.len() < 4 {
+        s.insert(0, b'^');
+    }
+    p.text(&s, POP_X + dx, POP_Y + dy, false, colour, 0, 0);
+}
+
+/// The card extension on the screen card at (x0, y0): picture rows 0..38 stay; row 39 = the frame line, then
+/// stat_ext - 1 rows of the picture's texture (rows 37, 38, 30, 31 in turn for x 2..97, row 30 outside), then the
+/// picture's bottom rows 39..41. Text rows y0 + 42 + 7 i: engraved label at x 5 (shadow 8 at +1,+1, colour 181),
+/// value at x 45 (number style: shadow 7 at +1,+1).
+pub fn draw_stat_ext(p: &mut Painter, x0: i32, y0: i32, rows: &[StatLine]) {
+    const TEX: [i32; 4] = [37, 38, 30, 31];
+    let ext = stat_ext(rows.len());
+    for i in 0..ext + 3 {
+        for x in 0..POP_W {
+            let r = if i == 0 {
+                39
+            } else if i < ext {
+                if (2..=97).contains(&x) { TEX[(i % 4) as usize] } else { 30 }
+            } else {
+                39 + i - ext
+            };
+            if (0..PW).contains(&(x0 + x)) && (0..PH).contains(&(y0 + 39 + i)) {
+                p.put(x0 + x, y0 + 39 + i, p.d.popinv[(r * POP_W + x) as usize]);
+            }
+        }
+    }
+    stat_text(p, x0, y0, rows);
+}
+
+/// Gap in pixels between a card row's label and its value (Insert #14397 todo 4, the maintainer: "remove some of the spaces after
+/// the column ... similar spacing as the rest of the stat card"): one font 0 character.
+pub const STAT_GAP: i32 = 4;
+/// Last pixel column (shadow included) a value may use, from the card's left edge: the screen card's texture ends at
+/// x 97; the inventory tip's inner frame ends at screen x 262 (its text origin is POP_X).
+pub const STAT_RIGHT_CARD: i32 = 97;
+pub const STAT_RIGHT_TIP: i32 = 262 - POP_X;
+
+/// One text row of the card extension: the label (empty on a wrapped row), the value's x from the card's left edge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatLine {
+    pub label: String,
+    pub vx: i32,
+    pub value: String,
+    pub colour: u8,
+}
+
+/// The rows (label, value, colour) as card lines (Insert #14397 todo 4): the label loses its padding before the colon
+/// ("BREATH :" -> "BREATH:"), the value starts STAT_GAP after its own label, and a value that would pass column `right`
+/// goes on at a space onto the next line (same x, no label). A single word wider than the room stays on one line.
+pub fn stat_lines(fonts: &[Font; 3], rows: &[(&str, String, u8)], right: i32) -> Vec<StatLine> {
+    let mut out = Vec::new();
+    for (label, value, colour) in rows {
+        let label = match label.strip_suffix(':') {
+            Some(t) => format!("{}:", t.trim_end()),
+            None => label.to_string(),
+        };
+        let vx = 5 + text_width(fonts, 0, label.as_bytes()) + STAT_GAP;
+        let mut parts: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        for word in value.split(' ') {
+            let cand = if cur.is_empty() { word.to_string() } else { format!("{} {}", cur, word) };
+            if !cur.is_empty() && vx + stat_value_width(fonts, &cand) - 1 > right {
+                parts.push(std::mem::replace(&mut cur, word.to_string()));
+            } else {
+                cur = cand;
+            }
+        }
+        parts.push(cur);
+        for (i, v) in parts.into_iter().enumerate() {
+            out.push(StatLine { label: if i == 0 { label.clone() } else { String::new() }, vx, value: v, colour: *colour });
+        }
+    }
+    out
+}
+
+/// The text rows of the card extension for a card at (x0, y0): row i at y0 + 42 + 7 i, engraved label at x0 + 5
+/// (shadow 8 at +1,+1, colour 181), value at x0 + vx (number style: shadow 7 at +1,+1).
+fn stat_text(p: &mut Painter, x0: i32, y0: i32, rows: &[StatLine]) {
+    for (i, StatLine { label, vx, value, colour }) in rows.iter().enumerate() {
+        let y = y0 + 42 + 7 * i as i32;
+        p.text(label.as_bytes(), x0 + 6, y + 1, false, 8, 0, 0);
+        // A row with a label only and a colour (the #79 place C mark words) draws its label in that colour.
+        let lc = if value.is_empty() && *colour != 0 { *colour } else { 181 };
+        p.text(label.as_bytes(), x0 + 5, y, false, lc, 0, 0);
+        // A trailing `%` is the shared 4 x 7 glyph of #74 (font 0 has none that reads as one), top row = the font's top
+        // row (font 0 text draws one row above its y), shadow and colour as the value text.
+        let (txt, pct) = match value.strip_suffix('%') {
+            Some(t) => (t, true),
+            None => (value.as_str(), false),
+        };
+        // Insert #14656: any other glyphs.rs extra (`+` of the perk rows) through its pixels (ink in the value colour,
+        // the baked shadow pixel 7), as helpcard::mod_text; the rest from the sheet.
+        let mut cx = x0 + vx;
+        let mut step = 0;
+        for b in txt.bytes() {
+            // Insert #15420: a joke trait name takes the next joke colour per letter.
+            let colour = &if *colour == JOKE_ROW {
+                let (c, n) = ja1logic::perks::joke_ink(&ja1logic::perks::JOKE_INK_TAC, b, step);
+                step = n;
+                c.unwrap_or(CARD_TAN)
+            } else {
+                *colour
+            };
+            if b != b'%' && crate::glyphs::has(b) {
+                for (i, j, ink) in crate::glyphs::pixels(b) {
+                    p.put(cx + i, y - 1 + j, if ink { *colour } else { 7 });
+                }
+                cx += crate::glyphs::W;
+            } else {
+                p.text(&[b], cx + 1, y + 1, false, 7, 0, 0);
+                p.text(&[b], cx, y, false, *colour, 0, 0);
+                cx += text_width_of(&p.d.fonts, 0, b);
+            }
+        }
+        if pct {
+            let gx = cx;
+            for (d, c) in [(1, 7u8), (0, *colour)] {
+                for (i, j) in crate::cursor::pct_pixels() {
+                    p.put(gx + i + d, y - 1 + j + d, c);
+                }
+            }
+        }
+    }
+}
+
+/// Width in pixels of a card value text (font 0, a trailing `%` = the 4-wide glyph), shadow column included.
+pub fn stat_value_width(fonts: &[Font; 3], value: &str) -> i32 {
+    let (txt, pct) = match value.strip_suffix('%') {
+        Some(t) => (t, crate::cursor::PCT_W),
+        None => (value, 0),
+    };
+    txt.bytes().map(|b| if b != b'%' && crate::glyphs::has(b) { crate::glyphs::W } else { text_width_of(fonts, 0, b) })
+        .sum::<i32>() + pct + 1
+}
+
+/// #73 inventory hover tip (c13842 mock ~/scratch/ja1-statmock/build_inv3.py): the stat box of the inventory
+/// screen, x 171..267, y 18..52 (its frame; rows 50..52 = its bottom edge).
+pub const INV_TIP_L: i32 = 171;
+pub const INV_TIP_R: i32 = 267;
+const INV_TIP_TOP: i32 = 18;
+const INV_TIP_Y: i32 = 50;
+/// Polls of 10 ms with the mouse on the stat box before the tip opens (c13842 rule 2: about 0.3 s).
+pub const INV_TIP_POLLS: u32 = 30;
+
+/// True when screen pixel (x, y) is on the inventory stat box.
+pub fn inv_tip_hit(x: i32, y: i32) -> bool {
+    (INV_TIP_L..=INV_TIP_R).contains(&x) && (INV_TIP_TOP..=INV_TIP_Y + 2).contains(&y)
+}
+
+/// Insert #14737: the stone patch = the clean value columns of the stat box in INVAMB.PCC (drawn at 48, 14): screen x
+/// 207..221 and 249..262, y 21..48, side by side. A pixel that is not stone (10, 11, 185) becomes 11.
+pub const STONE_W: i32 = 15 + 14;
+pub const STONE_H: i32 = 28;
+const STONE_COLS: [(i32, i32); 2] = [(207, 221), (249, 262)];
+/// The screen point where the stone tiling starts (the stat box's inside, so the fill runs on from it).
+const STONE_AT: (i32, i32) = (176, 21);
+
+/// The stone patch of INVAMB.PCC (`w` x `h` pixels); empty when the picture is too small.
+pub fn stone_patch(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
+    if (w as i32) < STONE_COLS[1].1 - 48 + 1 || (h as i32) < 21 + STONE_H - 14 || px.len() < w * h {
+        return vec![];
+    }
+    let mut v = Vec::with_capacity((STONE_W * STONE_H) as usize);
+    for y in 21..21 + STONE_H {
+        for &(x0, x1) in &STONE_COLS {
+            for x in x0..=x1 {
+                let c = px[(y - 14) as usize * w + (x - 48) as usize];
+                v.push(if matches!(c, 10 | 11 | 185) { c } else { 11 });
+            }
+        }
+    }
+    v
+}
+
+/// #98 ui_revamp rule 2 (Insert #15017 slice 1d): the stone patch in RGB (3 bytes a pixel, STONE_W x STONE_H), from
+/// the palette at the end of INVAMB.PCC (0x0C + 768 bytes of 8-bit colours): the frame round the other screens keeps
+/// its colours whatever palette the screen inside uses. Empty when the picture or its palette is missing.
+pub fn stone_rgb(patch: &[u8], pcc: &[u8]) -> Vec<u8> {
+    if pcc.len() < 769 || pcc[pcc.len() - 769] != 0x0C {
+        return vec![];
+    }
+    let pal = &pcc[pcc.len() - 768..];
+    patch.iter().flat_map(|&c| pal[3 * c as usize..3 * c as usize + 3].iter().copied()).collect()
+}
+
+/// `stone_rgb` of the game's INVAMB.PCC (the same file as `PanelData::stone`).
+pub fn stone_rgb_of(iso: &str, exe: &str) -> Vec<u8> {
+    let Ok(d) = panel_data(iso, exe) else { return vec![] };
+    let Ok(main) = crate::datacache::read(crate::config::faces_main(&d.dir)) else { return vec![] };
+    archive_member(&main, "INVAMB.PCC").map(|m| stone_rgb(&d.stone, &m)).unwrap_or_default()
+}
+
+/// Insert #15518 rule 2: the card frame round a `w` x `h` retail screen window in RGB, (w + 6) x (h + 6) pixels: the
+/// POPINV 9-slice edge of the slice 2 cards (`frame9`), coloured by the palette at the end of POPINV.PCC (`pcc`) so
+/// it keeps its colours whatever palette the screen uses. The inside stays black. Empty when the palette is missing.
+pub fn card_frame_rgb(popinv: &[u8], pcc: &[u8], w: i32, h: i32) -> Vec<u8> {
+    if pcc.len() < 769 || pcc[pcc.len() - 769] != 0x0C || popinv.len() < (POP_W * POP_H) as usize {
+        return vec![];
+    }
+    let pal = &pcc[pcc.len() - 768..];
+    let (fw, fh) = (w + 6, h + 6);
+    let mut v = vec![0u8; (3 * fw * fh) as usize];
+    for yy in 0..fh {
+        for xx in 0..fw {
+            if let Some((x, y)) = frame9(xx, yy, fw, fh) {
+                let c = popinv[(y * POP_W + x) as usize] as usize;
+                let o = (3 * (yy * fw + xx)) as usize;
+                v[o..o + 3].copy_from_slice(&pal[3 * c..3 * c + 3]);
+            }
+        }
+    }
+    v
+}
+
+/// `card_frame_rgb` of the game's POPINV.PCC round a `w` x `h` screen.
+pub fn card_frame_rgb_of(iso: &str, exe: &str, w: i32, h: i32) -> Vec<u8> {
+    let Ok(d) = panel_data(iso, exe) else { return vec![] };
+    let Ok(main) = crate::datacache::read(crate::config::faces_main(&d.dir)) else { return vec![] };
+    archive_member(&main, "POPINV.PCC").map(|m| card_frame_rgb(&d.popinv, &m, w, h)).unwrap_or_default()
+}
+
+/// The stat box area of the inventory screen: screen x, y, width, height (progview HIT).
+pub const STAT_GROUND: (i32, i32, i32, i32) = (172, 18, 95, 31);
+
+/// The STAT_GROUND crop of INVAMB.PCC (w x h pixels `px`), placed at (48, 14) on the screen.
+fn stat_ground_of(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
+    let (x0, y0, gw, gh) = STAT_GROUND;
+    let (u0, v0) = ((x0 - 48) as usize, (y0 - 14) as usize);
+    if w < u0 + gw as usize || h < v0 + gh as usize || px.len() < w * h {
+        return vec![];
+    }
+    (0..gh as usize).flat_map(|v| px[(v0 + v) * w + u0..(v0 + v) * w + u0 + gw as usize].iter().copied()).collect()
+}
+
+/// The stone colour at screen (x, y): the patch tiled from STONE_AT, every second tile mirrored in x and in y (no seam
+/// between tiles, no row loop). An empty patch gives 11.
+pub fn stone_at(patch: &[u8], x: i32, y: i32) -> u8 {
+    if patch.len() < (STONE_W * STONE_H) as usize {
+        return 11;
+    }
+    let fold = |d: i32, n: i32| {
+        let u = d.rem_euclid(n);
+        if d.div_euclid(n) % 2 != 0 { n - 1 - u } else { u }
+    };
+    let (u, v) = (fold(x - STONE_AT.0, STONE_W), fold(y - STONE_AT.1, STONE_H));
+    patch[(v * STONE_W + u) as usize]
+}
+
+/// The tip on the inventory frame `p.buf` (the picture as drawn): the stat box grows stat_ext rows down from its
+/// bottom edge (row 50). Row 50 = the frame line (50) for x 174..264; the side columns (x <= 175, x >= 263) repeat
+/// the picture's row 49; the inside takes the quick card's texture (POPINV rows 37, 38, 30, 31 in turn, column
+/// x - 171); the old bottom rows 50..52 follow under it. Text rows as on the card (label x 178, value x 218,
+/// y 53 + 7 i). Only the frame changes: the tip goes when the mouse leaves.
+pub fn draw_inv_tip(p: &mut Painter, rows: &[StatLine], traits: &[TraitText]) {
+    let (left, texts) = trait_tip_place(rows.len(), traits);
+    let under: Vec<&(String, usize)> = if left { vec![] } else { texts.iter().flatten().collect() };
+    let base = stat_ext(rows.len());
+    // Insert #14651 todo 2: the trait texts under the rows: a separator row (colour 50, x 174..264), 7 px rows from
+    // 3 rows under it, 2 rows of fill under the last line
+    let ext = if under.is_empty() { base } else { base + trait_text_h(under.len()) };
+    let at = |y: i32, x: i32| (y * PW + x) as usize;
+    let side: Vec<u8> = (INV_TIP_L..=INV_TIP_R).map(|x| p.buf[at(INV_TIP_Y - 1, x)]).collect();
+    let bottom: Vec<Vec<u8>> =
+        (0..3).map(|i| (INV_TIP_L..=INV_TIP_R).map(|x| p.buf[at(INV_TIP_Y + i, x)]).collect()).collect();
+    let top: Vec<Vec<u8>> =
+        (0..3).map(|i| (INV_TIP_L..=INV_TIP_R).map(|x| p.buf[at(INV_TIP_TOP + i, x)]).collect()).collect();
+    // Insert #14737: the fill is the stone of the stat box above (INVAMB.PCC), tiled in 2D from (176, 21).
+    let fill = |p: &Painter, i: i32, c: usize| stone_at(&p.d.stone, INV_TIP_L + c as i32, INV_TIP_Y + i);
+    for i in 0..ext + 3 {
+        let y = INV_TIP_Y + i;
+        if y >= PH {
+            break;
+        }
+        for x in INV_TIP_L..=INV_TIP_R {
+            let c = (x - INV_TIP_L) as usize;
+            let v = if i >= ext {
+                bottom[(i - ext) as usize][c]
+            } else if (i == 0 || (i == base && !under.is_empty())) && (174..=264).contains(&x) {
+                50
+            } else if x <= 175 || x >= 263 {
+                side[c]
+            } else {
+                fill(p, i, c)
+            };
+            p.put(x, y, v);
+        }
+    }
+    stat_text(p, POP_X, INV_TIP_Y + 3 - 42, rows);
+    trait_lines(p, &under, 178, INV_TIP_Y + base + 3);
+    if !left || texts.is_empty() {
+        return;
+    }
+    // Insert #14651 todo 3 (mock D): the texts that do not fit under the tip go in a box of the same look left of the
+    // stat box (x 72..168): the stat box's top edge rows 18..20, side columns and fill, the tip's bottom rows
+    let lines: Vec<&(String, usize)> = texts.iter().flatten().collect();
+    let dx = TRAIT_BOX_L - INV_TIP_L;
+    let h = trait_text_h(lines.len());
+    for i in 0..h + 3 {
+        let y = INV_TIP_TOP + i;
+        for x in INV_TIP_L..=INV_TIP_R {
+            let c = (x - INV_TIP_L) as usize;
+            let v = if i < 3 {
+                top[i as usize][c]
+            } else if i >= h {
+                bottom[(i - h) as usize][c]
+            } else if x <= 175 || x >= 263 {
+                side[c]
+            } else {
+                fill(p, y - INV_TIP_Y, c)
+            };
+            p.put(x + dx, y, v);
+        }
+    }
+    trait_lines(p, &lines, 178 + dx, INV_TIP_TOP + 4);
+}
+
+/// One trait's text in the inventory tip: its lines (text, length of the yellow "NAME:" part at the line start).
+pub type TraitText = Vec<(String, usize)>;
+
+/// The tip's wrap (Insert #14651 todo 2): 21 JA_SMALL cells per line (x 178..262).
+pub const TRAIT_CELLS: usize = 21;
+/// The last screen row a tip or the left box may use (the bottom strip starts under it).
+pub const TRAIT_LAST_ROW: i32 = 179;
+/// The left box's left column (Insert #14651 todo 3: x 72..168, the tip's 97 px, 2 px left of it).
+pub const TRAIT_BOX_L: i32 = 72;
+
+/// Rows a block of n text lines adds: the separator / top 3 rows, 7 px per line, 2 rows of fill.
+fn trait_text_h(n: usize) -> i32 {
+    3 + 7 * n as i32 + 2
+}
+
+/// Insert #14651 todo 2: the texts of the shown traits of record `r` for the inventory tip, in `trait_shown` order
+/// ("?" has none): "NAME: text" in capitals, wrapped at spaces to TRAIT_CELLS characters; empty with perk_display off.
+/// Insert #14780: on day `day` a concussed merc gets the "Concussed" text last (screen::concussion_row).
+pub fn trait_tip_texts(r: &[u8], day: i32) -> Vec<TraitText> {
+    if ja1logic::perks::perk_display() == 2 || r.len() < REC {
+        return vec![];
+    }
+    let conc = ja1logic::perks::concussed(r[0x179], day).then_some("Concussed");
+    // Insert #14891: the rank of the hired merc (record level +0x192) names and numbers his card.
+    let rank = ja1logic::perks::rank_rec(r);
+    ja1logic::perks::trait_shown(r[0x179], r[0x19C]).into_iter().filter(|&t| t != "?").chain(conc)
+        .map(|t| (t, ja1logic::perks::trait_card_rank(t, rank))).filter(|(_, c)| !c.is_empty())
+        .map(|(t, c)| trait_text(&ja1logic::perks::rank_label(t, rank), &c)).collect()
+}
+
+/// One trait's tip text: "NAME: text" upper case, wrapped to TRAIT_CELLS characters (mock C wrap).
+pub fn trait_text(name: &str, text: &str) -> TraitText {
+    let head = format!("{}:", name.to_uppercase());
+    let all = format!("{} {}", head, text.to_uppercase());
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for w in all.split_whitespace() {
+        if !line.is_empty() && line.len() + 1 + w.len() > TRAIT_CELLS {
+            out.push(std::mem::take(&mut line));
+        }
+        line = if line.is_empty() { w.to_string() } else { format!("{line} {w}") };
+    }
+    out.push(line);
+    out.into_iter().enumerate().map(|(i, l)| {
+        let n = if i == 0 { head.len().min(l.len()) } else { 0 };
+        (l, n)
+    }).collect()
+}
+
+/// Insert #14651 todos 3 + 4: where the trait texts go for a tip of `n` stat rows: under the tip when all of them fit
+/// above TRAIT_LAST_ROW, else in the left box (true); a trait whose whole text does not fit is left out (never half
+/// a text). The answer = (left, the texts shown).
+pub fn trait_tip_place(n: usize, traits: &[TraitText]) -> (bool, Vec<TraitText>) {
+    let lines: usize = traits.iter().map(|t| t.len()).sum();
+    if lines == 0 {
+        return (false, vec![]);
+    }
+    if INV_TIP_Y + stat_ext(n) + trait_text_h(lines) + 2 <= TRAIT_LAST_ROW {
+        return (false, traits.to_vec());
+    }
+    let mut kept: Vec<TraitText> = Vec::new();
+    let mut used = 0;
+    for t in traits {
+        if INV_TIP_TOP + trait_text_h(used + t.len()) + 2 <= TRAIT_LAST_ROW {
+            used += t.len();
+            kept.push(t.clone());
+        }
+    }
+    (true, kept)
+}
+
+/// The text lines at x, from row y (7 px each): the "NAME:" part in CARD_YELLOW, the rest in CARD_TAN, shadow 7,
+/// through the glyphs.rs extras (`+ ; %`), as helpcard::mod_text.
+fn trait_lines(p: &mut Painter, lines: &[&(String, usize)], x: i32, y: i32) {
+    for (i, (l, n)) in lines.iter().enumerate() {
+        let y = y + 7 * i as i32;
+        // Insert #15420: the "NAME:" part in the colour of its kind (Good = CARD_YELLOW as before); ':' in CARD_TAN
+        // for a joke name, whose letters take the joke colours.
+        let head = &l[..*n];
+        let cx = match trait_ink_tac(head, CARD_YELLOW) {
+            JOKE_ROW => {
+                let (mut cx, mut step) = (x, 0);
+                for b in head.bytes() {
+                    let (c, s) = ja1logic::perks::joke_ink(&ja1logic::perks::JOKE_INK_TAC, b, step);
+                    step = s;
+                    cx = crate::helpcard::mod_text(p, std::str::from_utf8(&[b]).unwrap_or(" "), cx, y, c.unwrap_or(CARD_TAN), 7);
+                }
+                cx
+            }
+            ink => crate::helpcard::mod_text(p, head, x, y, ink, 7),
+        };
+        crate::helpcard::mod_text(p, &l[*n..], cx, y, CARD_TAN, 7);
+    }
+}
+
+#[cfg(test)]
+mod spotted_tests {
+    use super::*;
+
+    /// Insert #15349 part 3: a health max above 100 (Reuban's joke top 127) shrinks to the scale of 100, so both
+    /// 25-row bars stay in their box (rows of health + wounds <= 25, the gap >= 0); 100 and less = the real values.
+    #[test]
+    fn health_bar_stays_in_box() {
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        ja1logic::perks::merc_perks_set(true);
+        ja1logic::perks::joke_traits_set(false);
+        assert_eq!(bar_health(127, 127, 0), (127, 127, 0), "joke off: retail values");
+        ja1logic::perks::joke_traits_set(true);
+        assert_eq!(bar_health(57, 94, 10), (57, 94, 10), "retail record");
+        assert_eq!(bar_health(100, 100, 0), (100, 100, 0));
+        assert_eq!(bar_health(127, 127, 0), (100, 100, 0), "joke top, full health");
+        assert_eq!(bar_health(60, 120, 30), (50, 100, 25));
+        for mh in 1..=127 {
+            for hp in 0..=mh {
+                for wo in 0..=(mh - hp) {
+                    let (h, m, w) = bar_health(hp, mh, wo);
+                    assert!(m <= 100 && h <= m && h + w <= m, "{hp}/{mh} w{wo} -> {h}/{m} w{w}");
+                    // panel bar: gap + health rows <= 25
+                    let nh = if h == 0 { 0 } else { (h - 1) / 4 + 1 };
+                    assert!((100 - m) / 4 >= 0 && (100 - m) / 4 + nh <= 25, "{hp}/{mh}");
+                }
+            }
+        }
+        ja1logic::perks::joke_traits_set(false);
+        ja1logic::perks::merc_perks_set(false);
+    }
+
+    /// Insert #14397 todo 3.4: hidden_spotter on = any enemy's flag and the merc's side byte count; off = only an
+    /// enemy the squad sees now (knowledge[e] = 1), and the side byte does not.
+    #[test]
+    fn hidden_spotter_both_ways() {
+        let mut so = vec![0u8; 0x30 * REC];
+        let mut kn = vec![0u8; 0x30];
+        let e = 0x29 * REC;
+        so[e + 0x182] = 1;
+        so[e + 0x138] = 1;
+        so[e + 0x183] = 40;
+        so[e + 0x13A + 2] = 1;          // enemy 0x29 sees merc 2 now
+        assert_eq!((spotted_level_with(&so, &kn, 2, true), spotted_level_with(&so, &kn, 2, false)), (1, 0));
+        kn[0x29] = 2;                   // seen before, out of sight now: still hidden
+        assert_eq!(spotted_level_with(&so, &kn, 2, false), 0);
+        kn[0x29] = 1;                   // the squad sees it
+        assert_eq!(spotted_level_with(&so, &kn, 2, false), 1);
+        kn[0x29] = 0;
+        kn[2] = 3;                      // the side byte alone: amber with the switch on, nothing with it off
+        assert_eq!((spotted_level_with(&so, &kn, 3, true), spotted_level_with(&so, &kn, 3, false)), (0, 0));
+        assert_eq!((spotted_level_with(&so, &kn, 2, true), spotted_level_with(&so, &kn, 2, false)), (1, 0));
+        so[e + 0x13A + 2] = 0;
+        assert_eq!((spotted_level_with(&so, &kn, 2, true), spotted_level_with(&so, &kn, 2, false)), (3, 0));
+    }
+
+    /// Insert #15793: after a won fight (every enemy dead: +0x182 = 0, +0x138 = 0) the side byte gives no mark; with
+    /// one enemy still in play it counts as before.
+    #[test]
+    fn side_byte_needs_a_live_enemy() {
+        let mut so = vec![0u8; 0x30 * REC];
+        let mut kn = vec![0u8; 0x30];
+        kn[1] = (-2i8) as u8;
+        kn[2] = 2;
+        for e in 0x28..0x30 {
+            so[e * REC + 0x186] = 0xFF;    // dead
+        }
+        assert_eq!((spotted_level_with(&so, &kn, 1, true), spotted_level_with(&so, &kn, 2, true)), (0, 0));
+        let e = 0x2C * REC;
+        so[e + 0x182] = 1;
+        so[e + 0x138] = 1;
+        so[e + 0x183] = 0;                 // +0x183 = 0: not in play
+        assert_eq!((spotted_level_with(&so, &kn, 1, true), spotted_level_with(&so, &kn, 2, true)), (0, 0));
+        so[e + 0x138] = 0;
+        so[e + 0x183] = 5;                 // +0x138 = 0: not in play
+        assert_eq!((spotted_level_with(&so, &kn, 1, true), spotted_level_with(&so, &kn, 2, true)), (0, 0));
+        so[e + 0x138] = 1;
+        so[e + 0x183] = 5;                 // in play (too weak for its own flags to count)
+        assert_eq!((spotted_level_with(&so, &kn, 1, true), spotted_level_with(&so, &kn, 2, true)), (-2, 2));
+    }
+
+    /// #79: the freshest level of the side byte and the in-play enemies' flags gives the mark.
+    #[test]
+    fn level_and_mark() {
+        let mut so = vec![0u8; 0x30 * REC];
+        let mut kn = vec![0u8; 64];
+        let enemy = |so: &mut Vec<u8>, e: usize, hp: u8, flags: &[i8]| {
+            let s = &mut so[e * REC..(e + 1) * REC];
+            s[0x182] = 1;
+            s[0x138] = 1;
+            s[0x183] = hp;
+            for (j, f) in flags.iter().enumerate() {
+                s[0x13A + j] = *f as u8;
+            }
+        };
+        enemy(&mut so, 0x2B, 60, &[1, 3, 0, -1, 0]);
+        enemy(&mut so, 0x29, 60, &[0, 2, 0, 0, 0]);
+        enemy(&mut so, 0x2A, 10, &[0, 0, 1, 0, 0]);       // dying: does not count
+        kn[4] = (-2i8) as u8;
+        let lv: Vec<i8> = (0..5).map(|k| spotted_level(&so, &kn, k)).collect();
+        assert_eq!(lv, [1, 2, 0, -1, -2]);
+        let marks: Vec<Option<u8>> = lv.iter().map(|&v| spotted_mark(v)).collect();
+        assert_eq!(marks, [Some(SPOT_RED), Some(SPOT_AMBER), None, Some(SPOT_GREY), Some(SPOT_GREY)]);
+        assert_eq!(spotted_mark(4), Some(SPOT_AMBER));
+        assert_eq!(spotted_mark(5), None);
+        assert_eq!(spotted_mark(-4), None);
+    }
+
+    /// Insert #14203 item 5: each own-state test on and off on a record set up for it, and the priority order.
+    #[test]
+    fn own_marks_each_test() {
+        let mut so = vec![0u8; 8 * REC];
+        for (k, t) in [(0usize, 2000i16), (1, 2002)] {
+            let s = &mut so[k * REC..(k + 1) * REC];
+            s[0x182] = 1;
+            s[0x138] = 1;
+            s[0x183] = 60;
+            s[0x17A] = k as u8;
+            s[0x114..0x116].copy_from_slice(&t.to_le_bytes());
+        }
+        let r = |so: &mut Vec<u8>, off: usize, v: u8| so[off] = v;
+        assert_eq!(own_marks(&so, &[], 0), []);
+        // Light bleed: wounds 13 (12 = none); first aid (+0x1B9 4 or 6) stops it.
+        r(&mut so, 0x185, 12);
+        assert_eq!(own_marks(&so, &[], 0), []);
+        r(&mut so, 0x185, 13);
+        assert_eq!(own_marks(&so, &[], 0), [Own::Bleed]);
+        r(&mut so, 0x1B9, 4);
+        assert_eq!(own_marks(&so, &[], 0), []);
+        r(&mut so, 0x1B9, 0);
+        // Heavy bleed: the mark +0x186 = 1, with no wounds too.
+        r(&mut so, 0x185, 0);
+        r(&mut so, 0x186, 1);
+        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy]);
+        r(&mut so, 0x1B9, 6);
+        assert_eq!(own_marks(&so, &[], 0), []);
+        r(&mut so, 0x1B9, 0);
+        // Cannot swim: +0x19C 5 in the swim animation 0x39 (the current word +0x1E8 + 2 x +0x1F3).
+        r(&mut so, 0x19C, 5);
+        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy]);
+        r(&mut so, 0x1F3, 1);
+        r(&mut so, 0x1EA, 0x39);
+        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy, Own::NoSwim]);
+        r(&mut so, 0x19C, 4);
+        // Nervous: merc 1 two tiles away = not alone; far away = alone; health 14 = no mark.
+        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy]);
+        so[REC + 0x114..REC + 0x116].copy_from_slice(&3000i16.to_le_bytes());
+        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy, Own::Alone]);
+        r(&mut so, 0x186, 0);
+        assert_eq!(own_marks(&so, &[], 0), [Own::Alone]);
+        r(&mut so, 0x183, 14);
+        assert_eq!(own_marks(&so, &[], 0), []);
+    }
+
+    /// Insert #14203 item 5: the relentless lock = MoveMercTo step 2 on the merc's record and the map: target tile
+    /// +0xD0 holds a living soldier (tile byte 5), hand item 1..0x10 with +0x01 set, a move left (+0x1D5 > 0).
+    #[test]
+    fn own_mark_relentless_lock() {
+        // The 1.13b rule: other tests switch merc_perks on (it picks the mod rule); they hold this lock while they do.
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        ja1logic::perks::merc_perks_set(false);
+        let mut so = vec![0u8; 0x30 * REC];
+        let mut tiles = vec![0u8; 3136 * 8];
+        let s = &mut so[..REC];
+        (s[0x182], s[0x138], s[0x183], s[0x19C], s[0x1D5], s[0x00], s[0x01]) = (1, 1, 60, 3, 1, 5, 1);
+        s[0x114..0x116].copy_from_slice(&1000i16.to_le_bytes());
+        s[0xD0..0xD2].copy_from_slice(&1010i16.to_le_bytes());
+        tiles[1010 * 8 + 5] = 0x2A;
+        so[0x2A * REC + 0x183] = 40;
+        so[REC + 0x114..REC + 0x116].copy_from_slice(&1001i16.to_le_bytes());
+        assert_eq!(own_marks(&so, &tiles, 0), [Own::Lock]);
+        so[0x2A * REC + 0x183] = 0;                 // the target died
+        assert_eq!(own_marks(&so, &tiles, 0), []);
+        so[0x2A * REC + 0x183] = 40;
+        so[0x19C] = 2;                              // not relentless
+        assert_eq!(own_marks(&so, &tiles, 0), []);
+        so[0x19C] = 3;
+        so[0x00] = 0x11;                            // no gun in hand
+        assert_eq!(own_marks(&so, &tiles, 0), []);
+        so[0x00] = 5;
+        so[0x1D5] = 0;                              // no move left
+        assert_eq!(own_marks(&so, &tiles, 0), []);
+        so[0x1D5] = 1;
+        so[0x185] = 20;                             // a bleed comes first
+        assert_eq!(own_marks(&so, &tiles, 0), [Own::Bleed, Own::Lock]);
+    }
+
+    /// Insert #14238 item 10: the card sits where the stat card opens (slot x + 48 left, slot x - width right, slot
+    /// top, raised to stay on the screen); width 20 + 4 x longest word, height 16 + 11 x rows; the words of #14203.
+    #[test]
+    fn mark_card_place_and_words() {
+        assert_eq!(mark_card_rect(1, 1, 8), (48, 56, 52, 27));
+        assert_eq!(mark_card_rect(4, 2, 16), (272 - 84, 14, 84, 38));
+        assert_eq!(mark_card_rect(7, 5, 16), (272 - 84, 200 - 71, 84, 71));
+        let w: Vec<&str> = [Mark::Seen(SPOT_RED), Mark::Seen(SPOT_AMBER), Mark::Seen(SPOT_GREY), Mark::Own(Own::BleedHeavy),
+                            Mark::Own(Own::Bleed), Mark::Own(Own::Lock), Mark::Own(Own::NoSwim), Mark::Own(Own::Alone)]
+            .iter().map(|&m| mark_word(m)).collect();
+        assert_eq!(w, ["SEEN NOW", "SEEN BEFORE", "HEARD", "BLEEDING HEAVY", "BLEEDING", "LOCKED ON TARGET", "CAN'T SWIM", "ALONE"]);
+    }
+
+    /// Insert #14238 item 9: a socket's 81 pixels equal build2.py's `socket()` (#79 c14237) for each mark.
+    #[test]
+    fn sockets_equal_the_mock() {
+        let want = |t: &str| t.split(',').map(|v| v.parse::<u8>().unwrap()).collect::<Vec<u8>>();
+        let got = |g: [[u8; 9]; 9]| g.iter().flatten().copied().collect::<Vec<u8>>();
+        let o = own_icon;
+        assert_eq!(got(socket(&EYE, SPOT_RED)), want("2,84,84,2,2,2,2,84,2,2,84,84,84,84,84,84,84,42,2,84,84,114,114,114,84,84,42,2,84,114,84,84,84,114,84,42,2,114,84,84,255,84,84,114,42,2,84,114,84,84,84,114,84,42,2,84,84,114,114,114,84,84,42,2,84,84,84,84,84,84,84,42,2,42,42,42,42,42,42,42,42"));
+        assert_eq!(got(socket(&EAR, SPOT_GREY)), want("2,84,84,2,2,2,2,84,2,2,84,84,230,230,84,84,84,42,2,84,230,84,84,230,84,84,42,2,84,230,84,230,84,84,84,42,2,84,230,84,230,84,84,84,42,2,84,84,230,84,84,84,84,42,2,84,230,84,84,84,84,84,42,2,84,84,84,84,84,84,84,42,2,42,42,42,42,42,42,42,42"));
+        let (sh, c) = o(Own::BleedHeavy);
+        assert_eq!(got(socket(sh, c)), want("2,84,84,2,2,2,2,84,2,2,84,84,84,114,84,84,84,42,2,84,84,84,114,84,84,84,42,2,84,84,114,114,114,84,84,42,2,84,114,114,114,114,114,84,42,2,84,114,114,114,114,114,84,42,2,84,84,114,114,114,84,84,42,2,84,84,84,84,84,84,84,42,2,42,42,42,42,42,42,42,42"));
+        let (sh, c) = o(Own::Bleed);
+        assert_eq!(got(socket(sh, c)), want("2,84,84,2,2,2,2,84,2,2,84,84,84,114,84,84,84,42,2,84,84,84,114,84,84,84,42,2,84,84,114,84,114,84,84,42,2,84,114,84,84,84,114,84,42,2,84,114,84,84,84,114,84,42,2,84,84,114,114,114,84,84,42,2,84,84,84,84,84,84,84,42,2,42,42,42,42,42,42,42,42"));
+        let (sh, c) = o(Own::Lock);
+        assert_eq!(got(socket(sh, c)), want("2,84,84,2,2,2,2,84,2,2,84,84,84,156,84,84,84,42,2,84,156,156,156,156,156,84,42,2,84,156,84,156,84,156,84,42,2,156,156,156,255,156,156,156,42,2,84,156,84,156,84,156,84,42,2,84,156,156,156,156,156,84,42,2,84,84,84,156,84,84,84,42,2,42,42,42,42,42,42,42,42"));
+        let (sh, c) = o(Own::NoSwim);
+        assert_eq!(got(socket(sh, c)), want("2,84,84,2,2,2,2,84,2,2,84,84,84,84,84,84,84,42,2,84,161,84,84,161,84,84,42,2,161,84,161,161,84,161,161,42,2,84,84,84,84,84,84,84,42,2,84,161,84,84,161,84,84,42,2,161,84,161,161,84,161,161,42,2,84,84,84,84,84,84,84,42,2,42,42,42,42,42,42,42,42"));
+        let (sh, c) = o(Own::Alone);
+        assert_eq!(got(socket(sh, c)), want("2,84,84,2,2,2,2,84,2,2,84,84,84,104,84,84,84,42,2,84,84,104,104,104,84,84,42,2,84,84,84,104,84,84,84,42,2,84,84,104,104,104,84,84,42,2,84,104,84,104,84,104,84,42,2,84,84,104,84,104,84,84,42,2,84,84,104,84,104,84,84,42,2,42,42,42,42,42,42,42,42"));
+    }
+}
+
+#[cfg(test)]
+mod stat_ext_tests {
+    use super::*;
+
+    /// #73 mock (Grunty, 46 of 82 health, energy 70, F06 on, wisdom 72 -> 66; c1 69, c9 59, c10 57): AP/TURN 12 OF 16,
+    /// HEAD HIT WISDOM -6, WOUNDS AP-2 HIT-14% (10 of 69), TIRED AP-2 HIT-3% (2 of 59); a fit merc shows NONE. A grown
+    /// card of slot 3 / 7 rises (bottom row 199).
+    #[test]
+    fn rows_and_corner() {
+        let rows = |pen: &[i32; 7], lost: &[i32; 3]| -> Vec<(String, String, u8)> {
+            stat_rows(pen, lost).into_iter().map(|(l, v, c)| (l.to_string(), v, c)).collect()
+        };
+        let t = |v: &[(&str, &str, u8)]| -> Vec<(String, String, u8)> {
+            v.iter().map(|(l, v, c)| (l.to_string(), v.to_string(), *c)).collect()
+        };
+        assert_eq!(rows(&[12, 16, 2, 2, 10, 2, 69], &[0, 0, 6]),
+                   t(&[("AP/TURN:", "12 OF 16", 237), ("HEAD HIT:", "WISDOM -6", 194), ("WOUNDS :", "AP-2 HIT-14%", 41),
+                       ("BREATH :", "AP-2 HIT-3%", 41)]));
+        let v = |pen: &[i32; 7]| rows(pen, &[0, 0, 0]).into_iter().skip(1).map(|x| x.1).collect::<Vec<_>>();
+        // Fixes off: 30 of 69 = 43.5 % -> 43; the energy cut is a share of c9 = 39 (1 -> 2.6 % -> 3), not of c1 (1.4 %).
+        assert_eq!(v(&[8, 16, 7, 1, 30, 1, 69]), ["AP-7 HIT-43%", "AP-1 HIT-3%"]);
+        assert_eq!(v(&[16, 16, 0, 0, 30, 10, 60]), ["HIT-50%", "HIT-33%"]);
+        // Round half up; a cut that rounds to 0 shows 1; no HIT part without a cut or a chance; a negative cut grows.
+        assert_eq!(v(&[16, 16, 0, 0, 1, 1, 200]), ["HIT-1%", "HIT-1%"]);
+        assert_eq!(v(&[16, 16, 0, 0, 1, 0, 250]), ["HIT-1%", "NONE"]);
+        assert_eq!(v(&[16, 16, 0, 0, 1, 1, 8]), ["HIT-13%", "HIT-14%"]);
+        assert_eq!(v(&[16, 16, 0, 0, 5, 0, 0]), ["NONE", "NONE"]);
+        assert_eq!(v(&[16, 16, 0, 0, 0, -2, 40]), ["NONE", "HIT+5%"]);
+        assert_eq!(hit_shares(&[12, 16, 2, 2, 10, 2, 69]), (14, 3));
+        let r = rows(&[14, 14, 0, 0, 0, 3, 50], &[2, 1, 0]);
+        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["14 OF 14", "DEXTERITY -1", "AGILITY -2", "NONE", "HIT-6%"]);
+        assert_eq!(stat_ext(4), 31);
+        assert_eq!(popup_corner(3, 0, 140, 31), (48, 127));
+        assert_eq!(popup_corner(3, 0, 140, 24), (48, 134));
+        assert_eq!(popup_corner(7, 272, 140, 0), (172, 140));
+        assert_eq!(popup_corner(1, 0, 56, 31), (48, 56));
+    }
+
+    /// Insert #14397 todo 4: every row the card can show fits the card (value up to x 97) and the inventory tip
+    /// (up to screen x 262): the widest cut rows (AP-12 HIT-100%, HIT+100%), every trait name (all profiles and
+    /// personalities), every DOSE word, BASTION / ALONE and DRAW rows; a long value wraps at a space onto a line with
+    /// no label and the same x. Labels lose their padding: "BREATH :" -> "BREATH:", value 4 px after its own label.
+    #[test]
+    fn every_stat_row_fits() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let d = panel_data(iso.to_str().unwrap(), exe.to_str().unwrap()).unwrap();
+        let mut rows: Vec<(&str, String, u8)> = vec![("AP/TURN:", "25 OF 25".into(), 237), ("HEAD HIT:", "WISDOM -99".into(), 194),
+            ("WOUNDS :", "AP-12 HIT-100%".into(), 41), ("BREATH :", "AP-12 HIT+100%".into(), 41),
+            ("BASTION:", "AP +17".into(), STAT_BLUE), ("ALONE  :", "AP +9".into(), STAT_BLUE),
+            ("DRAW   :", "SPENT".into(), 41)];
+        for w in ja1logic::perks::LAB_WORDS {
+            rows.push(("DOSE   :", format!("{} +99", w), STAT_BLUE));
+            rows.push(("DOSE   :", format!("{} -99", w), STAT_RED));
+        }
+        // every trait name, mod on and off (Insert #14622)
+        let mods = (0..=255u8).filter_map(|p| ja1logic::perks::mod_trait(p).map(|t| t.0));
+        for t in ja1logic::perks::RETAIL_TRAITS.iter().chain(ja1logic::perks::MOD_RETAIL_NAMES.iter()).copied().chain(mods) {
+            rows.push(("TRAIT  :", ja1logic::perks::short_name(t).to_uppercase(), 41));
+        }
+        assert!(rows.iter().any(|r| r.1 == "QUITS AFTER A KILL"), "trait names not found");
+        for right in [STAT_RIGHT_CARD, STAT_RIGHT_TIP] {
+            for l in stat_lines(&d.fonts, &rows, right) {
+                let w = stat_value_width(&d.fonts, &l.value);
+                assert!(l.vx + w - 1 <= right, "{:?} is {} px wide at x {} (room to {})", l, w, l.vx, right);
+                assert!(5 + text_width(&d.fonts, 0, l.label.as_bytes()) <= l.vx, "{:?}", l);
+            }
+        }
+        let l = stat_lines(&d.fonts, &[("BREATH :", "AP-2 HIT-3%".to_string(), 41), ("TRAIT  :", "QUITS AFTER A KILL".to_string(), 41)],
+                           STAT_RIGHT_TIP);
+        assert_eq!(l.iter().map(|l| (l.label.as_str(), l.vx, l.value.as_str())).collect::<Vec<_>>(),
+                   [("BREATH:", 5 + 28 + 4, "AP-2 HIT-3%"), ("TRAIT:", 33, "QUITS AFTER A"), ("", 33, "KILL")]);
     }
 }
 
@@ -1277,18 +2631,83 @@ mod morph_tests {
         let mut frames = vec![];
         for i in 0..10 {
             let mut f = vec![0u8; 1024];
-            super::load_morph(iso, 5, i, &mut f).unwrap();
+            super::load_morph(iso, None, 5, i, &mut f).unwrap();
             frames.push(f);
         }
         assert!(frames.windows(2).filter(|p| p[0] != p[1]).count() >= 5);
         let mut nine = vec![0u8; 1024];
-        super::load_morph(iso, 5, 9, &mut nine).unwrap();
+        super::load_morph(iso, None, 5, 9, &mut nine).unwrap();
         assert_eq!(nine, frames[9]);
-        assert!(super::load_morph(iso, 5, 10, &mut nine).is_err());
+        assert!(super::load_morph(iso, None, 5, 10, &mut nine).is_err());
         // ReplayDeathAnim 0x65FB0 takes MF1.DAT for a face below 30 (`c < 0x1e`), MF2.DAT from face 30 on: each
         // archive holds only its own faces, so both sides of the limit must load.
-        super::load_morph(iso, 29, 0, &mut nine).unwrap();
-        super::load_morph(iso, 30, 0, &mut nine).unwrap();
+        super::load_morph(iso, None, 29, 0, &mut nine).unwrap();
+        super::load_morph(iso, None, 30, 0, &mut nine).unwrap();
+    }
+
+    /// #43 read hook: an MF2.DAT in the game folder (any case) wins over the CD archive; an empty folder falls back
+    /// to the CD, so the GOG folder (same bytes as the CD) gives the same frames.
+    #[test]
+    fn morph_game_folder_first() {
+        let iso = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom/JA1.gog");
+        if !std::path::Path::new(iso).exists() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("ja1_morph_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dat")).unwrap();
+        let (mut cd, mut fold) = (vec![0u8; 1024], vec![0u8; 1024]);
+        super::load_morph(iso, None, 31, 4, &mut cd).unwrap();
+        super::load_morph(iso, Some(&dir), 31, 4, &mut fold).unwrap();
+        assert_eq!(cd, fold, "empty folder: the CD archive");
+        // A folder archive whose MORF31.PCC is frame 0..9 of MORF30: frame 4 is MORF30's frame 4.
+        let mut arc = crate::iso::Iso::open(iso).unwrap().read("DAT/MF2.DAT").unwrap();
+        let at = arc.windows(10).position(|w| w == b"MORF30.PCC").unwrap();
+        let bt = arc.windows(10).position(|w| w == b"MORF31.PCC").unwrap();
+        arc[bt..bt + 10].copy_from_slice(b"MORFXX.PCC");
+        arc[at..at + 10].copy_from_slice(b"MORF31.PCC");
+        std::fs::write(dir.join("dat").join("mf2.dat"), &arc).unwrap();
+        let mut thirty = vec![0u8; 1024];
+        super::load_morph(iso, None, 30, 4, &mut thirty).unwrap();
+        super::load_morph(iso, Some(&dir), 31, 4, &mut fold).unwrap();
+        assert_eq!(fold, thirty, "the folder archive wins");
+        assert_ne!(fold, cd);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod eye_row_tests {
+    /// #43: faces 67..76 take DGEYES.DAT when it is there; every other face (and 67..76 with no table) JAGGED.DAT.
+    #[test]
+    fn dg_eye_rows() {
+        let jag: Vec<u8> = (0..100u8).collect();
+        let mut d = super::PanelData { sheet: vec![], fonts: std::array::from_fn(|_| super::Font { sheet: vec![], pitch: 0, height: 0, widths: &super::W0 }),
+                                       faces: vec![], deadface: vec![], popinv: vec![], stone: vec![], stat_ground: vec![], jagged: jag, dir: Default::default(), dg_eyes: vec![] };
+        assert_eq!(d.eye_row(67), Some(&67));
+        d.dg_eyes = (200..210u8).collect();
+        assert_eq!((d.eye_row(66), d.eye_row(67), d.eye_row(76), d.eye_row(77)), (Some(&66), Some(&200), Some(&209), Some(&77)));
+        d.dg_eyes.truncate(3);
+        assert_eq!((d.eye_row(69), d.eye_row(70)), (Some(&202), Some(&70)));
+    }
+
+    /// #43 slice 2: a 200-row sheet (the original cut, mod off) refuses faces 66 and up; the converter's 203-row sheet
+    /// gives face 67 = cell 1 of row 6 (y 174) and face 76 = cell 10; face 77 (row 7) stays refused.
+    #[test]
+    fn dg_face_rows() {
+        let mut d = super::PanelData { sheet: vec![], fonts: std::array::from_fn(|_| super::Font { sheet: vec![], pitch: 0, height: 0, widths: &super::W0 }),
+                                       faces: vec![0; 320 * 200], deadface: vec![], popinv: vec![], stone: vec![], stat_ground: vec![], jagged: (0..100u8).collect(), dir: Default::default(), dg_eyes: vec![] };
+        let mut out = [0u8; 1024];
+        assert!(super::load_face("", &d, 65, 0, &mut out).is_ok());
+        assert_eq!(super::load_face("", &d, 66, 0, &mut out), Err(crate::E_ARG));
+        assert_eq!(super::load_face("", &d, 67, 0, &mut out), Err(crate::E_ARG));
+        d.faces = (0..320 * super::FACE_ROWS_DG).map(|i| (i / 320) as u8 ^ (i % 320) as u8).collect();
+        d.dg_eyes = (200..210u8).collect();
+        assert_eq!(super::load_face("", &d, 67, 0, &mut out), Ok(Some(200)));
+        assert_eq!(out[2 * 32 + 2], (174 ^ 28) as u8);
+        assert_eq!(super::load_face("", &d, 76, 0, &mut out), Ok(Some(209)));
+        assert_eq!(out[2 * 32 + 2], (174 ^ 280) as u8);
+        assert_eq!(super::load_face("", &d, 77, 0, &mut out), Err(crate::E_ARG));
     }
 }
 
@@ -1418,5 +2837,227 @@ mod gap_minor_tests {
         for x in 22..30 {
             assert_eq!(at(14 + x, 17 + 20), 0, "x {x}");
         }
+    }
+}
+
+#[cfg(test)]
+mod frame9_tests {
+    use super::*;
+
+    /// #98 ui_revamp rule 2: the stone patch in RGB from the palette at the end of a PCC file.
+    #[test]
+    fn stone_rgb_from_the_pcc_palette() {
+        let mut pcc = vec![0u8; 100];
+        pcc.push(0x0C);
+        let mut pal = vec![0u8; 768];
+        pal[30..33].copy_from_slice(&[116, 84, 60]);
+        pal[555..558].copy_from_slice(&[132, 100, 76]);
+        pcc.extend_from_slice(&pal);
+        assert_eq!(stone_rgb(&[10, 185, 10], &pcc), vec![116, 84, 60, 132, 100, 76, 116, 84, 60]);
+        let n = pcc.len();
+        pcc[n - 769] = 0;
+        assert!(stone_rgb(&[10], &pcc).is_empty(), "no 0x0C palette mark");
+        assert!(stone_rgb(&[10], &[0x0C; 100]).is_empty(), "too short");
+    }
+
+    /// Insert #14737: the inventory tip fill under the stat box is INVAMB stone: only colours 10 / 11 / 185, and no
+    /// 4-row loop (the old POPINV rows 37, 38, 30, 31 repeated every 4 rows), in every 8-row span of the fill.
+    #[test]
+    fn inv_tip_fill_is_stone() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        let (c, d) = (crate::common(iso).unwrap(), panel_data(iso, exe).unwrap());
+        assert_eq!(d.stone.len(), (STONE_W * STONE_H) as usize, "INVAMB.PCC stone patch");
+        let mut buf = vec![0u8; (PW * PH) as usize];
+        let mut t0 = c.remap[0];
+        {
+            let mut p = Painter { d: &d, buf: &mut buf, table0: &mut t0, table29: table29(&c) };
+            // five empty text lines: a tall fill with no glyphs (separator at row 53, fill rows 54..92)
+            draw_inv_tip(&mut p, &[], &[vec![(String::new(), 0); 5]]);
+        }
+        let px = |x: i32, y: i32| buf[(y * PW + x) as usize];
+        let (y0, y1) = (54, 92);
+        for y in y0..=y1 {
+            for x in 176..=262 {
+                assert!(matches!(px(x, y), 10 | 11 | 185), "colour {} at {x} {y}", px(x, y));
+            }
+        }
+        for y in y0..=y1 - 8 {
+            assert!((y..y + 4).any(|yy| (176..=262).any(|x| px(x, yy) != px(x, yy + 4))), "4-row loop at rows {y}..{}", y + 8);
+        }
+        // the tiling runs on from the stat box: the patch starts at (176, 21) and every second tile is mirrored
+        assert_eq!(stone_at(&d.stone, 176, 21), d.stone[0]);
+        assert_eq!(stone_at(&d.stone, 176 + 2 * STONE_W - 1, 21), d.stone[0]);
+        assert_eq!(stone_at(&d.stone, 176, 21 + 2 * STONE_H - 1), d.stone[0]);
+        assert_eq!(stone_at(&d.stone, 176 + STONE_W, 21 + STONE_H), d.stone[(STONE_W * STONE_H - 1) as usize]);
+        assert_eq!(stone_at(&[], 0, 0), 11);
+    }
+
+    /// Insert #14372: a 52 x 27 `leather` card has POPINV's 3 x 3 corners as they are and the 9-slice edges (top =
+    /// column 10 rows 0..2, bottom = column 60 rows 39..41, left = row 25 columns 0..2, right = row 25 columns 97..99).
+    #[test]
+    fn leather_frame_is_popinv_9_slice() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        let (c, d) = (crate::common(iso).unwrap(), panel_data(iso, exe).unwrap());
+        let mut buf = vec![0u8; (PW * PH) as usize];
+        let mut t0 = c.remap[0];
+        let (x0, y0, w, h) = (100, 50, 52, 27);
+        {
+            let mut p = Painter { d: &d, buf: &mut buf, table0: &mut t0, table29: table29(&c) };
+            leather(&mut p, x0, y0, w, h);
+        }
+        let got = |xx: i32, yy: i32| buf[((y0 + yy) * PW + x0 + xx) as usize];
+        let pop = |x: i32, y: i32| d.popinv[(y * POP_W + x) as usize];
+        for k in 0..3 {
+            for j in 0..3 {
+                assert_eq!(got(k, j), pop(k, j), "TL {k} {j}");
+                assert_eq!(got(w - 3 + k, j), pop(97 + k, j), "TR {k} {j}");
+                assert_eq!(got(k, h - 3 + j), pop(k, 39 + j), "BL {k} {j}");
+                assert_eq!(got(w - 3 + k, h - 3 + j), pop(97 + k, 39 + j), "BR {k} {j}");
+            }
+            assert_eq!(got(20, k), pop(10, k), "top row {k}");
+            assert_eq!(got(20, h - 3 + k), pop(60, 39 + k), "bottom row {k}");
+            assert_eq!(got(k, 12), pop(k, 25), "left column {k}");
+            assert_eq!(got(w - 3 + k, 12), pop(97 + k, 25), "right column {k}");
+        }
+        // the frame rows differ from the old 2 px frame (top from column 50, no dark bottom row 39)
+        assert_ne!((0..3).map(|k| pop(10, k)).collect::<Vec<_>>(), (0..3).map(|k| pop(50, k)).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod trait_tip_tests {
+    use super::*;
+
+    /// Every trait name a player can see (guide names, mod names of the retail traits, the mod traits; Native is never
+    /// a merc's and has no text).
+    fn all_names() -> Vec<&'static str> {
+        let mods = (0..=255u8).filter_map(|p| ja1logic::perks::mod_trait(p).map(|t| t.0));
+        let mut v: Vec<&'static str> = ja1logic::perks::RETAIL_TRAITS.iter().chain(ja1logic::perks::MOD_RETAIL_NAMES.iter())
+            .copied().chain(mods).filter(|n| !n.is_empty() && *n != "Native").collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    const TRAIT_MAX_LINES: usize = 7;
+
+    fn text(name: &str) -> TraitText {
+        trait_text(name, &ja1logic::perks::trait_card(name))
+    }
+
+    /// Insert #14651 todo 4 length guard: every trait text wraps to at most TRAIT_MAX_LINES lines of TRAIT_CELLS
+    /// characters, the first line starts with the yellow "NAME:" part. The Insert said 6, but its own mock D wraps
+    /// KNIFE SURGEON to 7 lines (the text stays, Insert #14653), so the guard is 7.
+    #[test]
+    fn trait_text_length_guard() {
+        for n in all_names() {
+            let t = text(n);
+            assert!(!ja1logic::perks::trait_card(n).is_empty(), "{n} has no text");
+            assert!(t.len() <= TRAIT_MAX_LINES, "{n}: {} lines", t.len());
+            assert!(t.iter().all(|(l, _)| l.len() <= TRAIT_CELLS), "{n}: {t:?}");
+            assert_eq!(t[0].1, n.len() + 1, "{n}");
+            assert!(t.iter().skip(1).all(|l| l.1 == 0));
+            // Insert #14891: the Rank II / III name and card keep the same limits.
+            for rank in [2u8, 3] {
+                let label = ja1logic::perks::rank_label(n, rank);
+                let t = trait_text(&label, &ja1logic::perks::trait_card_rank(n, rank));
+                assert!(t.len() <= TRAIT_MAX_LINES, "{label}: {} lines", t.len());
+                assert!(t.iter().all(|(l, _)| l.len() <= TRAIT_CELLS), "{label}: {t:?}");
+                assert_eq!(t[0].1, label.len() + 1, "{label}");
+            }
+        }
+    }
+
+    /// Insert #14651 todo 4 test guard: for every profile and retail personality, merc_perks on (mod trait + mod name,
+    /// Pacifist replaces) and off (guide name), perk_display show, with the most stat rows the tip can have (penalty
+    /// rows, the AP cause row, a TRAIT row per trait, a DRAW or DOSE row), every text is kept (none dropped today)
+    /// and the block ends at or above TRAIT_LAST_ROW, under the tip or in the left box.
+    #[test]
+    fn trait_tip_place_guard() {
+        let base = stat_rows(&[9, 20, 5, 5, -30, 30, 60], &[1, 1, 1]).len();
+        let mut lefts = 0;
+        for p in 0..=255u8 {
+            for pers in (1..9usize).filter(|&k| k != 7) {
+                for on in [true, false] {
+                    let m = if on { ja1logic::perks::mod_trait(p) } else { None };
+                    let mut names: Vec<&str> = m.iter().map(|t| t.0).collect();
+                    let r = if on { ja1logic::perks::MOD_RETAIL_NAMES[pers] } else { ja1logic::perks::RETAIL_TRAITS[pers] };
+                    if !m.map(|t| t.1).unwrap_or(false) {
+                        names.push(r);
+                    }
+                    let traits: Vec<TraitText> = names.iter().map(|n| text(n)).collect();
+                    let rows = base + 1 + names.len() + 1;
+                    let (left, kept) = trait_tip_place(rows, &traits);
+                    assert_eq!(kept, traits, "profile {p} personality {pers} on {on}: a text dropped");
+                    let lines: usize = kept.iter().map(|t| t.len()).sum();
+                    let end = if left { INV_TIP_TOP + trait_text_h(lines) + 2 } else { INV_TIP_Y + stat_ext(rows) + trait_text_h(lines) + 2 };
+                    assert!(end <= TRAIT_LAST_ROW, "profile {p} personality {pers} on {on}: ends at {end}");
+                    lefts += left as usize;
+                }
+            }
+        }
+        assert!(lefts > 0, "the left box never opens with the most rows");
+    }
+
+    /// Insert #14651 todo 4 draw guard: a trait whose whole text does not fit is left out (never half a text), the
+    /// others stay; a short tip keeps the texts under it.
+    #[test]
+    fn trait_tip_drops_whole_texts() {
+        let t = |n: usize| -> TraitText { (0..n).map(|i| (format!("L{i}"), 0)).collect() };
+        assert_eq!(trait_tip_place(2, &[t(2)]), (false, vec![t(2)]));
+        assert_eq!(trait_tip_place(2, &[]), (false, vec![]));
+        // left box: 18 + 3 + 7 n + 2 + 2 <= 179 -> n <= 22
+        assert_eq!(trait_tip_place(10, &[t(20), t(3), t(2)]), (true, vec![t(20), t(2)]));
+        assert_eq!(trait_tip_place(10, &[t(23)]), (true, vec![]));
+    }
+
+    /// Insert #14653: every trait text uses only glyphs JA_SMALL.FNT draws or the glyphs.rs extras; each line fits
+    /// the tip's text width (x 178..262).
+    #[test]
+    fn trait_text_glyph_guard() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        let (c, d) = (crate::common(iso).unwrap(), panel_data(iso, exe).unwrap());
+        let mut t0 = c.remap[0];
+        let mut bad = Vec::new();
+        for n in all_names() {
+            for (l, _) in text(n) {
+                for b in l.bytes().filter(|&b| b != b' ') {
+                    let mut buf = vec![0u8; (PW * PH) as usize];
+                    let mut p = Painter { d: &d, buf: &mut buf, table0: &mut t0, table29: table29(&c) };
+                    crate::helpcard::mod_text(&mut p, &[b as char].iter().collect::<String>(), 20, 20, CARD_TAN, 0);
+                    if !buf.contains(&CARD_TAN) {
+                        bad.push(format!("{n}: '{}'", b as char));
+                    }
+                }
+                let mut buf = vec![0u8; (PW * PH) as usize];
+                let mut p = Painter { d: &d, buf: &mut buf, table0: &mut t0, table29: table29(&c) };
+                let end = crate::helpcard::mod_text(&mut p, &l, 178, 60, CARD_TAN, 7);
+                assert!(end <= 263, "{n}: '{l}' ends at {end}");
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// Plan D part 4 (b): with ui_revamp every slot reads the left layout; mod off = the record's byte.
+    #[test]
+    fn slot_column_left_with_the_mod() {
+        assert_eq!([slot_column_in(true, 0), slot_column_in(true, 1), slot_column_in(true, 7)], [0, 0, 0]);
+        assert_eq!([slot_column_in(false, 0), slot_column_in(false, 1), slot_column_in(false, 7)], [0, 1, 7]);
+        assert_eq!(slot_side(0)[0], (14, 3));
     }
 }

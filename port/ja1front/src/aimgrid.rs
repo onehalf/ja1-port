@@ -15,6 +15,8 @@ const P_TEAM_STATUS: usize = 0x4B;
 pub const COLS: usize = 6;
 pub const ROWS: usize = 4;
 pub const PER: usize = COLS * ROWS;
+/// #43 `dg_mercs`: the kind table covers profile ids 0..76 (the mod mercs 67..76); the original uses 0..59 only.
+pub const KINDS: usize = ja1logic::PROFILE_TABLE_DG;
 /// The cell size and the top left corner of the grid (the mockup's layout).
 pub const CW: i32 = 38;
 pub const CH: i32 = 38;
@@ -27,7 +29,7 @@ pub const SORTS: [(&str, Key, bool); 12] = [
     ("NUMBER", Key::Number, false), ("NAME", Key::Name, false), ("SALARY", Key::Salary, false),
     ("HEALTH", Key::Byte(0x2A), true), ("AGILITY", Key::Byte(0x2C), true), ("DEXTERITY", Key::Byte(0x42), true),
     ("WISDOM", Key::Byte(0x2E), true), ("MEDICAL", Key::Byte(0x40), true), ("EXPLOSIVES", Key::Byte(0x43), true),
-    ("MECHANICAL", Key::Byte(0x41), true), ("MARKSMANSHIP", Key::Byte(0x2D), true), ("EXP. CLASS", Key::Byte(0x44), true),
+    ("MECHANICAL", Key::Byte(0x41), true), ("MARKSMANSHIP", Key::Byte(0x2D), true), ("EXP. LEVEL", Key::Byte(0x44), true),
 ];
 pub const FILTERS: [&str; 3] = ["ALL", "NOT AWAY", "CAN HIRE"];
 
@@ -153,10 +155,21 @@ impl View {
     }
 }
 
-/// The mercs of the filter in the order of the sort: every profile 0..59 with wisdom != 0 (as ja1_aim_browse),
+/// The mercs of the filter in the order of the sort: every A.I.M. profile (merc_ids) with wisdom != 0 (as ja1_aim_browse),
 /// `kinds[p]` = hire_kind of p. Equal keys keep the number order.
-pub fn list(profiles: &[u8], kinds: &[Hire; 60], v: &View) -> Vec<usize> {
-    let mut l: Vec<usize> = (0..60)
+pub fn list(profiles: &[u8], kinds: &[Hire; KINDS], v: &View) -> Vec<usize> {
+    list_dg(profiles, kinds, v, ja1logic::dg_mercs_on())
+}
+
+/// The A.I.M. ids of the grid: 0..59 (ja1_aim_browse); with the mod `dg_mercs` on also 67, 69..76 (aimhire browse ring),
+/// only where the profile table holds the record.
+pub fn merc_ids(records: usize, dg: bool) -> impl Iterator<Item = usize> {
+    (0..KINDS).filter(move |&p| p < records && (p < 60 || (dg && ja1logic::dg_merc_id(p as i32))))
+}
+
+/// `list` with the mod switch as an argument (the unit tests set it).
+pub fn list_dg(profiles: &[u8], kinds: &[Hire; KINDS], v: &View, dg: bool) -> Vec<usize> {
+    let mut l: Vec<usize> = merc_ids(profiles.len() / PROFILE, dg)
         .filter(|&p| profiles[p * PROFILE + P_WISDOM] != 0)
         .filter(|&p| match v.filter {
             1 => kinds[p] != Hire::Away,
@@ -177,7 +190,7 @@ pub fn list(profiles: &[u8], kinds: &[Hire; 60], v: &View) -> Vec<usize> {
 }
 
 /// The count of each filter (the FILTER menu shows them).
-pub fn counts(profiles: &[u8], kinds: &[Hire; 60]) -> [usize; 3] {
+pub fn counts(profiles: &[u8], kinds: &[Hire; KINDS]) -> [usize; 3] {
     [0, 1, 2].map(|f| list(profiles, kinds, &View { filter: f, ..View::default() }).len())
 }
 
@@ -229,7 +242,7 @@ fn frame(p: &mut crate::panel::Painter, x: i32, y: i32, w: i32, h: i32, v: u8) {
 /// offer, nickname, value), the
 /// sort header with its order arrow, the filter with its count, the page number and the labels EXIT SORT FILTER.
 pub fn draw(p: &mut crate::panel::Painter, scr: &(usize, usize, Vec<u8>), dark: &[u8; 256], profiles: &[u8],
-            soldiers: &[u8], kinds: &[Hire; 60], v: &View, hover: Option<usize>) {
+            soldiers: &[u8], kinds: &[Hire; KINDS], v: &View, hover: Option<usize>) {
     let (sw, _, px) = scr;
     // Insert #13517 item 2: the text panel of the merc page (its marble rows 92..169 with the side lines at x 3 and
     // 230) as one panel with its own top line (row 91 of the picture) and bottom line (row 170) ...
@@ -327,7 +340,7 @@ pub struct Grid {
     pub shown: bool,
     pub hover: Option<usize>,
     pub menu: Option<u8>,
-    pub kinds: [Hire; 60],
+    pub kinds: [Hire; KINDS],
     /// Insert #13517 item 3: the item of the open menu under the mouse.
     pub menu_hover: Option<usize>,
     /// Insert #13517 item 6: the mouse is on the A.I.M. title of the merc page (the link back to the grid).
@@ -341,7 +354,7 @@ impl Grid {
     }
 
     pub fn new() -> Grid {
-        Grid { view: View::default(), shown: true, hover: None, menu: None, kinds: [Hire::No; 60], menu_hover: None,
+        Grid { view: View::default(), shown: true, hover: None, menu: None, kinds: [Hire::No; KINDS], menu_hover: None,
                title_lit: false }
     }
 
@@ -512,6 +525,32 @@ mod tests {
         s
     }
 
+    /// #43 `dg_mercs`: with 77 records and the mod on the grid lists 0..57 + 67..76 (69 here, 3 pages, the mod
+    /// mercs last: highest salary, then number order); 64..66 never; mod off or a 64-record table = the 58 of the original.
+    #[test]
+    fn the_mod_mercs_join_the_grid() {
+        let mut pr = profiles();
+        pr.resize(KINDS * PROFILE, 0);
+        for p in 60..KINDS {
+            pr[p * PROFILE + P_WISDOM] = 40;
+            pr[p * PROFILE + P_HEALTH] = 50;
+            pr[p * PROFILE + P_SALARY..p * PROFILE + P_SALARY + 2].copy_from_slice(&2000u16.to_le_bytes());
+        }
+        let kinds = [Hire::Yes; KINDS];
+        let v = View::default();
+        let on = list_dg(&pr, &kinds, &v, true);
+        assert_eq!(on.len(), 67);
+        assert_eq!(on[58..], (67..77).filter(|&p| p != 68).collect::<Vec<_>>()[..]);
+        assert_eq!(View::pages(on.len()), 3);
+        assert_eq!(list_dg(&pr, &kinds, &v, false).len(), 58);
+        assert_eq!(list_dg(&pr[..64 * PROFILE], &kinds, &v, true).len(), 58);
+        let f = View { filter: 2, ..View::default() };
+        let mut k2 = kinds;
+        k2[70] = Hire::Away;
+        assert!(!list_dg(&pr, &k2, &f, true).contains(&70));
+        assert_eq!(merc_ids(KINDS, true).count(), 69);
+    }
+
     #[test]
     fn the_kind_comes_from_the_records_and_the_rule() {
         let mut pr = profiles();
@@ -529,7 +568,7 @@ mod tests {
     #[test]
     fn sort_filter_and_pages_follow_the_mockup() {
         let pr = profiles();
-        let mut kinds = [Hire::Yes; 60];
+        let mut kinds = [Hire::Yes; KINDS];
         kinds[0] = Hire::Away;
         kinds[1] = Hire::No;
         kinds[2] = Hire::Offer;
@@ -637,7 +676,7 @@ mod tests {
         let main = crate::invdraw::inv_data(iso, exe).unwrap();
         let m = crate::panel::archive_member(&main.main, "AIMSCRN.PCX").unwrap();
         let scr = crate::panel::pcx(&m).unwrap();
-        let kinds: [Hire; 60] = std::array::from_fn(|p| hire_kind(&w.profiles, &w.soldiers, p, |q| if q % 9 == 4 { 6 } else { 0 }));
+        let kinds: [Hire; KINDS] = std::array::from_fn(|p| if p < 60 { hire_kind(&w.profiles, &w.soldiers, p, |q| if q % 9 == 4 { 6 } else { 0 }) } else { Hire::No });
         let mut img = vec![0u8; 64000];
         let mut table0 = c.remap[0];
         {

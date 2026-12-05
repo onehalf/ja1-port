@@ -14,6 +14,8 @@ pub extern "C" fn ja1_morning(w: *mut Ja1World, h: *const Ja1Host) -> i32 {
         Some(ai) => ai,
         None => return 0,
     };
+    // Mod merc_perks (Insert #14316 slice 9a): Larry's dose of yesterday goes before the morning's duties.
+    super::morning::lab_rat(w, false);
     ai.call(PAYROLL_SHOW, &[]);
     super::pay::ja1_pay_mercs(w, h);
     super::pay::ja1_collect_cash(w, h);
@@ -28,5 +30,16 @@ pub extern "C" fn ja1_morning(w: *mut Ja1World, h: *const Ja1Host) -> i32 {
     super::complain::ja1_hated_check(w, h);
     super::complain::ja1_complain_pick(w, h);
     super::morning::ja1_profile_sync(w, h);
+    // Mod merc_perks (slice 9a): Larry's dose of today, after the profile sync (the profile holds his base).
+    super::morning::lab_rat(w, true);
+    // Mod joke_traits, Smoke's Prankster (Insert #15515 part 5): the morning's pick (team = the 8 merc slots in the
+    // sector, as Murderer's team).
+    let team: Vec<(u8, bool)> = (0..8).take_while(|&k| ai.rd8_of(k, 0x182) != 0)
+        .map(|k| (ai.rd8_of(k, 0x179), ai.rd8_of(k, 0x183) != 0)).collect();
+    let day = unsafe { (*w).day };
+    crate::perks::prank_morning(day, &team);
+    // Mod merc_perks, Jimmy's In and Out (Insert #15515 part 6): a new day, every door can give the AP back again.
+    crate::perks::in_out_morning();
+    crate::perks::follow_clear();
     0
 }

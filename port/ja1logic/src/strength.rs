@@ -65,28 +65,56 @@ impl Ai {
         if self.u8_of(r, f::HP) == 0 {
             return 0;
         }
+        // 5.
+        let m = self.max_ap_parts(r).2.max(8);
+        // Mod merc_perks (Insert #14316 slice 2): a nervous merc alone gets extra max AP.
+        let mut m = m;
+        if self.perk_alone(r) {
+            m += crate::perks::ALONE_AP;
+        }
+        // Mod merc_perks (Insert #14316 slice 3): Turtle's Bastion (armour worn = extra max AP).
+        if crate::perks::merc_perks_on() && r < 8 {
+            m += crate::perks::bastion_ap(self.rd8_of(r, 0x179), self.armour_worn(r), self.armour(r));
+            // Insert #15515 part 6: Jimmy's In and Out buff after a picked lock.
+            m += crate::perks::in_out_buff_ap(self.rd8_of(r, 0x179), self.rd8_of(r, 0x192));
+        }
+        m
+    }
+
+    /// Bastion: is an armour item (the types that `armour` counts) in the body armour, helmet or vest pocket entry?
+    fn armour_worn(&self, r: usize) -> bool {
+        (0x2D..=0x30).contains(&self.rd8_of(r, BODY_ARMOUR))
+            || (0x23..=0x26).contains(&self.rd8_of(r, HELMET))
+            || self.rd8_of(r, VEST_POCKET) == 0x31
+    }
+
+    /// Max AP steps 2..4 of record r (HP not 0): (step 2 = from level, agility, max HP and dexterity; after the
+    /// step 3 wound cut; after the step 4 energy cut), with no step 5 floor. The #73 mod rows (ja1_stat_penalty) show
+    /// the two cuts after the floor of 8 on each part.
+    pub(super) fn max_ap_parts(&self, r: usize) -> (i32, i32, i32) {
         let (h, mh) = (self.i8_of(r, f::HP), self.i8_of(r, f::HP_MAX));
         // 2. No upper limit.
-        let mut ap = u8v(
+        let ap2 = u8v(
             (self.i8_of(r, LEVEL) * 10 + self.i8_of(r, AGILITY) * 2 + mh + self.i8_of(r, DEXTERITY) + 10) / 20,
         );
+        let mut ap = ap2;
         // 3.
         if h < mh {
             // half = the bandaged part / 2. Fan fix F06 (#70 row 88, 1.15m switch HEALTHY, 1.15m 0x562AA -> 0x3C042):
             // bandages lower the loss ("(mh - h) - half") instead of raising it.
             let half = u8v(self.u8_of(r, f::HP_MAX) - self.u8_of(r, f::HP) - self.u8_of(r, WOUNDS)) / 2;
-            let lost = if crate::fanfix::on(6) { (mh - h) - half } else { half + (mh - h) };
+            let lost = if crate::fanfix::f06() { (mh - h) - half } else { half + (mh - h) };
             // s8 maxHealth × 3 can be 0: div_zero (op 47), quotient 0.
             let q = self.cdiv(ap * 2 * lost, mh * 3);
             ap = u8v(ap - q);
         }
+        let ap3 = ap;
         // 4.
         let e = self.i8_of(r, f::ENERGY);
         if e < 100 {
             ap = u8v(ap - (100 - e) * ap / 200);
         }
-        // 5.
-        ap.max(8)
+        (ap2, ap3, ap)
     }
 
     /// Armour of record r.
@@ -117,7 +145,7 @@ impl Ai {
         let it = self.rd8_of(r, f::ITEMS);
         if (1..=14).contains(&it) {
             v += 3 * it as i32;
-        } else if it == 0x5D || it == 0x0F {
+        } else if crate::perks::is_rock(it) || it == 0x0F { // Insert #14788: is_rock
             v += 2;
         } else if it == 0x10 {
             v += 5;

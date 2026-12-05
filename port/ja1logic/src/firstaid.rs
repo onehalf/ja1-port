@@ -56,6 +56,10 @@ impl Ai {
         // 3.
         let kit = self.rd8(0x00) == 0x4A;
         let base = if kit { full + self.cdiv(full, 2) } else { full };
+        // Mod merc_perks (Insert #15515 part 1, Lazarus Rank II): Needle's points x 3/2 for the same charges (stacks
+        // with the kit). (n, d) = (1, 1) for any other medic and with the mod off.
+        let (n, d) = crate::perks::lazarus_aid_scale(self.s, self.rd8(0x179), self.rd8(0x192));
+        let base = base * n / d;
         let mut pts = base;
         // 4.
         let short = if p.s8(0x183) < 15 { (15 - p.rd8(0x183) as i32) & 0xFF } else { 0 };
@@ -68,26 +72,34 @@ impl Ai {
         }
         // 5.
         let used;
+        // (Lazarus: the charges follow the points without the 3/2, rounded up.)
+        let raw = if n == d { pts } else { (pts * d + n - 1) / n };
         if kit {
-            let mut u = self.cdiv(pts, 2);
-            if u == 0 && pts > 0 {
+            let mut u = self.cdiv(raw, 2);
+            if u == 0 && raw > 0 {
                 u = 1;
             }
             if u > sup {
                 u = sup;
-                pts = 2 * sup;
+                pts = 2 * sup * n / d;
             }
             used = u;
         } else {
-            let mut u = pts;
+            let mut u = raw;
             if u > sup {
                 u = sup;
-                pts = sup;
+                pts = sup * n / d;
             }
             used = u;
         }
         // 6.
         let mut left = pts & 0xFF;
+        // Mod merc_perks (Insert #15515 part 7): Doc's Triage Rank II, his first point stops the bleeding at any
+        // health (1.13b: below, only once the patient reaches 15).
+        if left != 0 && crate::perks::triage_stops_bleed(self.rd8(0x179), self.rd8(0x192)) {
+            p.wr8(0x187, 0);
+            p.wr8(0x186, 0);
+        }
         if left != 0 && p.s8(0x183) < 15 {
             if left >= 2 * short {
                 p.wr8(0x183, 15);
@@ -216,11 +228,16 @@ impl Ai {
         }
         // 5.
         self.u_forget_attack(false);
-        self.call(op::SPEND_AP, &[slot, 5, 0]);
+        // Mod merc_perks (Insert #15515 part 7): Doc's Triage Rank II starts first aid for 2 AP (1.13b 5).
+        let ap = crate::perks::triage_start_ap(self.rd8(0x179), self.rd8(0x192));
+        self.call(op::SPEND_AP, &[slot, ap, 0]);
         self.wr8(0x1B9, task);
         self.wr16(0xD6, tile as u16);
         self.call(op::SET_ANIM, &[slot, 0xE, 0, 0]);
         p.wr8(0x1CA, p.rd8(0x1CA).wrapping_add(1));
+        // Mod merc_perks (Insert #15515 part 1, Lazarus): first aid on a dying merc ends his dying; from here the 1.13b
+        // bleed and bandage rules hold.
+        crate::perks::lazarus_end(p.rd8(0x179));
         let point = |r: &Ai| [r.rd16(0x116) as i16 as i32, r.rd16(0x118) as i16 as i32];
         if task == 5 {
             // 6.

@@ -117,6 +117,8 @@ One frame of a walk.
     host op 99 focus (selected, 1).
 11. Splash: stop here if +0x1B2 < 0x97, or +0x1B4 ≠ 0, or s8 +0x183 ≤ 0. Stop if random(s8 splash[cur_sector])
     ≠ 0 (random(n) with n ≤ 0 gives 0). If cur ≥ 0x3C or +0x179 ≥ 0x3C: stop if random(5) ≠ 1.
+    In game terms this is a water snake attack (combat.md "Getting up after a collapse": strategy guide s013 RK / KS);
+    `splash` is the snake chance per sector (the name stays: it is the field name in defs and the port).
 12. Op 52 set_anim (slot, 0x3D, 0, 1). If +0x179 < 0x40: host op 99 focus (slot, 1); host op 100 cry (+0x179,
     −1, 0 = "BAD", 1, 1); host op 101 voice (0x2B11, 0x32, 1).
 

@@ -12,6 +12,7 @@ Fuzzed: story bytes, item_told, the day accounts and day-start copies, deaths, s
 day (crate days 9, 17, 26, 31), the sector table, the five bytes R(S[0x17], 0x9F..0xA3), soldiers 0..7 (present,
 story items in pockets), difficulty 0..2, idle_day, team_on_duty, bonus.
 After the bonus: the day-end steps (DayEndScreen? 0x65F6C..0x65F88: 0x62304 and the first_hit count), "end" = its result.
+--goahead (with --port): #70 row 54 Go Ahead success points (see below).
 --fan (with --port): #70 fix F41 (guide bonus also into g_prevBalance) against the 1.15m code.
 --pfix 20 (#71, #2 row 62): the original with its four step-13 default jumps re-aimed (no remark for a capacity with
 no quote), the port with port fix P20 on.
@@ -57,6 +58,26 @@ rt = e.rt
 if FAN:
     e.put_115m(only=[(0x61641, 0x61649), (0x6165C, 0x6166E), (0x6233E, 0x62356)])
 port_lib.fan_fixes((1 << 40) if FAN else 0)
+# --goahead (with --port; #70 row 54, extra X09 Go Ahead): 1.15m DayScore `movsx edx, bx; cmp edx, -3` at 0x6138F and
+# `jmp 0x5949D` at 0x613A9. The cave 0x5949D (call 0x54A70; jb: not Go Ahead) sits over live 1.13b code, so the jmp
+# goes to a scratch copy of its Go Ahead path: success points (address helper 0x8AC7D, K 0x2710DE = 0x22A03A) minus
+# the raw score when it is >= 0, plus the clamped score, below 0 -> 0. Port: ja1_go_ahead_set(1).
+GOAHEAD = "--goahead" in argv
+if GOAHEAD:
+    if not PORT:
+        raise SystemExit("verdict_diff: --goahead needs --port")
+    e.put_115m(only=[(0x6138F, 0x61395)])
+    _cave = e.alloc(48)
+    _code = (b"\xB8" + rt(0x22A03A).to_bytes(4, "little")   # mov eax, &success
+             + b"\x21\xD2\x78\x02\x28\x10"                   # and edx, edx; js +2; sub [eax], dl
+             + b"\x0F\xB6\x08\x01\xD9\x79\x02\x28\xC9"       # movzx ecx, byte [eax]; add ecx, ebx; jns +2; sub cl, cl
+             + b"\x88\x08\x93\x98\x5F\x5E\xE9")                # mov [eax], cl; xchg ebx, eax; cwde; pop edi; pop esi; jmp
+    _code += ((rt(0x613AE) - (_cave + len(_code) + 4)) & 0xFFFFFFFF).to_bytes(4, "little")
+    e.uc.mem_write(_cave, _code)
+    e.w8(rt(0x613A9), 0xE9)
+    e.w32(rt(0x613A9) + 1, (_cave - (rt(0x613A9) + 5)) & 0xFFFFFFFF)
+    port_lib.lib().ja1_go_ahead_set(1)
+GA_RNG = random.Random(54)
 if PFIX:
     pfix.apply(e, PFIX, port_lib)
 log, draws = [], []
@@ -145,6 +166,8 @@ def fuzz(r):
         e.w32(rt(a), r.choice([0, 0, 0, 1, 2, 3, 4, 5, 6, 15, 16, 30]) if r.random() < .97 else r.randrange(1 << 32))
     e.w8(acc + 0x9B, r.choice([0, 0, 1, 2, 3, 4, 5, 6, r.randrange(256)]))
     e.w8(acc + 0x9A, r.randrange(256))
+    if GOAHEAD and GA_RNG.random() < .5:            # --goahead: success points near 0 and 255 (own RNG)
+        e.w8(acc + 0x9A, GA_RNG.choice([0, 1, 2, 3, 254, 255]))
     e.w8(acc + 0x90, r.randrange(256))
     for o in (0x92, 0x94):
         e.uc.mem_write(acc + o, r.randrange(1 << 16).to_bytes(2, "little"))
@@ -237,9 +260,18 @@ def port(bufs, scalars, dr, answers):
     q, a_ = list(dr), list(answers)
     got, plog = [], []
 
+    over = [0]
+
     def random_(n):
-        v = q.pop(0)[1] if q else 0
-        got.append((n, v))
+        # past the original's draws (a mismatch already): count up so that a port loop that draws until a value
+        # fits ends, and keep `got` small (clock_diff grew past 6 GB this way under a planted fault)
+        if q:
+            v = q.pop(0)[1]
+        else:
+            over[0] += 1
+            v = over[0] % n if n > 0 else 0
+        if len(got) < len(dr) + 64:
+            got.append((n, v))
         return v
 
     def call(op, a):
@@ -324,7 +356,7 @@ def main():
     if missing:
         print(f"verdict_diff: never reached: {missing}")
         fails += 1
-    print(f"verdict_diff{' (port)' if PORT else ''}{' --fan 41' if FAN else ''}{' --pfix ' + ','.join(map(str, PFIX)) if PFIX else ''}: {N} cases, {fails} mismatches")
+    print(f"verdict_diff{' (port)' if PORT else ''}{' --fan 41' if FAN else ''}{' --goahead' if GOAHEAD else ''}{' --pfix ' + ','.join(map(str, PFIX)) if PFIX else ''}: {N} cases, {fails} mismatches")
     sys.exit(1 if fails else 0)
 
 

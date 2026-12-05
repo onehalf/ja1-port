@@ -1,6 +1,5 @@
 """Shared helpers: labels.csv, address parsing, Capstone setup (32-bit flat, linear addresses)."""
 import csv, os
-from capstone import Cs, CS_ARCH_X86, CS_MODE_32
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LABELS = os.path.join(ROOT, "labels.csv")
@@ -62,6 +61,7 @@ def load_labels():
 
 
 def disassembler():
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_32   # only here: the DG converter (#13992) runs without capstone
     md = Cs(CS_ARCH_X86, CS_MODE_32)
     md.detail = False
     return md

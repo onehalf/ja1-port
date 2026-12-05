@@ -117,6 +117,11 @@ each fix is written in port code from a study of its changed bytes, and each one
 | F68 | 1.15l exploded bridges stay usable at a high AP cost until the sector reloads, and no longer trap mercs (StepApCost, EffectHit) | DarzaR | Part: a broken bridge piece in the water costs 13 AP to enter (not 2); after a crater, a piece with no bridge deck next to it becomes impassable. Not yet: the new blast kind 0x11, CanStandAt and WalkBlocked changes of the same row |
 | F69 | 1.15y one explosion could damage the same target more than once in special cases (DrawProjectilePass?) | DarzaR | An explosion's effect record is marked as hit before its hit runs, so a merc killed by the blast (its death redraw runs the effect records again) no longer makes the same blast hit everyone in range a second time |
 | F70 | none: a 1.15m change with no changelog line, found in the exe bytes (ActiveFrame) | DarzaR (patch author) | A sneaking merc practises agility against enemies that do not see him once per step, not again on every animation frame while he stands at a step point |
+| F71 | 1.15x an empty vest was treated as not empty and could not go into a hand slot; 1.15y the same, complete fix (UseInventoryItem?, AssignScreen, MsgVestNotEmpty) | DarzaR | Taking off a vest whose pockets are empty no longer ties it to that merc's pockets, and putting it on a merc with empty pockets unties it, so it still goes into a hand slot after that merc fills new pockets |
+| F72 | 1.15y several odd actions that gave free movement are fixed, e.g. swapping to another merc in the inventory screen or handling the active hand (UseInventoryItem?, InvScreenRun?) | DarzaR | Part: a move into a merc's hand in the inventory screen marks that merc for the end of the screen. Not yet: the end of the screen that then resets the merc's target, animation and reserved points |
+| F73 | 1.15l bleeding of a merc stopped after a traverse to another sector (InitSoldierNames) | DarzaR | A bleeding merc keeps bleeding after the squad enters another sector |
+| F74 | 1.15m Leave of the assignment screen asked "No one assigned to duty?" with an old count (AssignScreen?) | MitchShudlem | Leaving the assignment screen counts the mercs on duty again before it asks "No one assigned to duty?" |
+| F75 | 1.15 (jan 08) sight and hearing bonuses of goggles and extended ears are now updated when the item is damaged (ArmorBonus?) | DarzaR | Goggles and an extended ear lose their bonus as soon as water or a blast damages them below condition 10 |
 
 ## Port fixes (our own, level `all`)
 
@@ -150,3 +155,7 @@ column is the date of its issue #2 row. Each fix is checked against the original
 | P21 | 63 | 2026-11-06 | The End turn key does nothing while an enemy interrupt waits, so the enemies' turn can no longer freeze. |
 | P22 | 64 | 2026-11-08 | An item that you hold with the mouse when the day ends goes to a free place of the merc (or to the ground), not over the item in the merc's hand. |
 | P23 | 65 | 2026-11-25 | A click on an item of the A.I.M. gear page no longer paints open eyes over the dark face of a merc on the team, on assignment or dead. |
+| P24 | 68 | 2026-11-27 | The cursor over a door no longer flickers between the door picture and the lock pick (or other item) picture while the mouse stays still. |
+| P25 | 70 | 2026-11-28 | After you leave the guard screen with Enter (or M / Escape) while the pointer is over the map, the screen still scrolls when the mouse touches the left, right or top edge. |
+| P26 | 71 | 2026-11-29 | Ivan's Russian lines get their right letters, and five English lines lose a doubled word or a misspelt word ("you you owe", "the the mother", "trespresses", "fledging", "jounals"). Text only: the voices do not change. |
+| P27 | 72 | 2026-12-04 | Guards on the way show once on the island map. Before, the guard screen and the map drew each walking guard twice, and a long row of guard marks ran into the next sector or off the map. |

@@ -103,7 +103,7 @@ impl Ai {
             }
             unsafe {
                 (*self.w).team_on_duty = (*self.w).team_on_duty.wrapping_sub(1);
-                if self.rd8(0x179) >= 0x3C {
+                if !crate::is_aim_merc(self.rd8(0x179) as i32) {
                     (*self.w).speaker = NO_SLOT;
                     (*self.w).dead_npc = (*self.w).dead_npc.wrapping_add(1);
                 } else {
@@ -159,7 +159,15 @@ impl Ai {
         let k = self.rd8(0x1DA);
         if k < 8 {
             if let Some(ka) = Ai::new(self.w, self.h, k as i32) {
-                ka.wr8(0x1D9, ka.rd8(0x1D9).wrapping_add(1));
+                let before = ka.rd8(0x1D9);
+                ka.wr8(0x1D9, before.wrapping_add(1));
+                // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, a brother who passes the other in kills
+                // says DAY 2.
+                if let Some(t) = ka.brother_kills(k as usize) {
+                    if crate::perks::sibling_passes(before, before.wrapping_add(1), t) {
+                        ka.call(op::MERC_MESSAGE, &[k as i32, crate::perks::SIBLING_QUOTE, 0x40, 0, 1]);
+                    }
+                }
             }
             let pr = s16(self.s8(0x192) * 5);
             self.call(op::STAT_PRACTICE, &[k as i32, 9, pr, 0]);
@@ -169,7 +177,13 @@ impl Ai {
 
     // ---- Forget soldier ----
     pub(super) fn forget_soldier(&self) {
-        let slot = self.s;
+        // ForgetSoldier? 0x3A156: the slot is the record's own slot byte +0x17A, not its index. They differ only for
+        // an empty record (the story kill 0x33820 forgets record 0x28 whatever it holds; ai_diff explode_dat on
+        // daysave_orig). SPEC GAP: a byte of 0x30 or more (no soldier slot) keeps the index.
+        let slot = match self.rd8(0x17A) as usize {
+            b if b < SLOTS => b,
+            _ => self.s,
+        };
         // 1.
         self.wr16(0x108, NONE);
         // 2.
@@ -195,7 +209,7 @@ impl Ai {
                 put8(re, REMEMBER_E_LEN, 0x28 * (k as i64 - 0x28) + slot as i64, 0);
             }
             if slot < 16 {
-                self.d_forget_tiles();
+                self.d_forget_tiles_of(slot);
             }
         } else {
             // 4.
@@ -208,7 +222,7 @@ impl Ai {
                 put8(rm, REMEMBER_M_LEN, 8 * k as i64 + slot as i64 - 0x28, 0);
                 put16(lsm, LAST_SEEN_M_LEN, 16 * k as i64 + 2 * (slot as i64 - 0x28), NONE);
             }
-            self.d_forget_tiles();
+            self.d_forget_tiles_of(slot);
             unsafe {
                 if (*self.w).last_spotter as usize == slot {
                     (*self.w).last_spotter = NO_SLOT;
@@ -219,7 +233,18 @@ impl Ai {
         put8(unsafe { (*self.w).knowledge }, KNOWLEDGE_LEN, slot as i64, 0);
     }
 
+    /// ForgetTiles? 0x74BD4 on the record at index `slot` (0x3A22A / 0x3A2A2 load it from the pointer table at
+    /// slot * 4 + 0x100958): with an empty record whose +0x17A differs from its index, that is another record.
+    fn d_forget_tiles_of(&self, slot: usize) {
+        if let Some(r) = Ai::new(self.w, self.h, slot as i32) {
+            r.d_forget_tiles();
+        }
+    }
+
     /// Forget tiles (this record).
+    /// SPEC GAP: a record with +0x17A of 16..0x27 makes the original write its row past the 16 rows of
+    /// g_lastSeenM 0x10E190 into g_dmgText 0x10E290 (only an empty record with a stray slot byte); the world has
+    /// no buffer there, so put16 drops it (ai_diff forget --port does not compare those bytes).
     fn d_forget_tiles(&self) {
         if self.s8(0xBA) == 2 {
             return;
@@ -254,6 +279,8 @@ impl Ai {
         self.wr8(0x1A5, 0);
         self.wr16(0x10C, 10000);
         if slot < 8 {
+            crate::perks::concussion_clear(self.rd8(0x179));
+            crate::perks::lazarus_end(self.rd8(0x179));
             // 3. Not quiet with a view mode (0x92DDF != 0): TacticalRedraw(1) 0x3A52C, whose DrawProjectilePass?
             // runs the effect records (#70 row 30: in 1.13b the record of the blast that kills the merc hits again).
             if quiet == 0 && unsafe { (*self.w).opt_onscreen } != 0 {

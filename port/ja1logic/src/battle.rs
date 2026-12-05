@@ -150,7 +150,12 @@ fn resolve_battle(w: *mut Ja1World, h: *const Ja1Host, s: u8, f: u8) {
         ai.call(op::BATTLE_BOX, &[s as i32, st(w, s, ENEMIES) as i32, st(w, s, GUARDS) as i32, st(w, s, TAPPERS) as i32, 99]);
         sh.ui(5, 0);
         let a = attack_weight(w, s, f);
-        let wt = wm(w).guard_skill as i32 / 2 + 40;
+        let mut wt = wm(w).guard_skill as i32 / 2 + 40;
+        // #70 row 43 (extra X09 Go Ahead), 1.15m ResolveSectorBattle 0x3E624 -> cave 0x198DD: guards in a sector
+        // the player does not own (bit 0 of state byte 0 clear) fight with 4 less.
+        if crate::fanfix::go_ahead() && st(w, s, 0) & 1 == 0 {
+            wt -= 4;
+        }
         if st(w, s, ENEMIES) != 0 {
             loop {
                 let (t1, t3, t4) = (st(w, s, ENEMIES) as i32, st(w, s, TAPPERS) as i32, st(w, s, GUARDS) as i32);

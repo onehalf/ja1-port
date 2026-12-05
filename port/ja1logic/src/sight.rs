@@ -3,8 +3,57 @@
 //! A child module of `ai`. Inner calls go through `Ai::call`: direction (op 6) and fire_line (op 42).
 use super::damage::get8;
 use super::{op, Ai, Ja1Host, Ja1World};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const WINDOW_LEN: usize = 2056;
+
+/// Mod `cover` (#76 Insert #15182; ja1.cfg `cover`, env JA1_COVER): 0 = off (the 1.13b sight line), 1 = on.
+static COVER: AtomicU8 = AtomicU8::new(0);
+
+/// Set the mod `cover`.
+pub fn cover_set(on: bool) {
+    COVER.store(on as u8, Ordering::Relaxed);
+}
+
+/// The mod `cover` is on.
+pub fn cover_on() -> bool {
+    COVER.load(Ordering::Relaxed) != 0
+}
+
+/// The cover cut of the sight range in % without camo (Insert #15182: 14 tiles -> 12).
+pub const COVER_CUT: i32 = 15;
+/// The cut in % with camo and cover together (Insert #15182: 14 -> 9; not 30 + 15).
+pub const COVER_CAMO_CUT: i32 = 40;
+/// The 1.13b camo cut in % (Sight line step 1).
+pub const CAMO_CUT: i32 = 30;
+
+/// A crouched animation word: the set of ChanceToHit 0x56630's target malus (combat.md:37, anim 5..7, 14..16).
+pub fn crouch_anim(a: u16) -> bool {
+    matches!(a, 5..=7 | 14..=16)
+}
+
+/// Tile object byte (tile byte 1) of a brush or tree tile: the brush class of Tile opacity (0x27..0x36).
+pub fn brush_object(o: u8) -> bool {
+    (0x27..=0x36).contains(&o)
+}
+
+/// Tile `a` is tile `b` or one of its 8 neighbours (56 x 56 map; no wrap at the map edges).
+pub fn next_to(a: i32, b: i32) -> bool {
+    (0..0xC40).contains(&a) && (0..0xC40).contains(&b) && (a % 56 - b % 56).abs() <= 1 && (a / 56 - b / 56).abs() <= 1
+}
+
+/// Mod `cover`: the extra cut of the walk limit in steps (15 a tile) for range `r0` in tiles: the 1.13b range (camo:
+/// less CAMO_CUT %) less the cover range (less COVER_CUT %, with camo COVER_CAMO_CUT %), both truncated as step 1.
+pub fn cover_extra_steps(r0: i32, camo: bool) -> i32 {
+    let retail = if camo { r0.wrapping_sub(r0.wrapping_mul(CAMO_CUT) / 100) } else { r0 };
+    let cut = r0.wrapping_sub(r0.wrapping_mul(if camo { COVER_CAMO_CUT } else { COVER_CUT }) / 100);
+    retail.wrapping_sub(cut).wrapping_mul(15)
+}
+
+/// The camo of the 1.13b Sight line step 1: camo days +0x1B1 and ground class +0x1B3 of 1, 2, 4..7.
+pub fn camo_works(days: u8, ground: u8) -> bool {
+    days != 0 && matches!(ground, 1 | 2 | 4 | 5 | 6 | 7)
+}
 
 /// SPEC GAP: "Repeat" ends only at the target, a blocked line or the limit; a limit that 16-bit steps never reach
 /// stops after this many steps with result 0.
@@ -44,12 +93,20 @@ impl Ai {
         let mut range = g(7);
         let seen = g(8) as u8;
         // 1.
-        if seen < 0x40
-            && flag == 0
-            && self.rd8_of(seen as usize, 0x1B1) != 0
-            && matches!(self.rd8_of(seen as usize, 0x1B3), 1 | 2 | 4 | 5 | 6 | 7)
-        {
-            range = range.wrapping_sub(range.wrapping_mul(30) / 100);
+        let camo = seen < 0x40 && flag == 0 && camo_works(self.rd8_of(seen as usize, 0x1B1), self.rd8_of(seen as usize, 0x1B3));
+        // Mod `cover` (Insert #15182): a crouched target with a brush or tree tile on the line at its own tile or a
+        // neighbour of it loses COVER_CUT % of the range, COVER_CAMO_CUT % with camo. The walk runs with the 1.13b
+        // limit; at the target the extra cut (in steps) applies when the line crossed such a tile.
+        let cover = if cover_on() && seen < 0x40 && flag == 0 {
+            let v = seen as usize;
+            let anim = self.rd16_of(v, 0x1E8 + 2 * self.rd8_of(v, 0x1F3) as usize);
+            crouch_anim(anim).then(|| (cover_extra_steps(range, camo), self.rd16_of(v, 0x114) as i32))
+        } else {
+            None
+        };
+        let mut covered = false;
+        if camo {
+            range = range.wrapping_sub(range.wrapping_mul(CAMO_CUT) / 100);
         }
         let mut lim = s16(range.wrapping_mul(15));
         // 2.
@@ -108,6 +165,9 @@ impl Ai {
                 }
                 if brush {
                     count += 1;
+                    if let Some((_, vt)) = cover {
+                        covered |= next_to(cur, vt);
+                    }
                 }
             }
             // c.
@@ -130,6 +190,11 @@ impl Ai {
             }
             // d.
             if x == tx && y == ty {
+                if let Some((cut, _)) = cover {
+                    if covered && steps > lim - cut {
+                        return 0;
+                    }
+                }
                 return 1;
             }
             prev = cur;
@@ -160,6 +225,18 @@ pub extern "C" fn ja1_sight_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Insert #15182: range 14 -> 12 with cover (2 tiles = 30 steps); camo 10 -> camo + cover 9 (40 %, not 30 + 15).
+    #[test]
+    fn cover_cut_sizes() {
+        assert_eq!([cover_extra_steps(14, false), cover_extra_steps(14, true)], [30, 15]);
+        assert_eq!([cover_extra_steps(12, false), cover_extra_steps(8, false), cover_extra_steps(3, true), cover_extra_steps(2, false)], [15, 15, 15, 0]);
+        assert!(crouch_anim(5) && crouch_anim(7) && crouch_anim(14) && crouch_anim(16));
+        assert!(!crouch_anim(4) && !crouch_anim(8) && !crouch_anim(13) && !crouch_anim(17));
+        assert!(next_to(1130, 1130) && next_to(1130, 1073) && next_to(1130, 1187) && !next_to(1130, 1132));
+        assert!(!next_to(55, 56) && !next_to(56, 55), "no wrap at the map edge");
+        assert!(brush_object(0x27) && brush_object(0x36) && !brush_object(0x26) && !brush_object(0x37));
+    }
+
     #[test]
     fn s16_wraps() {
         assert_eq!(s16(32768), -32768);

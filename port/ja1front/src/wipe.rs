@@ -61,9 +61,86 @@ pub fn open(screen: &[u8], view: &[u8], r: Rect) -> Vec<Vec<u8>> {
     out
 }
 
+/// Plan D part 3 (#98 Insert #15658, B14): op 164 on a w x h picture of its own (the ui_revamp shown view, row
+/// 0 at the top) in `steps` steps, the step count of the 1.13b view (its width / 2): after step i the
+/// ceil((i + 1) (w / 2) / steps) columns at each side are black (the last step: w / 2 at each side, as 1.13b).
+pub fn close_in(pic: &[u8], w: i32, h: i32, steps: i32) -> Vec<Vec<u8>> {
+    let mut s = pic.to_vec();
+    let mut out = Vec::new();
+    let mut done = 0;
+    for i in 0..steps.max(0) {
+        let n = ((i + 1) * (w / 2) + steps - 1) / steps;
+        for c in done..n {
+            for x in [c, w - 1 - c] {
+                for y in 0..h {
+                    if let Some(p) = s.get_mut((y * w + x) as usize) {
+                        *p = 0;
+                    }
+                }
+            }
+        }
+        done = done.max(n);
+        out.push(s.clone());
+    }
+    out
+}
+
+/// Plan D part 3 (B14): op 165 on a w x h picture of its own in `steps` steps (1.13b: its view height / 2): from
+/// `old`, the rows of `new` round the middle row half = h / 2 come in, after step d rows half - m .. half + m with
+/// m = ceil((d + 1) (half - 1) / steps) (the last step: rows 1 .. 2 half - 1; row 0 never comes, the 1.13b quirk).
+pub fn open_in(old: &[u8], new: &[u8], w: i32, h: i32, steps: i32) -> Vec<Vec<u8>> {
+    let mut s = old.to_vec();
+    let half = h / 2;
+    let mut out = Vec::new();
+    for d in 0..steps.max(0) {
+        let m = ((d + 1) * (half - 1) + steps - 1) / steps;
+        for y in (half - m).max(0)..(half + m + 1).min(h) {
+            let a = (y * w) as usize;
+            if let (Some(v), Some(t)) = (new.get(a..a + w as usize), s.get_mut(a..a + w as usize)) {
+                t.copy_from_slice(v);
+            }
+        }
+        out.push(s.clone());
+    }
+    out
+}
+
+/// The black columns at the left and at the right side of a w x h picture (whole black columns from each side).
+pub fn black_sides(pic: &[u8], w: i32, h: i32) -> (i32, i32) {
+    let col = |x: i32| (0..h).all(|y| pic.get((y * w + x) as usize) == Some(&0));
+    let l = (0..w).take_while(|&x| col(x)).count() as i32;
+    let r = (0..w).rev().take_while(|&x| col(x)).count() as i32;
+    (l, r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wipes_in_a_picture_of_its_own() {
+        // A 896 x 602 shown view in the 1.13b step counts (224 / 2, 168 / 2).
+        let (w, h) = (896, 602);
+        let pic = vec![7u8; (w * h) as usize];
+        let c = close_in(&pic, w, h, 112);
+        assert_eq!(c.len(), 112);
+        assert_eq!(black_sides(&c[0], w, h), (4, 4));
+        assert_eq!(black_sides(&c[55], w, h), (224, 224));
+        assert!(c[111].iter().all(|&v| v == 0));
+        // An odd width keeps its middle column, as 1.13b.
+        let c = close_in(&vec![7u8; 5 * 3], 5, 3, 2);
+        assert_eq!(c[1].iter().filter(|&&v| v == 7).count(), 3);
+        let new = vec![5u8; (w * h) as usize];
+        let o = open_in(&c111(w, h), &new, w, h, 84);
+        assert_eq!(o.len(), 84);
+        let rows = |p: &[u8]| (0..h).filter(|&y| p[(y * w) as usize] == 5).collect::<Vec<_>>();
+        assert_eq!(rows(&o[0]), (297..=305).collect::<Vec<_>>());
+        assert_eq!(rows(&o[83]), (1..=601).collect::<Vec<_>>());
+    }
+
+    fn c111(w: i32, h: i32) -> Vec<u8> {
+        vec![0u8; (w * h) as usize]
+    }
 
     #[test]
     fn wipes() {

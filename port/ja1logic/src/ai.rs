@@ -20,7 +20,7 @@ mod attack;
 #[path = "fire.rs"]
 mod fire;
 #[path = "sight.rs"]
-mod sight;
+pub mod sight;
 #[path = "anim.rs"]
 mod anim;
 pub use anim::set_keep_anim_loop;
@@ -52,6 +52,8 @@ pub(crate) mod traverse;
 pub(crate) mod home;
 #[path = "inventory.rs"]
 pub(crate) mod inventory;
+/// #86 action_chance: the merge ask preview.
+pub use inventory::{merge_chance, merge_cond, merge_cond_base, ja1_merge_preview_base, ja1_merge_preview_chance, ja1_merge_preview_kind};
 #[path = "ledger.rs"]
 pub(crate) mod ledger;
 #[path = "pay.rs"]
@@ -116,6 +118,8 @@ pub(crate) mod firstaid;
 pub(crate) mod blast;
 #[path = "usetile.rs"]
 pub(crate) mod usetile;
+/// #86 action_chance: the disarm chance preview (combat.md "Disarming an explosive" step 6).
+pub use usetile::{disarm_chance, ja1_disarm_chance};
 #[path = "explode.rs"]
 pub(crate) mod explode;
 #[cfg(test)]
@@ -868,6 +872,365 @@ mod f {
 }
 
 const REC: usize = 0x200;
+
+/// Bleed step 1 (turns.md "Bleed"): the bleed runs when the wounds +0x185 are above 12 or the bleeding mark +0x186 is
+/// 1, and not while the merc gives or gets first aid (+0x1B9 4 or 6). Also the #79 bleed marks (ja1front panel.rs).
+pub fn bleed_runs(wounds: i8, mark: i8, aid: u8) -> bool {
+    (wounds > 12 || mark == 1) && !matches!(aid, 4 | 6)
+}
+
+/// TileDistance (update.rs tile_dist): the larger of the row and column distances, C division.
+pub fn tile_distance(a: i32, b: i32) -> i32 {
+    update::tile_dist(a, b)
+}
+
+/// MoveMercTo 0x1C608 step 2 (update.rs u_move_to): a relentless merc (+0x19C = 3, personality.md row 3) with a move
+/// left (+0x1D5 > 0) is "not done with the target" (DAY quote 8) while the soldier on his target tile +0xD0 lives
+/// (tile byte 5 & 0x7F = a slot below 0x30, health > 0) and his hand item +0x00 is 1..0x10 with +0x01 set; an item
+/// 0x0F..0x10 counts only at distance 1 on the same row and column (never: the quirk is kept). `tile5` = tile byte 5,
+/// `hp_of` = health +0x183 of a slot, `dist` = TileDistance (called only for an item 0x0F..0x10). Also the #79 mark
+/// "locked on target" (ja1front panel.rs).
+pub fn relentless_lock(rec: &[u8], tile5: impl Fn(i32) -> u8, hp_of: impl Fn(usize) -> i32,
+                       mut dist: impl FnMut(i32, i32) -> i32) -> bool {
+    let s16 = |o: usize| i16::from_le_bytes([rec[o], rec[o + 1]]) as i32;
+    let d = s16(0xD0);
+    if !(rec[0x19C] == 3 && rec[0x1D5] as i8 > 0 && d != NONE as i16 as i32) {
+        return false;
+    }
+    let o = (tile5(d) & 0x7F) as usize;
+    let ty = rec[0x00];
+    // SPEC GAP: the hand gun state, +0x00 and +0x01 are read on the soldier's own record.
+    if !(o < 0x30 && hp_of(o) > 0 && (1..=0x10).contains(&ty) && rec[0x01] != 0) {
+        return false;
+    }
+    let me = s16(0x114);
+    let (row, col) = (|t: i32| t / 56, |t: i32| t - (t / 56) * 56);
+    ty < 0xF || (dist(me, d) == 1 && col(me) == col(d) && row(me) == row(d))
+}
+
+/// Extra X10 fixed_perks (Insert #14271 todo 1): the soldier that relentless merc `slot` (0..7) shot at last (the
+/// occupant of his aim tile at the shot, aim.rs step 8); 0xFF = none. Program state: a load or a new sector starts
+/// with none until he fires again (the lock also needs +0xD0, which the sector entry clears).
+static PERK_TARGET: [std::sync::atomic::AtomicU8; 8] = [const { std::sync::atomic::AtomicU8::new(0xFF) }; 8];
+
+/// The soldier of the X10 relentless lock of merc `slot`, if any.
+pub fn perk_target(slot: usize) -> Option<usize> {
+    let t = PERK_TARGET.get(slot)?.load(std::sync::atomic::Ordering::Relaxed);
+    (t < 0x30).then_some(t as usize)
+}
+
+/// Sets (or clears, None) the soldier of the X10 relentless lock of merc `slot`.
+pub fn perk_target_set(slot: usize, t: Option<usize>) {
+    if let Some(a) = PERK_TARGET.get(slot) {
+        a.store(t.filter(|&t| t < 0x30).map_or(0xFF, |t| t as u8), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Extra X10 fixed_perks (Insert #15215): does relentless merc `slot` (0..7) see his perk_target with his own eyes
+/// now? Cached per merc by `perk_sight_refresh` (one Sight line per merc with a target); 0 = no.
+static PERK_SEES: [std::sync::atomic::AtomicU8; 8] = [const { std::sync::atomic::AtomicU8::new(0) }; 8];
+
+/// The cached own-sight answer of merc `slot` for his X10 lock (see `perk_sight_refresh`).
+pub fn perk_sees(slot: usize) -> bool {
+    PERK_SEES.get(slot).is_some_and(|a| a.load(std::sync::atomic::Ordering::Relaxed) != 0)
+}
+
+/// Sets the cached own-sight answer of merc `slot` (tests; `perk_sight_refresh` in the game).
+pub fn perk_sees_set(slot: usize, v: bool) {
+    if let Some(a) = PERK_SEES.get(slot) {
+        a.store(v as u8, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Extra X10 (Insert #15215): computes `perk_sees` again for the 8 mercs: with the mod on and a perk_target, the
+/// game's own merc sighting test from the merc to that soldier (sightings.rs `perk_sees_now`: Sight check steps 1-4,
+/// no write); else no. Callers: the move gate and the hand refusal (each check), the front-end once per tactical
+/// frame and before the fire block. Costs one Sight line per merc with a target.
+pub fn perk_sight_refresh(w: *mut Ja1World, h: *const Ja1Host) {
+    for k in 0..8usize {
+        let v = crate::perks::lock_rule_mod()
+            && perk_target(k).is_some_and(|o| run(w, h, k as i32, false, |a| a.perk_sees_now(o)));
+        perk_sees_set(k, v);
+    }
+}
+
+/// C entry of `perk_sight_refresh` (the front-end).
+#[no_mangle]
+pub extern "C" fn ja1_perk_sight(w: *mut Ja1World, h: *const Ja1Host) {
+    perk_sight_refresh(w, h)
+}
+
+/// Extra X10 fixed_perks (Insert #14269 todo 1 + Insert #14271): the relentless lock with the perk faults fixed.
+/// The retail tests (`relentless_lock`: +0x19C = 3, +0x1D5 > 0, +0xD0 set, hand item 1..0x10, the 0x0F..0x10 quirk)
+/// stay; then (a) the gun can fire: rounds +0x01 s8 > 0 (0 = no ammo, below 0 = jammed: soldier_update.md "Merc
+/// sighting") and condition +0x02 s8 10+ (below 10 = ITEM BROKEN); (b) the target is the soldier `target` that he
+/// shot at (perk_target), wherever he stands, not the occupant of the tile +0xD0: he lives (`hp_of` > 0); (c) Insert
+/// #15215 (the maintainer 2026-11-30, "lets try it"): the merc sees him now with his OWN eyes: `sees(target)` = the game's own
+/// merc sighting test from this merc (sightings.rs `perk_sees_now`, cached per merc by `perk_sight_refresh`, read
+/// by `perk_sees`): walls, brush and his sight range count; a friend's sight does not. (Before: his sight byte
+/// +0x112 + target = 1 AND the team-wide "visible" count +0x9C > 0; the byte stays 1 after the target leaves and
+/// +0x9C counts any merc, so a target behind a wall that a friend saw kept the lock.) `tile_of` = the tile +0x114
+/// of a slot (only for the 0x0F..0x10 quirk).
+pub fn relentless_lock_mod(rec: &[u8], target: Option<usize>, hp_of: impl Fn(usize) -> i32, sees: impl Fn(usize) -> bool,
+                           tile_of: impl Fn(usize) -> i32, mut dist: impl FnMut(i32, i32) -> i32) -> bool {
+    let s16 = |o: usize| i16::from_le_bytes([rec[o], rec[o + 1]]) as i32;
+    if !(rec[0x19C] == 3 && rec[0x1D5] as i8 > 0 && s16(0xD0) != NONE as i16 as i32) {
+        return false;
+    }
+    let Some(o) = target.filter(|&o| o < 0x30) else { return false };
+    let ty = rec[0x00];
+    if !((1..=0x10).contains(&ty) && rec[0x01] as i8 > 0 && rec[0x02] as i8 >= 10 && hp_of(o) > 0) {
+        return false;
+    }
+    if !sees(o) {
+        return false;
+    }
+    // Insert #14274 fault 2: types 0x0F / 0x10 are the Knife and the Combat Knife (JA.EXE item names 0x96BD0). The
+    // retail test (MoveMercTo 0x1C6F9: TileDistance = 1 AND the same TileColPx AND the same TileRowPx = the same tile)
+    // can never hold, so a knife never locks. Mod: a knife locks while the target is next to him (distance 1 or less).
+    let (me, d) = (s16(0x114), tile_of(o));
+    ty < 0xF || dist(me, d) <= 1
+}
+
+/// The relentless lock that the game uses: `relentless_lock_mod` with extra X10 on, else the retail
+/// `relentless_lock`. `slot` = the merc's slot (for perk_target); `tile5`, `hp_of`, `tile_of`, `dist` as there.
+pub fn relentless_lock_now(rec: &[u8], slot: usize, tile5: impl Fn(i32) -> u8, hp_of: impl Fn(usize) -> i32,
+                           tile_of: impl Fn(usize) -> i32, dist: impl FnMut(i32, i32) -> i32) -> bool {
+    if crate::perks::lock_rule_mod() {
+        relentless_lock_mod(rec, perk_target(slot), hp_of, |_| perk_sees(slot), tile_of, dist)
+    } else {
+        relentless_lock(rec, tile5, hp_of, dist)
+    }
+}
+
+/// Extra X10 fixed_perks (Insert #14269 todos 2-4): the hand entries 0 and 1 of merc `slot` stay put (no pick-up,
+/// drop, swap, give or reload, strip and inventory screen; their boxes draw dark) while his modded relentless lock
+/// holds. `soldiers` = the 48 records. Checked each time (each click, each draw), so the hands come free on the next
+/// frame after the target dies, the gun empties, jams or breaks, or the merc loses sight of him. Off = never.
+pub fn perk_hands_locked(soldiers: &[u8], slot: usize) -> bool {
+    if !crate::perks::lock_rule_mod() || slot >= 8 {
+        return false;
+    }
+    let Some(rec) = soldiers.get(slot * REC..slot * REC + REC) else { return false };
+    let hp_of = |o: usize| soldiers.get(o * REC + 0x183).map_or(0, |&h| h as i8 as i32);
+    let tile_of = |o: usize| soldiers.get(o * REC + 0x114..o * REC + 0x116).map_or(-1, |b| i16::from_le_bytes([b[0], b[1]]) as i32);
+    relentless_lock_mod(rec, perk_target(slot), hp_of, |_| perk_sees(slot), tile_of, tile_distance)
+}
+
+/// The tire cost step 5 (turns.rs): a merc that cannot swim (+0x19C = 5, personality.md row 5) in a swim animation
+/// (0x39, 0x3A, 0x3C) tires five times as fast. Also the #79 mark "cannot swim" (ja1front panel.rs).
+pub fn swim_tired(attitude: u8, anim: u16) -> bool {
+    attitude == 5 && matches!(anim as i16, 0x39 | 0x3A | 0x3C)
+}
+
+/// The current animation code of a soldier record (u16 at +0x1E8 + 2 x +0x1F3), as anim.rs cur_anim.
+pub fn rec_anim(rec: &[u8]) -> u16 {
+    let i = 0x1E8 + 2 * rec[0x1F3] as usize;
+    u16::from_le_bytes([rec[i], rec[i + 1]])
+}
+
+/// NearestMerc 0x1AAF0 (EAX = soldier, EDX = the caller's EDX) -> the distance to the nearest other merc, at most 99
+/// (0x63). Register quirk (asm 0x1AB00..0x1AB53): the soldier's own tests (hp 15+, in sector, in play) and "k is not
+/// the own slot +0x17A" gate only the TileDistance call (k's tile, own tile); the compare with the best runs for each
+/// k = 0..7 with the last EDX, so the own slot compares the previous distance, or the entry `edx` for slot 0 (and for
+/// every k when the own tests fail). The other merc's state is never tested: an empty or dead slot counts with its
+/// tile word. Also the #79 mark "nervous alone" (ja1front panel.rs) reads it.
+pub fn nearest_merc(soldiers: &[u8], slot: usize, edx: i32) -> i32 {
+    let me = &soldiers[slot * REC..(slot + 1) * REC];
+    let ok = me[0x183] as i8 >= 15 && me[0x182] != 0 && me[0x138] != 0;
+    let tile = |r: &[u8]| i16::from_le_bytes([r[0x114], r[0x115]]) as i32;
+    let (mut best, mut d) = (0x63, edx);
+    for k in 0..8usize {
+        if k != me[0x17A] as usize && ok {
+            d = update::tile_dist(tile(&soldiers[k * REC..]), tile(me));
+        }
+        if d < best {
+            best = d;
+        }
+    }
+    best
+}
+
+/// Extra X10 fixed_perks (Insert #14274 fault 1): NearestMerc without the register quirk. Only another merc (k is not
+/// the own slot +0x17A) that passes the game's own "can act here" tests (the tests 0x1AB0C..0x1AB28 make on the
+/// nervous merc himself: hp 15+, +0x182 != 0, +0x138 != 0) counts; a dead, dying, empty or out-of-sector slot does
+/// not. No caller EDX. At most 99.
+pub fn nearest_merc_mod(soldiers: &[u8], slot: usize) -> i32 {
+    let rec = |k: usize| &soldiers[k * REC..(k + 1) * REC];
+    let acts = |r: &[u8]| r[0x183] as i8 >= 15 && r[0x182] != 0 && r[0x138] != 0;
+    let me = rec(slot);
+    if !acts(me) {
+        return 0x63;
+    }
+    let tile = |r: &[u8]| i16::from_le_bytes([r[0x114], r[0x115]]) as i32;
+    (0..8usize)
+        .filter(|&k| k != me[0x17A] as usize && acts(rec(k)))
+        .map(|k| update::tile_dist(tile(rec(k)), tile(me)))
+        .fold(0x63, i32::min)
+}
+
+/// NearestMerc as the game uses it: `nearest_merc_mod` with extra X10 on, else the retail `nearest_merc`.
+pub fn nearest_merc_now(soldiers: &[u8], slot: usize, edx: i32) -> i32 {
+    if crate::fanfix::extra_on(10) {
+        nearest_merc_mod(soldiers, slot)
+    } else {
+        nearest_merc(soldiers, slot, edx)
+    }
+}
+
+#[cfg(test)]
+mod relentless_mod_tests {
+    use super::{relentless_lock, relentless_lock_mod, tile_distance, REC};
+    /// Merc 0 relentless on tile 1000 with a pistol (type 5, 5 rounds, condition 50), aim tile 1010 where enemy 0x2A
+    /// (health 40) stands and merc 0 sees him; merc 1 (health 60) on tile 1001.
+    fn world() -> (Vec<u8>, Vec<u8>) {
+        let mut so = vec![0u8; 0x30 * REC];
+        let mut tiles = vec![0u8; 3136 * 8];
+        (so[0x19C], so[0x1D5], so[0x00], so[0x01], so[0x02], so[0x112 + 0x2A]) = (3, 1, 5, 5, 50, 1);
+        so[0x114..0x116].copy_from_slice(&1000i16.to_le_bytes());
+        so[0xD0..0xD2].copy_from_slice(&1010i16.to_le_bytes());
+        tiles[1010 * 8 + 5] = 0x2A;
+        so[0x2A * REC + 0x183] = 40;
+        so[0x2A * REC + 0x9C] = 1;                  // the map draws him (one merc sees him)
+        so[0x2A * REC + 0x114..0x2A * REC + 0x116].copy_from_slice(&1010i16.to_le_bytes());
+        so[REC + 0x183] = 60;
+        so[REC + 0x114..REC + 0x116].copy_from_slice(&1001i16.to_le_bytes());
+        (so, tiles)
+    }
+    fn modded(so: &[u8], target: Option<usize>) -> bool {
+        let hp = |o: usize| so[o * REC + 0x183] as i8 as i32;
+        let tile = |o: usize| i16::from_le_bytes([so[o * REC + 0x114], so[o * REC + 0x115]]) as i32;
+        // Stand-in for the own Sight line (sees): the merc's sight byte +0x112 + target = 1 in these pure tests; the
+        // real Sight line is tested in tests::relentless_lock_needs_own_sight_line.
+        let sees = |o: usize| so[0x112 + o] == 1;
+        relentless_lock_mod(&so[..REC], target, hp, sees, tile, tile_distance)
+    }
+    fn retail(so: &[u8], tiles: &[u8]) -> bool {
+        relentless_lock(&so[..REC], |t| tiles[t as usize * 8 + 5], |o| so[o * REC + 0x183] as i8 as i32, tile_distance)
+    }
+
+    /// Insert #14269 todo 1: the lock needs a gun that can fire.
+    #[test]
+    fn the_lock_needs_a_gun_that_can_fire() {
+        let (mut so, mut tiles) = world();
+        assert!(modded(&so, Some(0x2A)) && retail(&so, &tiles));
+        so[0x01] = 0;                               // no ammo
+        assert!(!modded(&so, Some(0x2A)));
+        so[0x01] = 0xFF;                            // jammed: retail keeps the lock (trap 1)
+        assert!(!modded(&so, Some(0x2A)) && retail(&so, &tiles));
+        so[0x01] = 5;
+        so[0x02] = 9;                               // broken: retail keeps the lock
+        assert!(!modded(&so, Some(0x2A)) && retail(&so, &tiles));
+        so[0x02] = 10;
+        assert!(modded(&so, Some(0x2A)));
+        // Insert #14274 fault 2: a knife (0x0F) / combat knife (0x10) next to the target (also diagonal) locks in
+        // the mod; retail never locks a knife (TileDistance 1 and the same tile).
+        for ty in [0x0F, 0x10] {
+            so[0x00] = ty;
+            assert!(!modded(&so, Some(0x2A)), "knife, target 10 tiles away");
+            for t in [1001i16, 1057, 1000] {
+                so[0x2A * REC + 0x114..0x2A * REC + 0x116].copy_from_slice(&t.to_le_bytes());
+                tiles[t as usize * 8 + 5] = 0x2A;
+                so[0xD0..0xD2].copy_from_slice(&t.to_le_bytes());
+                assert!(modded(&so, Some(0x2A)), "knife next to the target {t}");
+                assert!(!retail(&so, &tiles), "retail knife lock {t}");
+            }
+            so[0x2A * REC + 0x114..0x2A * REC + 0x116].copy_from_slice(&1010i16.to_le_bytes());
+            so[0xD0..0xD2].copy_from_slice(&1010i16.to_le_bytes());
+        }
+        so[0x00] = 0x11;                            // no gun: no lock in both (trap 2 stays)
+        assert!(!modded(&so, Some(0x2A)) && !retail(&so, &tiles));
+    }
+
+    /// Insert #14271: the lock follows the soldier and needs the merc's own sight of him; retail reads the tile.
+    #[test]
+    fn the_lock_follows_the_soldier_in_sight() {
+        let (mut so, mut tiles) = world();
+        // (a) the target walks one tile away: retail ends, the mod keeps it.
+        tiles[1010 * 8 + 5] = 0;
+        tiles[1011 * 8 + 5] = 0x2A;
+        so[0x2A * REC + 0x114..0x2A * REC + 0x116].copy_from_slice(&1011i16.to_le_bytes());
+        assert!(!retail(&so, &tiles) && modded(&so, Some(0x2A)));
+        // (b) own merc 1 on the old tile: retail locks on him, the mod has no lock on him.
+        tiles[1010 * 8 + 5] = 1;
+        assert!(modded(&so, Some(0x2A)), "the mod still follows enemy 0x2A");
+        assert!(retail(&so, &tiles));
+        so[0x112 + 0x2A] = 0;                       // out of the merc's sight
+        assert!(!modded(&so, Some(0x2A)));
+        so[0x112 + 0x2A] = 2;                       // seen before, not now
+        assert!(!modded(&so, Some(0x2A)));
+        so[0x112 + 0x2A] = 1;
+        so[0x2A * REC + 0x183] = 0;                 // the target died
+        assert!(!modded(&so, Some(0x2A)));
+        so[0x2A * REC + 0x183] = 40;
+        assert!(!modded(&so, None), "no shot yet");
+    }
+
+    /// Insert #15215: the team-wide "visible" count +0x9C plays no part any more (Insert #15167 used it): only the
+    /// merc's own sight (`sees`) counts. The retail lock (mod off) does not look at sight.
+    #[test]
+    fn the_lock_ignores_the_team_visible_count() {
+        let (mut so, tiles) = world();
+        so[0x2A * REC + 0x9C] = 0;                  // no merc draws him, the own sight says yes
+        assert!(modded(&so, Some(0x2A)));
+        so[0x2A * REC + 0x9C] = 3;                  // friends see him, the own sight says no
+        so[0x112 + 0x2A] = 0;
+        assert!(!modded(&so, Some(0x2A)), "a friend's sight keeps the lock");
+        assert!(retail(&so, &tiles), "mod off: 1.13b keeps its lock");
+        so[0x112 + 0x2A] = 1;                       // back in his own view
+        assert!(modded(&so, Some(0x2A)));
+        assert!(!modded(&so, None), "back in view with no shot: no lock");
+    }
+}
+
+#[cfg(test)]
+mod nearest_merc_tests {
+    use super::{nearest_merc, nearest_merc_mod, REC};
+    /// Mercs 0..7 on tiles 56 * 10 + 10 + 2k (the same row, 2 columns apart); merc `me` in play with health `hp`.
+    fn team(me: usize, hp: u8) -> Vec<u8> {
+        let mut s = vec![0u8; 48 * REC];
+        for k in 0..8 {
+            let t = (570 + 2 * k as i16).to_le_bytes();
+            s[k * REC + 0x114..k * REC + 0x116].copy_from_slice(&t);
+            s[k * REC + 0x17A] = k as u8;
+        }
+        (s[me * REC + 0x183], s[me * REC + 0x182], s[me * REC + 0x138]) = (hp, 1, 1);
+        s
+    }
+    #[test]
+    fn the_nearest_other_merc_and_the_edx_quirk() {
+        // Merc 3: mercs 2 and 4 are 2 tiles away; its own slot compares the previous distance (no change).
+        assert_eq!(nearest_merc(&team(3, 50), 3, 0), 2);
+        // Merc 0: its own slot (k = 0) compares the entry EDX first.
+        assert_eq!(nearest_merc(&team(0, 50), 0, 99), 2);
+        assert_eq!(nearest_merc(&team(0, 50), 0, 1), 1);
+        // The own tests fail (health below 15): every k compares the entry EDX, at most 99.
+        assert_eq!(nearest_merc(&team(3, 14), 3, 7), 7);
+        assert_eq!(nearest_merc(&team(3, 14), 3, 500), 99);
+    }
+
+    /// Insert #14274 fault 1: retail counts the other mercs whatever their state (team() leaves them at hp 0, out of
+    /// play); the mod counts only mercs that can act, never the own slot, and ignores the caller EDX.
+    #[test]
+    fn the_mod_counts_only_mercs_that_can_act() {
+        let mut s = team(3, 50);
+        assert_eq!(nearest_merc(&s, 3, 0), 2, "retail: the dead neighbours count");
+        assert_eq!(nearest_merc_mod(&s, 3), 0x63, "mod: no merc can act, Speck is alone");
+        (s[6 * REC + 0x183], s[6 * REC + 0x182], s[6 * REC + 0x138]) = (40, 1, 1);
+        assert_eq!(nearest_merc_mod(&s, 3), 6, "mod: merc 6 (6 tiles) counts");
+        s[6 * REC + 0x138] = 0;
+        assert_eq!(nearest_merc_mod(&s, 3), 0x63, "mod: merc 6 out of play");
+        (s[6 * REC + 0x138], s[6 * REC + 0x183]) = (1, 14);
+        assert_eq!(nearest_merc_mod(&s, 3), 0x63, "mod: merc 6 below 15 health");
+        s[6 * REC + 0x183] = 40;
+        s[6 * REC + 0x182] = 0;
+        assert_eq!(nearest_merc_mod(&s, 3), 0x63, "mod: merc 6 +0x182 = 0");
+        // The own slot never counts, also not with a small caller EDX for slot 0.
+        let s0 = team(0, 50);
+        assert_eq!((nearest_merc(&s0, 0, 1), nearest_merc_mod(&s0, 0)), (1, 0x63));
+        assert_eq!(nearest_merc_mod(&team(3, 14), 3), 0x63, "mod: Speck himself cannot act");
+    }
+}
 const SLOTS: usize = 48;
 const TILES: usize = 3136;
 const SECTORS: usize = 80;
@@ -943,6 +1306,78 @@ impl Ai {
         self.s as i32
     }
 
+    /// Mod merc_perks (Insert #14316 slice 2): is record `r` a nervous merc that is alone now (perks::nervous_alone
+    /// on a copy of the 8 merc records)? Mod off: false, with no read.
+    /// Insert #14891: Speck's Steady Alone (Rank II and up) gets the bonus as soon as he is alone (no turn-end count).
+    pub(super) fn perk_alone(&self, r: usize) -> bool {
+        if !crate::perks::merc_perks_on() || r >= 8 || self.rd8_of(r, 0x19C) != 4 {
+            return false;
+        }
+        if self.perk_steady(r) {
+            return crate::perks::alone_now(&self.merc_records(), r);
+        }
+        if crate::perks::alone_turns(r) < crate::perks::ALONE_TURNS {
+            return false;
+        }
+        crate::perks::alone_bonus(&self.merc_records(), r)
+    }
+
+    /// Mod merc_perks (Insert #14891): is record `r` a nervous merc at Rank II or III (Steady Alone / Steady Hands:
+    /// the alone bonus at once and no extra tiring)? Mod off: false.
+    pub(super) fn perk_steady(&self, r: usize) -> bool {
+        crate::perks::merc_perks_on() && r < 8 && self.rd8_of(r, 0x19C) == 4
+            && crate::perks::rank_of(self.rd8_of(r, 0x179), self.rd8_of(r, 0x192)) >= crate::perks::STEADY_RANK
+    }
+
+    /// A copy of the 8 merc records (the perks tests read them as one slice).
+    pub(super) fn merc_records(&self) -> Vec<u8> {
+        (0..8 * REC).map(|i| self.rd8_of(i / REC, i % REC)).collect()
+    }
+
+    /// Mod merc_perks (#76 Insert #14826): Lone Wolf's chance-to-hit change for record `me` (0 with no record read
+    /// for anyone but Wolf and Lynx, and with the mod off).
+    pub(super) fn lone_hit(&self, me: usize) -> i32 {
+        if !crate::perks::lone_wolf(me, self.rd8_of(me, 0x179)) {
+            return 0;
+        }
+        crate::perks::lone_wolf_hit(&self.merc_records(), me)
+    }
+
+    /// Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, the kills (+0x1D9) of the other brother of merc
+    /// record `me` (Gary <-> Larry) when he is on the team (a merc record 0..7 in the sector); None = no brother.
+    pub(super) fn brother_kills(&self, me: usize) -> Option<u8> {
+        if me >= 8 {
+            return None;
+        }
+        let b = crate::perks::sibling_of(self.rd8_of(me, 0x179))?;
+        (0..8).find(|&j| j != me && self.rd8_of(j, 0x182) != 0 && self.rd8_of(j, 0x179) == b).map(|j| self.rd8_of(j, 0x1D9))
+    }
+
+    /// Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, + 10 to hit for the brother behind in kills.
+    pub(super) fn sibling_hit(&self, me: usize) -> i32 {
+        match self.brother_kills(me) {
+            None => 0,
+            t => crate::perks::sibling_hit(self.rd8_of(me, 0x1D9), t),
+        }
+    }
+
+    /// Mod merc_perks (#76 Insert #14868): is record `k` a native guide (personality 7, profile 60..63)? Mod off:
+    /// false, with no read. SPEC GAP: the path search (Find path) keeps the retail step prices; only the AP paid and
+    /// the path price (Path AP, the cursor's number) use the guide's cut.
+    pub(super) fn native_guide_of(&self, k: usize) -> bool {
+        crate::perks::merc_perks_on() && crate::perks::native_guide(self.rd8_of(k, 0x19C), self.rd8_of(k, 0x179))
+    }
+
+    /// Mod merc_perks (#76 Insert #14826): does this record (Wolf or Lynx, alone) walk quieter?
+    pub(super) fn lone_quiet(&self) -> bool {
+        crate::perks::lone_wolf(self.s, self.rd8(0x179)) && crate::perks::lone_wolf_quiet(&self.merc_records(), self.s)
+    }
+
+    /// Mod merc_perks (Insert #14657): is any merc record nervous (+0x19C = 4)? Mod off: false, with no read.
+    pub(super) fn any_nervous(&self) -> bool {
+        crate::perks::merc_perks_on() && (0..8).any(|r| self.rd8_of(r, 0x19C) == 4)
+    }
+
     // ---- soldier record access (raw pointer, little-endian) ----
     fn rd8_of(&self, slot: usize, off: usize) -> u8 {
         // SPEC GAP: a read outside the 48 records (bad slot from a host record, offset past 0x1FF) gives 0.
@@ -1008,11 +1443,11 @@ impl Ai {
         let o = self.tile_byte(tile, 5) & 0x7F;
         if o >= 0x30 { NO_SLOT } else { o }
     }
-    fn item_kind(&self, item: u8) -> u8 {
+    pub(super) fn item_kind(&self, item: u8) -> u8 {
         // SPEC GAP: a null item table or an item number of 136 and up has kind 0.
         unsafe {
             let p = (*self.w).item_types;
-            if p.is_null() || item as usize >= ITEM_TYPES {
+            if p.is_null() || item as usize >= crate::perks::item_type_count() {
                 return 0;
             }
             p.add(item as usize * 12 + 2).read()
@@ -2463,7 +2898,7 @@ pub(crate) mod shared {
         } else if i - GROUND_LEN < 0x80 {
             (w.text_buf, 0x80, i - GROUND_LEN)
         } else {
-            (w.profiles, 64 * 0x5A, i - GROUND_LEN - 0x80)
+            (w.profiles, crate::PROFILE_TABLE_ORIG * 0x5A, i - GROUND_LEN - 0x80)
         };
         (!p.is_null() && i < len).then_some((p, i))
     }
@@ -2543,6 +2978,15 @@ fn run<T>(w: *mut Ja1World, h: *const Ja1Host, slot: i32, dflt: T, f: impl FnOnc
 #[no_mangle]
 pub extern "C" fn ja1_ai_tick(w: *mut Ja1World, h: *const Ja1Host, slot: i32) {
     run(w, h, slot, (), |a| a.tick())
+}
+/// NearestMerc 0x1AAF0 for the diff tests (ai_diff --port --only nearest_merc, issue #88): `nearest_merc_now` over
+/// the 48 records, the same call as the front-end's op 124 answer (play.rs).
+#[no_mangle]
+pub extern "C" fn ja1_nearest_merc(w: *mut Ja1World, h: *const Ja1Host, slot: i32, edx: i32) -> i32 {
+    run(w, h, slot, 0x63, |a| {
+        let so: Vec<u8> = (0..SLOTS * REC).map(|i| a.rd8_of(i / REC, i % REC)).collect();
+        nearest_merc_now(&so, a.s, edx)
+    })
 }
 #[no_mangle]
 pub extern "C" fn ja1_ai_update_alert(w: *mut Ja1World, h: *const Ja1Host, slot: i32) {
@@ -2762,6 +3206,7 @@ mod tests {
         weapons: Vec<u8>,
         absorb: Vec<u8>,
         anim_rows: Vec<u8>,
+        window: Vec<u8>,
         host_ops: u64,
         fake: Box<Fake>,
     }
@@ -2807,6 +3252,7 @@ mod tests {
                 weapons: vec![0u8; 256 * 6],
                 absorb: vec![0u8; 288 * 2],
                 anim_rows: vec![0u8; 256 * 8],
+                window: vec![0u8; 2056],
                 // The slice 2a tests script every op: all library ops go to the host.
                 host_ops: op::LIBRARY,
                 fake: Box::default(),
@@ -2988,7 +3434,7 @@ mod tests {
                 squad_lost: 0,
                 last_killer: 0x40,
                 posture: std::ptr::null(),
-                window: std::ptr::null(),
+                window: self.window.as_ptr(),
                 attack_sound: std::ptr::null(),
                 diff_mod: std::ptr::null(),
                 key_ctrl: 0,
@@ -4059,6 +4505,857 @@ mod tests {
         assert_eq!(shot(&mut e, 104), 0);
     }
 
+    /// Insert #15215: the relentless lock needs merc 0's own Sight line to soldier 40. Puts merc 0 (standing, its
+    /// pixel point on tile `me_px`) and 40 (on tile `t`) on the map and scripts the test host's Direction and Tile
+    /// distance answers; returns the facing that turns merc 0 away (sight range 0: `blind`).
+    fn sight_to_40(e: &mut Env, me_px: i32, t: i32) -> u8 {
+        use super::search::{px, py};
+        e.set16(0, 0x116, px(me_px) as u16);
+        e.set16(0, 0x118, py(me_px) as u16);
+        e.set16(40, 0x116, px(t) as u16);
+        e.set16(40, 0x118, py(t) as u16);
+        e.set16(0, 0x1E8, 4);
+        let d = super::update::direction(px(me_px) + 2, py(me_px) + 4, px(t) + 2, py(t) + 4);
+        e.fake.ret.insert(op::DIRECTION, d as u32);
+        let me = i16::from_le_bytes([e.soldiers[f::TILE], e.soldiers[f::TILE + 1]]) as i32;
+        e.fake.ret.insert(op::TILE_DIST, tile_distance(me, t) as u32);
+        ((d + 3) % 8 + 1) as u8
+    }
+    fn blind(e: &mut Env, away: u8, on: bool) {
+        e.set(0, 0x112 + 40, (!on) as u8); // old sight flag 0: the range table by facing
+        e.set(0, 0x1A1, if on { away } else { 0 });
+    }
+
+    /// Mod merc_perks (Insert #14316 slice 1): a relentless merc (slot 0) locked on soldier 40 pays ShotAP - 1 (at
+    /// least 1) at 40's tile; another tile, the mod off, a lost sight or a non-relentless merc pay the retail cost.
+    #[test]
+    fn relentless_shot_cut() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        fighter(&mut e, 40);
+        e.host_ops = 0;
+        e.set16(40, f::TILE, 103);
+        e.set(0, 0, 5); // gun item 5
+        e.set(0, 1, 6); // rounds
+        e.set(0, 2, 90); // condition
+        e.set(0, 0x19C, 3); // relentless
+        e.set(0, 0x1D5, 1);
+        e.set16(0, 0xD0, 103);
+        e.set(0, 0x112 + 40, 1); // sees 40
+        e.set(40, 0x9C, 1); // the map draws 40 (Insert #15167)
+        e.weapons[5 * 6 + 3] = 2; // a dear gun: retail cost well above 1
+        let away = sight_to_40(&mut e, 100, 103);
+        crate::ai::perk_target_set(0, Some(40));
+        let shot = |e: &mut Env, t: i32| e.run(|w, h| crate::ai::attack::ja1_shot_ap(w, h, 0, t));
+        crate::perks::merc_perks_set(false);
+        let (r103, r104) = (shot(&mut e, 103), shot(&mut e, 104));
+        assert!(r103 > 1, "retail cost {r103}");
+        crate::perks::merc_perks_set(true);
+        let (m103, m104) = (shot(&mut e, 103), shot(&mut e, 104));
+        blind(&mut e, away, true);
+        let blind_ap = shot(&mut e, 103);
+        blind(&mut e, away, false);
+        e.set(0, 0x19C, 0);
+        let plain = shot(&mut e, 103);
+        crate::perks::merc_perks_set(false);
+        crate::ai::perk_target_set(0, None);
+        assert_eq!(m103, r103 - 1);
+        assert_eq!(m104, r104);
+        assert_eq!(blind_ap, r103);
+        assert_eq!(plain, r103);
+        assert_eq!(crate::perks::relentless_shot_ap(1, 3, Some(5), 5), 1, "at least 1");
+    }
+
+    /// Insert #14891: a relentless merc (slot 0, profile 20, level 3) locked on soldier 40: the chance at 40's tile
+    /// gets + 0 / + 5 / + 10 at Rank I / II / III (start level 3 / 2 / 1); another tile, a lost sight or the mod off: none.
+    #[test]
+    fn relentless_hit_by_rank() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        fighter(&mut e, 40);
+        e.host_ops = 0;
+        e.set16(40, f::TILE, 103);
+        e.set(0, 0, 5);
+        e.set(0, 1, 6);
+        e.set(0, 2, 90);
+        e.set(0, 0x179, 20);
+        e.set(0, 0x192, 3);
+        e.set(0, 0x191, 40); // marksmanship: room under 99
+        e.set(0, 0x19C, 3);
+        e.set(0, 0x1D5, 1);
+        e.set16(0, 0xD0, 103);
+        e.set(0, 0x112 + 40, 1);
+        e.set(40, 0x9C, 1); // the map draws 40 (Insert #15167)
+        e.weapons[5 * 6 + 3] = 2;
+        // the shooter stands one tile left of tile 103 (world x / y +0x116 / +0x118): a short shot
+        e.set16(0, 0x116, (super::search::px(103) - 16) as u16);
+        e.set16(0, 0x118, super::search::py(103) as u16);
+        let away = sight_to_40(&mut e, 102, 103);
+        crate::ai::perk_target_set(0, Some(40));
+        let ch = |e: &mut Env, t: i32| e.run(|w, h| crate::ai::aim::ja1_chance_to_hit(w, h, 0, t, 0));
+        crate::perks::merc_perks_set(true);
+        let mut at = vec![];
+        let mut other = vec![];
+        for start in [3u8, 2, 1] {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[20 * 0x5A + 0x44] = start;
+            crate::perks::start_levels_set(&edt);
+            at.push(ch(&mut e, 103));
+            other.push(ch(&mut e, 104));
+        }
+        blind(&mut e, away, true);
+        let blind_ch = ch(&mut e, 103);
+        blind(&mut e, away, false);
+        crate::perks::merc_perks_set(false);
+        let off = ch(&mut e, 103);
+        crate::perks::start_levels_set(&[]);
+        crate::ai::perk_target_set(0, None);
+        assert!(at[0] < 85, "room for the bonus: {at:?}");
+        assert_eq!(at, vec![at[0], at[0] + 5, at[0] + 10], "Rank I / II / III at the locked target");
+        assert!(other.iter().all(|&c| c == other[0]), "another tile: no bonus {other:?}");
+        assert_eq!(blind_ch, at[0], "lock lost: no bonus");
+        assert_eq!(off, at[0], "mod off");
+    }
+
+    /// Mod `cover` (Insert #15182): one Sight line from merc 0 on tile `me` to soldier 40 on tile `vt` (range 14 =
+    /// the facing range), with soldier 40 crouched (anim 5) or standing (anim 4), a brush tile
+    /// (object 0x30) at `brush`, camo (3 days, ground 1) and the old flag F.
+    fn cover_look_at(me: i32, vt: i32, crouch: bool, brush: Option<i32>, camo: bool, flag: i32, on: bool) -> i32 {
+        use super::search::{px, py};
+        let mut e = floor(0, me as u16);
+        e.set16(40, f::TILE, vt as u16);
+        e.set16(40, 0x1E8, if crouch { 5 } else { 4 });
+        if camo {
+            e.set(40, 0x1B1, 3);
+            e.set(40, 0x1B3, 1);
+        }
+        if let Some(b) = brush {
+            e.tiles[b as usize * 8 + 1] = 0x30;
+        }
+        let (x, y, tx, ty) = (px(me) + 2, py(me) + 4, px(vt) + 2, py(vt) + 4);
+        e.fake.ret.insert(op::DIRECTION, super::update::direction(x, y, tx, ty) as u32);
+        super::sight::cover_set(on);
+        let r = e.run(|w, h| run(w, h, 0, 0, |a| a.sight_line(&[0, x, y, vt, tx, ty, flag, 14, 40])));
+        super::sight::cover_set(false);
+        r
+    }
+    /// Mod `cover` (Insert #15182 tests 1-3): Sight lines from merc 0 on tile 1130 to a crouched soldier 40 at every
+    /// (row, column) offset up to 14 tiles, with a brush tile on one of 40's neighbours (or its own tile). The 1.13b
+    /// brush core already blocks a line through a brush centre past 2-3 tiles (Tile opacity), so the cover cut
+    /// shows where the line grazes the brush tile near the end of the range. Rules: the mod only removes sight
+    /// (never adds it); standing, F != 0 and a brush tile near the looker only = the 1.13b result; camo + cover
+    /// cuts further than camo alone. One fixed case: offset (10, 12) with the brush left of 40.
+    #[test]
+    fn cover_cuts_crouched_sight() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let me = 1130;
+        let (mut cut, mut camo_cut) = (0, 0);
+        for dr in -14i32..=14 {
+            for dc in 0i32..=14 {
+                let vt = me + dr * 56 + dc;
+                if vt == me {
+                    continue;
+                }
+                for (nr, nc) in [(-1i32, -1i32), (-1, 0), (0, -1), (1, -1), (1, 0), (-1, 1), (0, 0)] {
+                    let b = Some(vt + nr * 56 + nc);
+                    let look = |crouch: bool, b: Option<i32>, camo: bool, flag: i32, on: bool| {
+                        cover_look_at(me, vt, crouch, b, camo, flag, on)
+                    };
+                    let (off, on) = (look(true, b, false, 0, false), look(true, b, false, 0, true));
+                    assert!(on <= off, "({dr}, {dc}) brush ({nr}, {nc}): cover adds sight");
+                    cut += (off == 1 && on == 0) as i32;
+                    assert_eq!(look(false, b, false, 0, true), look(false, b, false, 0, false), "({dr}, {dc}) standing");
+                    assert_eq!(look(true, b, false, 1, true), look(true, b, false, 1, false), "({dr}, {dc}) F = 1");
+                    let (c_off, c_on) = (look(true, b, true, 0, false), look(true, b, true, 0, true));
+                    assert!(c_on <= c_off && c_off <= off);
+                    camo_cut += (c_off == 1 && c_on == 0) as i32;
+                }
+                // a brush tile next to the looker only (the first tile of the line): no cover
+                let first = if dc > dr.abs() { me + 1 } else if dr > 0 { me + 56 } else { me - 56 };
+                if !super::sight::next_to(first, vt) {
+                    let b = Some(first);
+                    assert_eq!(cover_look_at(me, vt, true, b, false, 0, true), cover_look_at(me, vt, true, b, false, 0, false),
+                               "({dr}, {dc}) brush near the looker");
+                }
+            }
+        }
+        assert!(cut >= 30 && camo_cut >= 10, "cover cut {cut} lines, camo + cover {camo_cut}");
+        let vt = me + 10 * 56 + 12;
+        let fixed = |on| cover_look_at(me, vt, true, Some(vt - 1), false, 0, on);
+        assert_eq!((fixed(false), fixed(true)), (1, 0), "offset (10, 12), brush left of 40");
+        assert_eq!(cover_look_at(me, vt, false, Some(vt - 1), false, 0, true), 1, "standing there: seen");
+    }
+
+    /// Insert #15215 (the maintainer 2026-11-30): the X10 relentless lock of merc 0 on soldier 40 holds only while merc 0 sees
+    /// 40 with his OWN Sight line (the merc sighting arguments), not while a friend does. Merc 0 on tile 1130 with an
+    /// old sight flag 1 (+0x13A = +0x112 + 40) and soldier 40 drawn on the map (+0x9C = 1, a friend sees him).
+    /// Checked by the move gate (`relentless_locked`, DAY 8) and the hands (`perk_hands_locked`).
+    #[test]
+    fn relentless_lock_needs_own_sight_line() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 1130);
+        fighter(&mut e, 0);
+        fighter(&mut e, 40);
+        e.host_ops = 1 << op::FIRE_LINE | 1 << op::MERC_MESSAGE; // scripted: fire_line 0 = no line of fire
+        // The test host scripts Direction (6) and Tile distance (7): answer them as the game does for merc 0 on 1130.
+        let at = |e: &mut Env, k: usize, t: i32| {
+            e.set16(k, f::TILE, t as u16);
+            e.set16(k, 0x116, super::search::px(t) as u16);
+            e.set16(k, 0x118, super::search::py(t) as u16);
+            if k == 40 {
+                let (a, b) = ((super::search::px(1130), super::search::py(1130)), (super::search::px(t), super::search::py(t)));
+                e.fake.ret.insert(op::DIRECTION, super::update::direction(a.0 + 2, a.1 + 4, b.0 + 2, b.1 + 4) as u32);
+                e.fake.ret.insert(op::TILE_DIST, tile_distance(1130, t) as u32);
+            }
+        };
+        at(&mut e, 0, 1130);
+        at(&mut e, 40, 1135);
+        e.set16(0, 0x1E8, 4); // a standing animation (Sight check step 1: code 4+)
+        (e.soldiers[0], e.soldiers[1], e.soldiers[2]) = (5, 6, 90); // pistol, 6 rounds, condition 90
+        e.set(0, 0x19C, 3); // relentless
+        e.set(0, 0x1D5, 1);
+        e.set16(0, 0xD0, 1135);
+        e.set(0, 0x112 + 40, 1); // own sight byte 1 (stays 1 after the target leaves)
+        e.set(40, 0x9C, 1); // a friend sees him
+        crate::ai::perk_target_set(0, Some(40));
+        crate::perks::merc_perks_set(true);
+        let lock = |e: &mut Env| {
+            let mv = e.run(|w, h| run(w, h, 0, false, |a| a.relentless_locked()));
+            let hands = crate::ai::perk_hands_locked(&e.soldiers, 0);
+            assert_eq!(mv, hands, "move gate and hands agree");
+            mv
+        };
+        let open = lock(&mut e);
+        // (a) a wall tile between them (window table 0x63 in every direction): no lock, though +0x112 and +0x9C say 1.
+        e.tiles[1132 * 8 + 1] = 0x40;
+        e.window[8 * 0x40..8 * 0x40 + 8].fill(0x63);
+        let wall = lock(&mut e);
+        e.tiles[1132 * 8 + 1] = 0;
+        // (b) open ground beyond his range (old flag 1: 14 tiles), a friend sees him: no lock.
+        at(&mut e, 40, 1150);
+        let far = lock(&mut e);
+        // (c) back in his own view: lock again.
+        at(&mut e, 40, 1135);
+        let back = lock(&mut e);
+        // (d) the #15167 part 1 case: out of everyone's view (beyond range, +0x9C 0): no lock.
+        at(&mut e, 40, 1150);
+        e.set(40, 0x9C, 0);
+        let gone = lock(&mut e);
+        let n0 = super::sightings::PERK_SIGHT_LINES.load(std::sync::atomic::Ordering::Relaxed);
+        crate::ai::perk_sight_refresh(std::ptr::null_mut(), std::ptr::null()); // no world: no lock, no panic
+        let none = crate::ai::perk_sees(0);
+        crate::perks::merc_perks_set(false);
+        at(&mut e, 40, 1135);
+        e.set(40, 0x9C, 1);
+        let off = crate::ai::perk_hands_locked(&e.soldiers, 0);
+        crate::ai::perk_target_set(0, None);
+        crate::ai::perk_sees_set(0, false);
+        assert!(open, "in the open, in range: lock");
+        assert!(!wall, "(a) behind a wall, a friend sees him: no lock");
+        assert!(!far, "(b) beyond his own range: no lock");
+        assert!(back, "(c) back in his own view: lock");
+        assert!(!gone, "(d) out of everyone's view: no lock");
+        assert!(!none && n0 > 0);
+        assert!(!off, "mod off: no hand lock");
+    }
+
+    /// Mod merc_perks (Insert #14316 slice 2): Speck's nervous alone. Slot 0 nervous (+0x19C = 4), merc 1 more than 5
+    /// tiles away: max AP + 2 and the fatigue of an AP spend x 3 / 2; merc 1 within 5 tiles, the mod off or another
+    /// trait: the retail values.
+    #[test]
+    fn nervous_alone_ap_and_tire() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        fighter(&mut e, 1);
+        e.host_ops = 0;
+        e.set(0, 0x19C, 4);
+        e.set16(1, f::TILE, 100 + 56 * 10); // 10 rows away: alone
+        let max = |e: &mut Env| e.run(|w, h| crate::ai::turns::ja1_max_ap(w, h, 0));
+        let tire = |e: &mut Env| {
+            e.set16(0, 0x10C, 0);
+            e.run(|w, h| crate::ai::turns::ja1_spend_ap(w, h, 0, 0, 40));
+            e.get16(0, 0x10C) as i32
+        };
+        crate::perks::merc_perks_set(false);
+        crate::perks::alone_set(&[2; 8]);
+        let (m_off, t_off) = (max(&mut e), tire(&mut e));
+        crate::perks::merc_perks_set(true);
+        let (m_on, t_on) = (max(&mut e), tire(&mut e));
+        crate::perks::alone_set(&[1; 8]);
+        let (m_one, t_one) = (max(&mut e), tire(&mut e));
+        crate::perks::alone_set(&[2; 8]);
+        e.set16(1, f::TILE, 103); // 3 tiles: company
+        let (m_near, t_near) = (max(&mut e), tire(&mut e));
+        assert_eq!(crate::perks::alone_turns(0), 0, "his own spend in company resets the count");
+        crate::perks::alone_set(&[2; 8]);
+        e.set16(1, f::TILE, 100 + 56 * 10);
+        e.set(1, f::HP, 10); // dying: no company (fixed_perks count)
+        let m_dying = max(&mut e);
+        e.set(1, f::HP, 50);
+        e.set(0, 0x19C, 0);
+        let m_plain = max(&mut e);
+        crate::perks::merc_perks_set(false);
+        crate::perks::alone_set(&[]);
+        assert!(t_off > 0, "no fatigue from the spend");
+        assert_eq!((m_one, t_one), (m_off, t_off), "Insert #14657: 1 turn alone = no bonus");
+        assert_eq!(m_on, m_off + 2);
+        assert_eq!(t_on, t_off * 3 / 2);
+        assert_eq!((m_near, t_near), (m_off, t_off));
+        assert_eq!(m_dying, m_off + 2);
+        assert_eq!(m_plain, m_off);
+    }
+
+    /// Insert #14891: Speck (profile 35, level 3) at Rank II (start level 2): Steady Alone = + 2 max AP with an alone
+    /// count of 0 and the plain tire; in company none. Rank I (start 3) with count 0: no bonus (the Insert #14657 rule).
+    #[test]
+    fn steady_alone_by_rank() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        fighter(&mut e, 1);
+        e.host_ops = 0;
+        e.set(0, 0x19C, 4);
+        e.set(0, 0x179, 35);
+        e.set(0, 0x192, 3);
+        e.set16(1, f::TILE, 100 + 56 * 10); // 10 rows away: alone
+        let max = |e: &mut Env| e.run(|w, h| crate::ai::turns::ja1_max_ap(w, h, 0));
+        let tire = |e: &mut Env| {
+            e.set16(0, 0x10C, 0);
+            e.run(|w, h| crate::ai::turns::ja1_spend_ap(w, h, 0, 0, 40));
+            e.get16(0, 0x10C) as i32
+        };
+        let start = |k: u8| {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[35 * 0x5A + 0x44] = k;
+            crate::perks::start_levels_set(&edt);
+        };
+        crate::perks::merc_perks_set(false);
+        crate::perks::alone_set(&[0; 8]);
+        let (m_off, t_off) = (max(&mut e), tire(&mut e));
+        crate::perks::merc_perks_set(true);
+        start(3);
+        crate::perks::alone_set(&[0; 8]);
+        let (m_r1, t_r1) = (max(&mut e), tire(&mut e));
+        start(2);
+        crate::perks::alone_set(&[0; 8]);
+        let (m_r2, t_r2) = (max(&mut e), tire(&mut e));
+        crate::perks::alone_set(&[2; 8]);
+        let t_r2_two = tire(&mut e);
+        e.set16(1, f::TILE, 103); // 3 tiles: company
+        let m_near = max(&mut e);
+        crate::perks::start_levels_set(&[]);
+        crate::perks::merc_perks_set(false);
+        crate::perks::alone_set(&[]);
+        assert!(t_off > 0);
+        assert_eq!((m_r1, t_r1), (m_off, t_off), "Rank I, count 0: no bonus");
+        assert_eq!((m_r2, t_r2), (m_off + crate::perks::ALONE_AP, t_off), "Rank II: + AP at once, plain tire");
+        assert_eq!(t_r2_two, t_off, "Rank II after 2 turns: still the plain tire");
+        assert_eq!(m_near, m_off, "Rank II in company: none");
+        assert_eq!((crate::perks::rank_label("Nervous Alone", 2), crate::perks::rank_label("Nervous Alone", 1)),
+                   ("Steady Alone".into(), "Nervous Alone".into()));
+    }
+
+    /// Insert #14891: Speck's Steady Hands (profile 35, level 3, start 1 = Rank III): a failed lock pick at a door
+    /// and at the mission safe rolls as before but never wears his kit; Rank I wears it (door and safe checked).
+    #[test]
+    fn steady_hands_kit_wear() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut got = vec![];
+        for start in [3u8, 1] {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[35 * 0x5A + 0x44] = start;
+            crate::perks::start_levels_set(&edt);
+            crate::perks::merc_perks_set(true);
+            let mut e = floor(0, 100);
+            fighter(&mut e, 0);
+            e.host_ops = 0;
+            e.set(0, 0, 0x4C);
+            e.set(0, 2, 50);
+            e.set(0, 0x179, 35);
+            e.set(0, 0x19C, 4);
+            e.set(0, 0x192, 3);
+            for o in [0x18C, 0x18D, 0x190] {
+                e.set(0, o, 0);
+            }
+            // The door table is World.sectors (rows of 0xB1 bytes, pairs tile / value), not the Env's sector state.
+            let mut doors = vec![0u8; 60 * 0xB1];
+            doors[0..4].copy_from_slice(&[103, 0, 50, 0]);
+            e.fake.rnd = vec![10];
+            e.run(|w, h| {
+                unsafe {
+                    (*w).sectors = doors.as_mut_ptr();
+                    (*w).cur_sector = 0;
+                }
+                crate::ai::doors::ja1_door_fx(w, h, 0, 103, 0)
+            });
+            let door = e.get(0, 2);
+            let rolls = e.fake.log.iter().filter(|(o, _)| *o == 0).count();
+            e.set(0, 2, 50);
+            e.fake.rnd = vec![2];
+            e.run(|w, h| crate::ai::usetile::ja1_use_special(w, h, 0));
+            got.push((door, rolls, e.get(0, 2)));
+            crate::perks::merc_perks_set(false);
+        }
+        crate::perks::start_levels_set(&[]);
+        assert_eq!(got.iter().map(|g| g.2).collect::<Vec<_>>(), vec![47, 50], "safe: Rank I wears the kit, Rank III does not");
+        assert_eq!(got.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(), vec![(49, 1), (50, 1)],
+                   "door: Rank I wears the kit, Rank III does not; the Random call stays at both ranks");
+    }
+
+    /// Insert #15515 part 6: Jimmy's In and Out (profile 5, start level 2). Stats mech 92, dex 73, wisdom 0, kit at 100:
+    /// door lock 50 -> 1.13b skill 0 x .. + level x 5 fails, his skill 92 x 73 / 100 + 10 = 77 opens it (every rank).
+    /// A failed pick (lock 90) never wears his kit with the mod on (the Random call stays); mod off wears it. Mission
+    /// safe (need 80, difficulty 0): Rank II (level 3) 67 + 15 = 82 opens it, Rank I keeps the 1.13b skill (fails).
+    #[test]
+    fn in_out_lock_pick() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut edt = vec![0u8; 64 * 0x5A];
+        edt[5 * 0x5A + 0x44] = 2;
+        crate::perks::start_levels_set(&edt);
+        let run_c = |on: bool, lv: u8, lock: u8, roll: i32, safe: bool, cond: u8| {
+            crate::perks::merc_perks_set(on);
+            let mut e = floor(0, 100);
+            fighter(&mut e, 0);
+            e.host_ops = 0;
+            e.set(0, 0, 0x4C);
+            e.set(0, 2, cond);
+            e.set(0, 0x179, 5);
+            e.set(0, 0x192, lv);
+            e.set(0, 0x18D, 0);
+            e.set(0, 0x190, 92);
+            e.set(0, 0x18C, 73);
+            let mut doors = vec![0u8; 60 * 0xB1];
+            doors[0..4].copy_from_slice(&[103, 0, lock, 0]);
+            e.fake.rnd = vec![roll];
+            let mut opened = 0;
+            e.run(|w, h| {
+                unsafe {
+                    (*w).sectors = doors.as_mut_ptr();
+                    (*w).cur_sector = 0;
+                    (*w).difficulty = 0;
+                    (*w).safe_opened = 0;
+                }
+                if safe {
+                    crate::ai::usetile::ja1_use_special(w, h, 0);
+                    opened = unsafe { (*w).safe_opened } as i32;
+                } else {
+                    crate::ai::doors::ja1_door_fx(w, h, 0, 103, 0);
+                }
+            });
+            if !safe {
+                opened = e.fake.log.iter().any(|(o, a)| *o == op::DOOR_ANIM && a.get(1) == Some(&10)) as i32;
+            }
+            let rolls = e.fake.log.iter().filter(|(o, _)| *o == 0).count();
+            crate::perks::merc_perks_set(false);
+            (opened, e.get(0, 2), rolls)
+        };
+        let run = |on, lv, lock, roll, safe| run_c(on, lv, lock, roll, safe, 100);
+        assert_eq!(run(true, 2, 50, 0, false).0, 1, "Jimmy opens lock 50");
+        assert_eq!(run(false, 2, 50, 0, false).0, 0, "mod off: 1.13b skill 10 fails");
+        assert_eq!(run(true, 2, 90, 10, false), (0, 100, 1), "failed pick: kit kept, the roll stays");
+        assert_eq!(run(false, 2, 90, 10, false), (0, 99, 1), "mod off: the kit wears");
+        assert_eq!(run(true, 3, 0, 2, true).0, 1, "Rank II opens the safe");
+        // The edge: kit at 98: 82 x 98 / 100 = 80 = need (opens), at 97: 79 (fails).
+        assert_eq!((run_c(true, 3, 0, 2, true, 98).0, run_c(true, 3, 0, 2, true, 97).0), (1, 0), "safe edge");
+        assert_eq!(run(true, 2, 0, 2, true), (0, 100, 1), "Rank I: 1.13b safe skill fails, kit kept");
+        assert_eq!(run(false, 3, 0, 2, true), (0, 97, 1), "mod off: safe fails, kit wears");
+        // AP back (Insert #15515 part 6 rest): a picked door gives max AP / 2 back once a day; a fail or the mod off
+        // gives none. Returns (AP left after, max AP before, buff turns).
+        let pick = |on: bool, lock: u8, tile: i32, ap: u8| {
+            crate::perks::merc_perks_set(on);
+            let mut e = floor(0, 100);
+            fighter(&mut e, 0);
+            e.host_ops = 0;
+            e.set(0, 0, 0x4C);
+            e.set(0, 2, 100);
+            e.set(0, 0x179, 5);
+            e.set(0, 0x192, 2);
+            e.set(0, 0x190, 92);
+            e.set(0, 0x18C, 73);
+            e.set(0, 0x1A5, ap);
+            let mut doors = vec![0u8; 60 * 0xB1];
+            doors[0..8].copy_from_slice(&[103, 0, lock, 0, 104, 0, lock, 0]);
+            e.fake.rnd = vec![99];
+            let mut max = 0;
+            e.run(|w, h| {
+                unsafe {
+                    (*w).sectors = doors.as_mut_ptr();
+                    (*w).cur_sector = 0;
+                }
+                max = crate::ai::turns::ja1_max_ap(w, h, 0);
+                crate::ai::doors::ja1_door_fx(w, h, 0, tile, 0);
+            });
+            crate::perks::merc_perks_set(false);
+            (e.get(0, 0x1A5), max, crate::perks::in_out_turns())
+        };
+        crate::perks::in_out_morning();
+        let (a, m, t) = pick(true, 50, 103, 2);
+        assert!(m >= 8 && t == 2, "max {m} turns {t}");
+        assert_eq!(a as i32, (2 + m / 2).min(m), "AP back on a picked lock");
+        assert_eq!(pick(true, 50, 103, 2).0, 2, "same door again: no AP back");
+        assert_eq!(pick(true, 90, 104, 2).0, 2, "failed pick: no AP back");
+        let (a2, m2, _) = pick(true, 50, 104, 2);
+        assert_eq!((a2 as i32, m2), ((2 + m2 / 2).min(m2), m + 3), "the other door gives it (max with the buff)");
+        crate::perks::in_out_morning();
+        assert_eq!(pick(false, 50, 103, 2), (2, m, 0), "mod off: 1.13b fails, no AP back");
+        crate::perks::in_out_morning();
+        crate::perks::start_levels_set(&[]);
+    }
+
+    /// Insert #14893 part 2 item 4: Wink's balls swap at the morning level step. Wink (profile 7, start level 1) at
+    /// level 1 with level progress 1000 (-> level 2) / 3000 (-> level 3): a baseball in hand 0 and pocket 7 becomes
+    /// worn / spiked, a worn ball in hand 1 stays / becomes spiked, the condition stays; a ball in place 3 and another
+    /// merc's ball stay; mod off: no swap.
+    #[test]
+    fn wink_ball_swap_at_level_up() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut edt = vec![0u8; 64 * 0x5A];
+        edt[crate::perks::WINK as usize * 0x5A + 0x44] = 1;
+        crate::perks::start_levels_set(&edt);
+        let (b, w) = (crate::perks::BALL, crate::perks::WORN_BALL);
+        let run = |prog: i16, prof: u8, on: bool| {
+            crate::perks::merc_perks_set(on);
+            let mut e = floor(0, 100);
+            fighter(&mut e, 0);
+            e.host_ops = 0;
+            for (o, v) in [(0x179, prof), (0x192, 1), (0, b), (2, 77), (12, w), (36, b), (84, b), (0x48, 0x35)] {
+                e.set(0, o, v);
+            }
+            let mut progress = vec![0u8; 8 * 0x12];
+            progress[16..18].copy_from_slice(&prog.to_le_bytes());
+            e.run(|wp, h| {
+                unsafe { (*wp).stat_progress = progress.as_mut_ptr() };
+                crate::ai::stats::ja1_stat_changes(wp, h)
+            });
+            crate::perks::merc_perks_set(false);
+            (e.get(0, 0x192), [0, 12, 36, 84].map(|o| e.get(0, o)), e.get(0, 2))
+        };
+        let (r2, r3, other, off) = (run(1000, 7, true), run(3000, 7, true), run(3000, 28, true), run(3000, 7, false));
+        crate::perks::start_levels_set(&[]);
+        let s = crate::perks::SPIKED_BALL;
+        assert_eq!(r2, (2, [w, w, b, w], 77), "Rank II: baseball -> worn (hands, pockets), place 3 stays");
+        assert_eq!(r3, (3, [s, s, b, s], 77), "Rank III: baseball / worn -> spiked");
+        assert_eq!((other.1, off.1), ([b, w, b, b], [b, w, b, b]), "another merc / mod off: no swap");
+        assert_eq!((other.0, off.0), (3, 3));
+    }
+
+    /// Insert #14893 part 1: Kaboom's Blast Proof by rank on mustard gas (kind 8, ring 0, Random 0: stun 4000, damage
+    /// 15). Kaboom (profile 50, start level 1) at level 1 / 2 / 3 and another merc at level 3, mod on, and Kaboom at
+    /// level 3 mod off: Rank I and the others = 1.13b; Rank II = half the health and breath loss; Rank III = no change
+    /// at all to his record (health, breath, gassed +0x1C1, underFire +0x1C4) and no host call.
+    #[test]
+    fn kaboom_gas_by_rank() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut edt = vec![0u8; 64 * 0x5A];
+        edt[crate::perks::KABOOM as usize * 0x5A + 0x44] = 1;
+        crate::perks::start_levels_set(&edt);
+        let run = |prof: u8, lvl: u8, on: bool| {
+            crate::perks::merc_perks_set(on);
+            let mut e = floor(0, 300);
+            fighter(&mut e, 0);
+            e.host_ops = 0;
+            e.set(0, 0x179, prof);
+            e.set(0, 0x192, lvl);
+            e.set(0, f::HP, 60);
+            e.set(0, f::HP_MAX, 60);
+            e.tiles[300 * 8 + 5] = 0;
+            e.fake.rnd = vec![0; 16];
+            let before = e.soldiers[..REC].to_vec();
+            e.run(|w, h| crate::ai::blast::ja1_blast_tile(w, h, 300, 300, 0, 8));
+            let calls = e.fake.log.iter().filter(|(o, _)| *o != 0).count();
+            let fat = e.get16(0, 0x10C) as i32;
+            crate::perks::merc_perks_set(false);
+            (60 - e.get(0, f::HP) as i32, fat, e.get(0, 0x1C1), e.get(0, 0x1C4), e.soldiers[..REC] == before[..], calls)
+        };
+        let off = run(crate::perks::KABOOM, 3, false);
+        let (r1, r2, r3, other) = (run(crate::perks::KABOOM, 1, true), run(crate::perks::KABOOM, 2, true),
+                                   run(crate::perks::KABOOM, 3, true), run(28, 3, true));
+        crate::perks::start_levels_set(&[]);
+        assert!(off.0 > 0 && off.1 > 0 && off.2 == 1 && off.3 == 1 && !off.4, "1.13b: the gas hurts and tires {off:?}");
+        assert_eq!((r1, other), (off, off), "Rank I and another merc: 1.13b");
+        assert_eq!((r2.0, r2.1), (off.0 / 2, off.1 / 2), "Rank II: half the gas damage and stun ({r2:?} vs {off:?})");
+        assert_eq!((r3.0, r3.1, r3.2, r3.3, r3.4, r3.5), (0, 0, 0, 0, true, 0), "Rank III: gas does nothing");
+    }
+
+    /// Insert #14891 TEST PASS: Speck's Steady Hands repair. Profile 35 (personality 4), mech 80 / dex 80, level 3,
+    /// kit 0x4B at 100: repair points = 96 (1.13b) -> 144 at Rank III; two items at condition 10 take the points.
+    /// Rank I (start level 3), Rank II (start 2), mod off and a non-nervous merc at Rank III all repair 96.
+    #[test]
+    fn steady_hands_repair() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let run = |start: u8, pers: u8, on: bool| {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[35 * 0x5A + 0x44] = start;
+            crate::perks::start_levels_set(&edt);
+            crate::perks::merc_perks_set(on);
+            let mut e = floor(0, 100);
+            fighter(&mut e, 0);
+            e.host_ops = 0;
+            e.items[0x10 * 12 + 9] = 1;
+            for (o, v) in [(0x17E, 5u8), (0x183, 50), (0x184, 50), (0x18C, 80), (0x190, 80), (0x192, 3), (0x179, 35),
+                           (0x19C, pers), (0, 0x4B), (2, 100), (12, 0x10), (13, 1), (14, 10), (84, 0x10), (85, 1),
+                           (86, 10)] {
+                e.set(0, o, v);
+            }
+            e.fake.rnd = vec![99];
+            e.run(|w, h| crate::ai::duties::ja1_morning_duties(w, h));
+            let got = e.get(0, 14) as i32 + e.get(0, 86) as i32 - 20;
+            crate::perks::merc_perks_set(false);
+            crate::perks::start_levels_set(&[]);
+            got
+        };
+        let off = run(1, 4, false);
+        assert_eq!(off, 96, "1.13b repair points");
+        assert_eq!(run(1, 4, true), 96 * crate::perks::HANDS_REPAIR.0 / crate::perks::HANDS_REPAIR.1, "Rank III x 3/2");
+        assert_eq!(run(2, 4, true), off, "Rank II: no repair bonus");
+        assert_eq!(run(3, 4, true), off, "Rank I: no repair bonus");
+        assert_eq!(run(1, 2, true), off, "not nervous: no repair bonus");
+    }
+
+    /// Insert #15515 part 4: Boss's Fix the Unfixable (Rank I first half). Boss (profile 3) mech 80 / dex 80, level 3,
+    /// kit 0x4B at 100: 96 points; his place 1 at condition 10 takes 90, the 6 left go to merc 2's place 1 (10 -> 16),
+    /// and his kit stays at 100. Mod off or another repair merc: merc 2's item stays at 10 and the kit wears (99).
+    #[test]
+    fn boss_team_repair() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let run = |prof: u8, on: bool| {
+            crate::perks::merc_perks_set(on);
+            let mut e = floor(0, 100);
+            fighter(&mut e, 0);
+            fighter(&mut e, 1);
+            e.host_ops = 0;
+            e.items[0x10 * 12 + 9] = 1;
+            for (o, v) in [(0x17E, 5u8), (0x183, 50), (0x184, 50), (0x18C, 80), (0x190, 80), (0x192, 3), (0x179, prof),
+                           (0, 0x4B), (2, 100), (12, 0x10), (13, 1), (14, 10)] {
+                e.set(0, o, v);
+            }
+            for (o, v) in [(0x17E, 0u8), (0x179, 16), (12, 0x10), (13, 1), (14, 10)] {
+                e.set(1, o, v);
+            }
+            e.fake.rnd = vec![0, 0];
+            e.run(|w, h| crate::ai::duties::ja1_morning_duties(w, h));
+            let got = (e.get(0, 14), e.get(1, 14), e.get(0, 2));
+            crate::perks::merc_perks_set(false);
+            got
+        };
+        assert_eq!(run(3, false), (100, 10, 99), "1.13b: own places only, the kit wears");
+        assert_eq!(run(3, true), (100, 16, 100), "Boss: the points left go to merc 2, no kit wear");
+        assert_eq!(run(2, true), (100, 10, 99), "another merc: 1.13b");
+        // merc 2 with health 0 (not in the team pass): his item stays.
+        crate::perks::merc_perks_set(true);
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        e.items[0x10 * 12 + 9] = 1;
+        for (o, v) in [(0x17E, 5u8), (0x183, 50), (0x18C, 80), (0x190, 80), (0x192, 3), (0x179, 3), (0, 0x4B), (2, 100),
+                       (12, 0x10), (13, 1), (14, 10)] {
+            e.set(0, o, v);
+        }
+        for (o, v) in [(0x183, 0u8), (12, 0x10), (13, 1), (14, 10)] {
+            e.set(1, o, v);
+        }
+        e.run(|w, h| crate::ai::duties::ja1_morning_duties(w, h));
+        crate::perks::merc_perks_set(false);
+        assert_eq!(e.get(1, 14), 10, "a dead record gets no repair");
+    }
+
+    /// Mod merc_perks (Insert #14657): the alone count. Two New turns with slot 0 nervous and alone: 0 -> 1 -> 2 and the
+    /// bonus only at 2; a friend in range at a turn end -> 0; a friend's step in range mid-turn (an AP spend) -> 0 and
+    /// the tire normal at once; the mod off -> the count never moves.
+    #[test]
+    fn nervous_alone_count() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        fighter(&mut e, 1);
+        e.host_ops = 0;
+        e.set(0, 0x19C, 4);
+        let far = 100 + 56 * 10;
+        e.set16(1, f::TILE, far);
+        let turn_end = |e: &mut Env| e.run(|w, h| crate::ai::turns::new_turn(w, h, 0) as i32);
+        let max = |e: &mut Env| e.run(|w, h| crate::ai::turns::ja1_max_ap(w, h, 0));
+        let spend1 = |e: &mut Env| e.run(|w, h| crate::ai::turns::ja1_spend_ap(w, h, 1, 0, 40));
+        crate::perks::alone_set(&[]);
+        crate::perks::merc_perks_set(false);
+        let m_off = max(&mut e);
+        turn_end(&mut e);
+        turn_end(&mut e);
+        assert_eq!(crate::perks::alone_turns(0), 0, "mod off: no count");
+        crate::perks::merc_perks_set(true);
+        turn_end(&mut e);
+        assert_eq!((crate::perks::alone_turns(0), max(&mut e)), (1, m_off));
+        turn_end(&mut e);
+        assert_eq!((crate::perks::alone_turns(0), max(&mut e)), (2, m_off + 2));
+        turn_end(&mut e);
+        assert_eq!(crate::perks::alone_turns(0), 2, "the count stops at 2");
+        spend1(&mut e);
+        assert_eq!(crate::perks::alone_turns(0), 2, "a far friend's spend keeps the count");
+        e.set16(1, f::TILE, 103);
+        assert_eq!(max(&mut e), m_off, "a friend in range: no bonus at once");
+        spend1(&mut e);
+        assert_eq!(crate::perks::alone_turns(0), 0, "a friend's step in range resets the count");
+        e.set16(1, f::TILE, far);
+        assert_eq!(max(&mut e), m_off, "alone again: the count starts over");
+        turn_end(&mut e);
+        e.set16(1, f::TILE, 103);
+        turn_end(&mut e);
+        assert_eq!(crate::perks::alone_turns(0), 0, "a friend in range at a turn end");
+        crate::perks::merc_perks_set(false);
+        crate::perks::alone_set(&[]);
+    }
+
+    /// Mod merc_perks (#76 Insert #14826): Lone Wolf's quieter steps at the Ai level (update.rs walk noise). Wolf in
+    /// slot 0 with merc 1 ten rows away: quiet; merc 1 two tiles away, the mod off or another profile: not quiet.
+    #[test]
+    fn lone_wolf_quiet_record() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        fighter(&mut e, 1);
+        e.host_ops = 0;
+        e.set(0, 0x179, crate::perks::WOLF);
+        e.set16(1, f::TILE, 100 + 56 * 10);
+        let quiet = |e: &mut Env| e.run(|w, h| Ai::new(w, h, 0).unwrap().lone_quiet());
+        crate::perks::merc_perks_set(false);
+        let off = quiet(&mut e);
+        crate::perks::merc_perks_set(true);
+        let alone = quiet(&mut e);
+        e.set16(1, f::TILE, 102);
+        let near = quiet(&mut e);
+        e.set16(1, f::TILE, 100 + 56 * 10);
+        e.set(0, 0x179, crate::perks::WOLF + 1);
+        let other = quiet(&mut e);
+        e.set(0, 0x179, crate::perks::LYNX);
+        let lynx = quiet(&mut e);
+        crate::perks::merc_perks_set(false);
+        assert_eq!((off, alone, near, other, lynx), (false, true, false, false, true));
+    }
+
+    /// Mod merc_perks (#76 Insert #14868): a native guide (personality 7, profile 60..63) pays the cut on rough ground
+    /// (brush 1600: 4 -> 3, swamp 3600: 8 -> 5), the full price on plain ground and walls; a profile-32 merc with 7,
+    /// another trait or the mod off: retail.
+    #[test]
+    fn native_guide_step_cost() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        e.set(0, 0x19C, 7);
+        e.set(0, 0x179, 61);
+        let mut codes = vec![0u8; TILES * 2];
+        for (t, c) in [(101usize, 1600u16), (102, 3600), (103, 1000), (104, 25500)] {
+            codes[2 * t..2 * t + 2].copy_from_slice(&c.to_le_bytes());
+        }
+        let cp = codes.as_mut_ptr();
+        let cost = |e: &mut Env| -> Vec<i32> {
+            e.run(|w, h| {
+                unsafe { (*w).move_codes = cp };
+                let a = Ai::new(w, h, 0).unwrap();
+                (101..=104).map(|t| a.step_cost(t, 0, 0, 0)).collect()
+            })
+        };
+        crate::perks::merc_perks_set(false);
+        let off = cost(&mut e);
+        crate::perks::merc_perks_set(true);
+        let guide = cost(&mut e);
+        e.set(0, 0x179, 32);
+        let hector = cost(&mut e);
+        e.set(0, 0x179, 61);
+        e.set(0, 0x19C, 0);
+        let plain = cost(&mut e);
+        crate::perks::merc_perks_set(false);
+        assert_eq!(off, [4, 8, 2, 100]);
+        assert_eq!(guide, [3, 5, 2, 100]);
+        assert_eq!((hector, plain), (off.clone(), off));
+    }
+
+    /// Mod merc_perks (Insert #14316 slice 3): Turtle's Bastion. Profile 48 at the floor of 8 max AP: no armour 8, a
+    /// worn helmet at condition 0 9, the c14280 full kit (body 60 + helmet 15 + vest 20 = 95 at condition 100) 17;
+    /// mod off or another profile: 8.
+    #[test]
+    fn bastion_max_ap() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        e.host_ops = 0;
+        for (o, v) in [(0x192, 1), (0x18B, 10), (0x18C, 10)] {
+            e.set(0, o, v); // weak: Max AP at the floor of 8
+        }
+        e.set(0, 0x179, 48);
+        let max = |e: &mut Env| e.run(|w, h| crate::ai::turns::ja1_max_ap(w, h, 0));
+        crate::perks::merc_perks_set(true);
+        let bare = max(&mut e);
+        e.set(0, 0x18, 0x26); // helmet, condition 0
+        let worn = max(&mut e);
+        for (o, t) in [(0x18, 0x26), (0x3C, 0x30), (0x48, 0x31)] {
+            e.set(0, o, t);
+            e.set(0, o + 2, 100);
+        }
+        let full = max(&mut e);
+        // Insert #14879: the basic kit (helmet 0x23 + Kevlar 0x2D at condition 100, armour 25) = 13 (old curve 11)
+        e.set(0, 0x48, 0);
+        for (o, t) in [(0x18, 0x23), (0x3C, 0x2D)] {
+            e.set(0, o, t);
+            e.set(0, o + 2, 100);
+        }
+        let basic = max(&mut e);
+        e.set(0, 0x179, 47);
+        let other = max(&mut e);
+        e.set(0, 0x179, 48);
+        crate::perks::merc_perks_set(false);
+        let off = max(&mut e);
+        assert_eq!((bare, worn, full, basic, other, off), (8, 9, 17, 13, 8, 8));
+    }
+
+    /// Mod merc_perks (Insert #14316 slice 4): Raffi's Knife Surgeon. Slot 0 profile 28 with a knife: the blow AP is
+    /// the retail ShotAP x 3 / 4 rounded up; MeleeChance takes agility x 3 + dexterity (agility 80, dexterity 20:
+    /// a higher chance). A gun, another profile or the mod off: retail.
+    #[test]
+    fn knife_surgeon_ap_and_chance() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        fighter(&mut e, 2);
+        e.host_ops = 0;
+        e.set(0, 0, 0x0F);
+        e.set(0, 2, 100);
+        e.set(0, 0x18B, 80); // agility
+        e.set(0, 0x18C, 20); // dexterity
+        e.set(0, 0x179, 28);
+        e.weapons[0x0F * 6] = 4;
+        e.weapons[0x0F * 6 + 3] = 7;
+        let ap = |e: &mut Env| e.run(|w, h| crate::ai::attack::ja1_shot_ap(w, h, 0, 103));
+        let ch = |e: &mut Env| e.run(|w, h| crate::ai::attack::ja1_melee_chance(w, h, 0, 2, 0));
+        crate::perks::merc_perks_set(false);
+        let (ap_off, ch_off) = (ap(&mut e), ch(&mut e));
+        crate::perks::merc_perks_set(true);
+        let (ap_on, ch_on) = (ap(&mut e), ch(&mut e));
+        e.set(0, 0x179, 27);
+        let (ap_other, ch_other) = (ap(&mut e), ch(&mut e));
+        crate::perks::merc_perks_set(false);
+        assert!(ap_off >= 4, "retail blow AP {ap_off}");
+        assert_eq!(ap_on, (ap_off * 3 + 3) / 4);
+        assert!(ch_on > ch_off, "chance {ch_on} vs {ch_off}");
+        assert_eq!((ap_other, ch_other), (ap_off, ch_off));
+        assert_eq!((crate::perks::knife_ap(6), crate::perks::knife_ap(7), crate::perks::knife_ap(1)), (5, 6, 1));
+        // Insert #14891: Rank II and III (level 3 over start 2 / 1) add KNIFE_HIT_RANK (+ 10) to the knife chance.
+        e.set(0, 0x179, 28);
+        e.set(0, 0x192, 3);
+        crate::perks::merc_perks_set(true);
+        let mut ranked = vec![];
+        for start in [3u8, 2, 1] {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[28 * 0x5A + 0x44] = start;
+            crate::perks::start_levels_set(&edt);
+            ranked.push(ch(&mut e));
+        }
+        crate::perks::start_levels_set(&[]);
+        crate::perks::merc_perks_set(false);
+        assert_eq!(ranked, vec![ch_on, (ch_on + 10).min(99), (ch_on + 10).min(99)], "Rank I / II / III");
+        assert!(ch_on < 90, "the chance leaves room for the bonus: {ch_on}");
+    }
+
     #[test]
     fn action_ap_runs_library_shot_ap() {
         let mut e = ap_env(0x92);
@@ -4103,4 +5400,11 @@ mod guard_world_tests {
         w.cur_sector = 80;
         assert_eq!(ai.sector_byte(tab.as_mut_ptr(), 9, 1), 0);
     }
+}
+
+/// TileStandable 0x23538 (ai.md "Tile standable"); the C entry is for ai_diff tile_standable (Insert #14709 part 1).
+/// SPEC GAP: a null world / host gives 0.
+#[no_mangle]
+pub extern "C" fn ja1_tile_standable(w: *mut Ja1World, h: *const Ja1Host, tile: i32) -> i32 {
+    Ai::new(w, h, 0).map_or(0, |a| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.tile_standable(tile))).unwrap_or(0))
 }

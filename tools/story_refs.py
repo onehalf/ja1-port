@@ -45,6 +45,7 @@ RESOLVED = {
     ("guide.rs", "s(w, 5 + x as i64)"): [("R", [5, 6, 8, 9, 12])],                          # TIPS e2, e3 = 0, 1, 3, 4, 7
     ("guide.rs", "s8(w, 5 + k)"): [("R", [5, 6, 7, 8, 9])],                                 # tip k = 0..4
     ("guide.rs", "s_put(w, 5 + k, 1)"): [("W", [5, 6, 7, 8, 9])],
+    ("main.rs", "w.story.get(0x27)"): [("R", [0x27])],                                      # #103 map desk price trend
 }
 # Lines that name the story block but do not access a byte (declarations, copies, pointers, comments).
 IGNORE = re.compile(r"^\s*(//|///|//!|\*)|story_finder|story_scene|story_day|story_find|story_step|story_hit|storyday|"

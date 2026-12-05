@@ -16,7 +16,7 @@ case-insensitively (the game upper-cases the name it looks for).
 
 Archive file names (CD, relative to its root) are `<CAT>\<speaker>`, where speaker is a profile id in decimal:
 AIM\0..59, DAY\0..63, PST\0..59, JAC\64, QST\64, BRE\65, SAN\66, NAT\NAT, NAMES\0..63. Jack's quotes numbered 80
-and above are in JAC\64B instead of JAC\64.
+and above are in JAC\64B instead of JAC\64 (PlayQuote 0x250C9: category 3 and quote >= 0x50 signed, strcat "b" 0x904C4).
 
 ## Sample formats
 

@@ -1,6 +1,6 @@
 screen	key	effect	port	source
-Tactical	F1 to F8 (or Alt+F1 to Alt+F8)	Choose merc 1 to 8. The merc must be alive and on the map.	yes	world_load.md "8. Play (front-end)"
-Tactical	Left click on a merc face (portrait columns)	Chooses that merc, the same as its key F1 to F8.	yes	panel.md "The front-end's tactical screen (port/ja1front)"
+Tactical	F1 to F8 (or Alt+F1 to Alt+F8)	Choose merc 1 to 8. The merc must be alive and in the sector.	yes	world_load.md "8. Play (front-end)"
+Tactical	Left click on a merc portrait (portrait columns)	Chooses that merc, the same as its key F1 to F8.	yes	panel.md "The front-end's tactical screen (port/ja1front)"
 Tactical	Left click on a tile	Walk cursor. The first click marks the tile and shows the path and AP cost. With Safety Move on, a second click on the same tile starts the walk.	yes	cursor.md "Clicks"
 Tactical	Left click on another merc	Chooses that merc. If the click fails, the status line shows "Not available!".	yes	cursor.md "Clicks"
 Tactical	Alt + left click on the selected merc	Changes the posture of the selected merc at once, with no confirm click.	yes	cursor.md "Clicks"
@@ -9,7 +9,7 @@ Tactical	Right click on a tile	Switches the cursor between the walk cursor and t
 Tactical	Shift + left click on a tile	The merc sneaks to the tile. The step AP cost can differ from a normal walk.	yes	soldier_update.md "Move order (`ja1_move_order`)"
 Tactical	Right click on the selected merc	Asks to change the posture. Left click on the same tile to confirm, Escape to cancel.	yes	cursor.md "Clicks"
 Tactical	Hold right button + left click	The selected merc turns toward the mouse tile. A fight turn costs 1 AP.	yes	cursor.md "Clicks"
-Tactical	Hold right button, move the mouse down, release	Look mode. The game shows the overview of the whole sector map.	yes	cursor.md "Clicks"
+Tactical	Hold right button, move the mouse down, release	Look mode. The game shows the automap of the whole sector.	yes	cursor.md "Clicks"
 Tactical	Right click on a sign, or with the hand cursor	Zooms the ground item or shows the sign text. Any key or click ends it.	yes	cursor.md "Tile popups"
 Tactical	Right click on a merc portrait	Opens the switch view of that merc: max aim, rsv pts (stop at low AP) and mute. Left click a switch to flip it. Right click closes the view.	yes	panel.md "The switch view"
 Tactical	Hold left button on a merc bar area	Shows the stat numbers of that merc while you hold the button.	yes	panel.md "Stat popup (left button held on a bar area)"
@@ -25,7 +25,7 @@ Tactical	Arrow keys	Move the map view one tile. A second press within 70 ms wait
 Tactical	Mouse at a screen edge	Move the map view one tile in that direction after 200 ms, then one tile every 70 ms while the mouse stays at the edge.	yes	panel.md "Mouse-edge scroll"
 Tactical	C	Time compression on or off, outside a fight. In a fight the status line shows "Can't compress time, there are enemies nearby!".	yes	turns.md "Time compression"
 Tactical	Any key or mouse click during time compression	Turns time compression off. The key or click does nothing else.	yes	turns.md "Time compression"
-Tactical	I	Opens the inventory screen of the selected merc. The merc needs at least 15 hit points.	yes	inventory.md "Inventory screen (tactical view, key I)"
+Tactical	I	Opens the inventory screen of the selected merc. The merc needs at least 15 health.	yes	inventory.md "Inventory screen (tactical view, key I)"
 Tactical	M	Opens the guard screen (island map with the guard panel).	yes	strategic.md "The guard screen"
 Tactical	T	Traverse popup. Pick NORTH, WEST, EAST or SOUTH (keys N, W, E, S; Escape cancels). The squad must stand together at that map edge.	yes	soldier_update.md "Traverse to a neighbour sector"
 Tactical	A	Asks "ABORT this day?". Yes asks "RESTART this day?". Yes restarts the day, No goes back to the office.	yes	panel.md "Abort and restart questions"
@@ -34,18 +34,18 @@ Tactical	L	Shows the text of the last quote again. No voice plays.	yes	panel.md 
 Tactical	Space	Selects the next merc (wraps from the last to the first). In a fight it shows the path of its open walk order. Not with an item on the cursor.	yes	NextMerc? 0x1315C (TacticalKeyHandler case 0x20)
 Tactical	Enter	In a fight: the view goes to the next enemy in sight (the next one each press). With none in sight it shows "No enemies visible!".	yes	NextEnemy 0x3F7C8 (TacticalKeyHandler case 0x0D)
 Tactical	X	The selected merc swaps places with the merc or guard under the mouse, next to it. Both pay the step AP. Too far, too weak or too few AP shows a message.	yes	SwapPlaces 0x40568 (TacticalKeyHandler case 0x58)
-Tactical	+ and -	Music volume up or down by 1 (0 to 100, start 100). The first press sets the volume, so the music can get quieter even with +.	yes	TacticalKeyHandler cases 0x2B / 0x2D, 0x5CEB4
-Tactical	. and ,	Sound volume up or down by 1 (0 to 100, start 70). The first press sets the volume, so the sounds get quieter even with "." .	yes	TacticalKeyHandler cases 0x2E / 0x2C, 0x5CE94
+Tactical	+ and -	Music volume up or down by 1 (0 to 100, start 100). The first press sets the volume, so the music can get quieter even with +. Number row: - and Shift+= (= alone does nothing, as 1.13b). Port: also while the H card is open; a changed volume is kept in ja1.cfg (music_volume) for the next start.	yes	TacticalKeyHandler cases 0x2B / 0x2D, 0x5CEB4
+Tactical	. and ,	Sound volume up or down by 1 (0 to 100, start 70). The first press sets the volume, so the sounds get quieter even with "." . Port: also while the H card is open; a changed volume is kept in ja1.cfg (sound_volume) for the next start.	yes	TacticalKeyHandler cases 0x2E / 0x2C, 0x5CE94
 Tactical	V	Shows the version text "Release  v1.13b  Sep 07-95" in the message box.	yes	TacticalKeyHandler case 0x56 (0x90334)
 Tactical	P	Pause. A wristwatch with the time shows at the map corner. Any key or click ends the pause.	yes	panel.md "Pause (key P) and the clock"
 Tactical	Z	Zooms the item or sign on the tile under the mouse. Any key or click ends it.	yes	cursor.md "Tile popups"
 Tactical	F9	Shows or hides the line "how many enemies each merc sees".	yes	panel.md "Abort and restart questions"
 Tactical	F10	Opens the Control Panel with the 16 switches.	yes	panel.md "The Control Panel"
-Tactical	PgUp	Next view mode: normal, wide map, full-screen map, overview.	yes	panel.md "View modes (keys PgUp, PgDn, Insert, Tab)"
+Tactical	PgUp	Next view mode: normal, wide map, full-screen map, automap.	yes	panel.md "View modes (keys PgUp, PgDn, Insert, Tab)"
 Tactical	PgDn	Previous view mode.	yes	panel.md "View modes (keys PgUp, PgDn, Insert, Tab)"
-Tactical	Insert	Overview of the whole sector map.	yes	panel.md "View modes (keys PgUp, PgDn, Insert, Tab)"
-Tactical	Tab	Switches between the normal screen and the last wide view. In the overview it switches the merc filter.	yes	panel.md "View modes (keys PgUp, PgDn, Insert, Tab)"
-Tactical	Left click in the overview	Walks the selected merc there, or selects a merc. Right click jumps to that place in the normal view.	yes	panel.md "View modes (keys PgUp, PgDn, Insert, Tab)"
+Tactical	Insert	Automap of the whole sector.	yes	panel.md "View modes (keys PgUp, PgDn, Insert, Tab)"
+Tactical	Tab	Switches between the normal screen and the last wide view. In the automap it switches the merc filter.	yes	panel.md "View modes (keys PgUp, PgDn, Insert, Tab)"
+Tactical	Left click in the automap	Walks the selected merc there, or selects a merc. Right click jumps to that place in the normal view.	yes	panel.md "View modes (keys PgUp, PgDn, Insert, Tab)"
 Tactical	Alt+S	Quick Save, then Y to confirm. Not in a fight.	yes	savegame.md "Quick Save and Quick Restore: the steps"
 Tactical	Alt+R	Quick Restore, then Y to confirm. Needs a quick save file.	yes	savegame.md "Quick Save and Quick Restore: the steps"
 Tactical	Alt+X	Asks "Exit to DOS?". Yes asks "Save day in progress?" (yes saves the quick save), then the game ends with a farewell line.	yes	panel.md "Exit to DOS"
@@ -60,7 +60,7 @@ Inventory	Ctrl + left click on a stack	Takes one item from a stack of two or mor
 Inventory	Right click on an item	Shows the item info box and plays the item name.	yes	inventory.md "The loop"
 Inventory	Left click on the mouth	The merc drinks the item on the cursor. Costs 5 AP.	yes	inventory.md "Drink (mouth rect)"
 Inventory	Left click on the body	The merc uses a camouflage kit. Costs 10 AP.	yes	inventory.md "Camouflage (body rect)"
-Inventory	Left click on a merc slot at the screen side	Shows that merc.	yes	inventory.md "Merc slot click"
+Inventory	Left click on a merc panel at the screen side	Shows that merc.	yes	inventory.md "Merc slot click"
 Inventory	T	Turns the Subtitles option on or off and shows "Text ".	yes	inventory.md "The loop"
 Inventory	Escape	Closes the inventory screen. With an item on the cursor it shows "Better put that down first!".	yes	inventory.md "The loop"
 Control Panel	Left click on a switch	Turns the switch ON or OFF. Sound FX and Subtitles cannot both be off.	yes	panel.md "The Control Panel"
@@ -80,14 +80,18 @@ Island map	Click on the start (OK) button (bottom right)	Starts the day, like En
 Island map	Click on the field box at the bottom left	Opens the assignment screen.	yes	strategic.md "Opening and leaving the assignment screen"
 Island map	L	Shows the text of the last quote again.	yes	panel.md "Say it again (key L)"
 Island map	Alt+X	Asks "Exit to DOS?". Yes ends the game with a farewell line. With no quick save, the saves of the current day are deleted.	yes	panel.md "Exit to DOS"
-Assignment screen	Click on a merc face	Shows the items of that merc.	yes	strategic.md "Selecting a merc"
+Island map (UI revamp, big window)	1 / 2 / 3	Pick the SQUAD / TAPPERS / GUARDS tool: a click on a sector then does what that tab does on the 1.13b map.	yes	Insert #15075 rule 5 (mapdesk.rs)
+Island map (UI revamp, big window)	Escape	Pick the SELECT tool: a click on a sector only shows it on the SECTOR plate.	yes	Insert #15075 rule 5 (mapdesk.rs)
+Island map (UI revamp, big window)	Left click on ASSIGN (SQUAD plate)	Opens the assignment screen, the same as the box at the bottom left of the 1.13b map.	yes	Insert #15075 rule 12 (mapdesk.rs)
+Assignment screen	Click on a merc portrait	Shows the items of that merc.	yes	strategic.md "Selecting a merc"
 Assignment screen	Left click on an item, then on a free place	The item sticks to the mouse, then goes into the place.	yes	strategic.md "Item moves on the item panel"
 Assignment screen	Right click on an item	Shows the item info box. Any click closes it.	yes	strategic.md "Right button on the item panel"
-Assignment screen	Click on the duty name above a face	Opens the duty menu. FIRE asks "Fire <name>?" with Y or N.	yes	strategic.md "The duty menu"
-Assignment screen	E	Puts all items of the selected merc into the item store.	yes	strategic.md "Key E: all items into the store"
+Assignment screen	Click on the duty name above a portrait	Opens the duty menu. FIRE asks "Fire <name>?" with Y or N.	yes	strategic.md "The duty menu"
+Assignment screen	E	Puts all items of the selected merc into the inventory pool.	yes	strategic.md "Key E: all items into the store"
 Assignment screen	L	Shows the text of the last quote again.	yes	panel.md "Say it again (key L)"
 Assignment screen	Enter or the exit button	Leaves the screen. With nobody on duty a question asks to confirm.	yes	strategic.md "Opening and leaving the assignment screen"
 Assignment screen	Alt+X	Asks "Exit to DOS?". Yes ends the game with a farewell line. With no quick save, the saves of the current day are deleted.	yes	panel.md "Exit to DOS"
+Assignment screen	Mouse wheel (Quick keys on)	With a merc selected: one notch scrolls the inventory pool one step, the same as a click on its up or down arrow. Not in 1.13b: setup row "Quick keys" (qol_keys).	yes	Insert #14709 part 3
 Office	Click on the bed	Sleep. With no team the box says "You try to sleep, but ...".	yes	strategic.md "The office"
 Office	Click on the top half of the calendar	Save Game: click a slot row, type a name, Enter saves. Right click or Escape cancels.	yes	strategic.md "Save Game and Restore Game (the slot list)"
 Office	Click on the bottom half of the calendar	Restore Game: click a row to load that game.	yes	strategic.md "Save Game and Restore Game (the slot list)"
@@ -100,16 +104,17 @@ Office	Alt+X	Ends the game at once (no question, no save).	yes	strategic.md "The
 Office	L (on the View Team page)	Shows the text of the last quote again over the page.	?	panel.md "Say it again (key L)"
 A.I.M.	Left, Up, PgUp	Shows the previous merc.	yes	strategic.md "The A.I.M. screen"
 A.I.M.	Right, Down, PgDn	Shows the next merc.	yes	strategic.md "The A.I.M. screen"
-A.I.M.	Right click on the face	Shows the next merc. Hold the button to repeat.	yes	strategic.md "The A.I.M. screen"
-A.I.M.	Click on the face	Starts the interview and the hire.	yes	strategic.md "The A.I.M. screen"
-A.I.M.	Click on INFO or GEAR (BIO)	INFO opens the statistics page. GEAR and BIO switch the text panel between gear and biography.	yes	strategic.md "The A.I.M. screen"
+A.I.M.	Right click on the portrait	Shows the next merc. Hold the button to repeat.	yes	strategic.md "The A.I.M. screen"
+A.I.M.	Click on the portrait	Starts the interview and the hire.	yes	strategic.md "The A.I.M. screen"
+A.I.M.	Mouse wheel (Quick keys on, A.I.M. grid on)	On the merc grid: one notch shows the next or the previous page, the same as a click on the page arrows. Not in 1.13b.	yes	Insert #14709 part 3
+A.I.M.	Click on INFO or GEAR (BIO)	INFO opens the statistics page. GEAR and BIO switch the text panel between gear and biography. Traits shown (setup row Traits): the button goes BIO -> GEAR -> TRAIT, and the TRAIT page shows the trait cards.	yes	strategic.md "The A.I.M. screen"
 A.I.M.	Escape or click on EXIT	Leaves the screen. Pending hires are paid with the helicopter charge.	yes	strategic.md "The A.I.M. screen"
 A.I.M.	V	Shows the version message.	yes	strategic.md "The A.I.M. screen"
 A.I.M.	L	Shows the text of the last quote again.	no	panel.md "Say it again (key L)"
 A.I.M.	T	Turns the Subtitles option on or off and shows "Text  on" or "Text  off".	yes	strategic.md "The A.I.M. screen"
 A.I.M.	Alt+X	Asks "Exit to DOS?". Yes ends the game with a farewell line. With no quick save, the saves of the current day are deleted.	yes	panel.md "Exit to DOS"
-Payroll	Click on a face (Not enough funds)	Asks "Don't pay <name>?". Y sends the merc away unpaid.	yes	strategic.md "Not enough funds"
-Payroll	Click on a face (after OK on the day replay)	Asks "Fire <name>?". Y fires the merc; the team closes up. The mouse on a face shows the "fire" tooltip.	yes	strategic.md "The day-end screen"
+Payroll	Click on a portrait (Not enough funds)	Asks "Don't pay <name>?". Y sends the merc away unpaid.	yes	strategic.md "Not enough funds"
+Payroll	Click on a portrait (after OK on the day replay)	Asks "Fire <name>?". Y fires the merc; the team closes up. The mouse on a portrait shows the "fire" tooltip.	yes	strategic.md "The day-end screen"
 Day end	L, T, Alt+X (day replay and payroll screens)	L repeats the last quote, T switches the subtitles, Alt+X asks "Exit to DOS?".	yes	strategic.md "The day-end screen"
 Main menu	Up, Down	Moves the lit row. The mouse jumps to the row.	yes	world_load.md "12. The main menu (front-end)"
 Main menu	Enter	Picks the lit row: Start New Game, Continue Game, or Exit.	yes	world_load.md "12. The main menu (front-end)"
@@ -121,6 +126,7 @@ Message / question box	N or Escape	Answers no.	yes	panel.md "Question box"
 Message / question box	Any key or click (message box)	Closes the message box.	yes	panel.md "Message box"
 Day replay	Escape	Stops the replay animation and skips the rest of the replay.	yes	strategic.md "The day replay"
 Any screen	Escape (film or credits)	Stops the film, the intro or the credits.	yes	ending.md "Films (op 10 and the win film)"
+Any screen	Alt+P	Port only: saves a screenshot of the window as a PNG in the screenshots folder (ja1_DATE_TIME.png, local time). The game does not see the key.	yes	port frame.rs shot_key
 Debug (level 4)	Ctrl+B, Ctrl+A, Ctrl+L, Ctrl+D (in this order)	Turns debug level 4 on. A wrong key in the chain sets the level to 0. Ctrl+D at level 4 turns it off. Nothing shows.	yes	cursor.md "Debug keys (level 4)"
 Debug (level 4)	Ctrl+R	Gives every merc full clips.	yes	cursor.md "Debug keys (level 4)"
 Debug (level 4)	Alt+L	Heals the selected merc fully.	yes	cursor.md "Debug keys (level 4)"
@@ -135,3 +141,20 @@ Debug (level 4)	Ctrl+P	Centers the view on the selected merc and shows four page
 Debug (level 4)	Ctrl+O	Shows the opponent lists of the soldier under the mouse in message boxes.	yes	cursor.md "Debug keys (level 4)"
 Debug (level 4)	Shift + left click on a soldier	Opens the inventory screen of that soldier (also an enemy), then the four data pages.	yes	cursor.md "Debug keys (level 4)"
 Payroll	Escape during the stat count	Counts the rest of the stats without the pauses and the clicks.	yes	strategic.md "The experience count"
+Inventory	I (Quick keys on)	Closes the inventory screen, the same as Escape. Not in 1.13b: setup row "Quick keys" (qol_keys, on by default).	yes	Insert #14169; inventory.md "The loop" step 3
+Tactical	Mouse wheel (Quick keys on)	On the help card (H): one notch moves the MODS row mark; Shift + wheel shows the next or the previous page (MODS: sheet). Not in 1.13b.	yes	Insert #14709 part 3
+Guard screen	Escape or M (Quick keys on)	Closes the guard screen, the same as Enter. Not in 1.13b: setup row "Quick keys".	yes	Insert #14169; MapKeyHandler? 0x426D0 reads Enter, L, T, Alt-X only
+Tactical	Middle click on a merc portrait (Quick keys on)	Chooses that merc and centers the view on them, also when they are on the screen (setup row "Face" = Look: centers the view only, the selected merc stays). Not in 1.13b: setup row "Quick keys".	yes	Insert #14170; focus.rs centre
+Tactical	B (Face marks on)	Moves the merc marks: portrait corners, then a row beside the portrait, then only in the card. The choice stays after a restart. Not in 1.13b: setup row "Face marks" (spotted_eye, off by default).	yes	Insert #14203; #79 c14249 (1.13b reads no B)
+Tactical	Right button hold (Hold hint on)	After a quarter second a box beside the press point shows what the hold does: Down = automap, Left click = turn, Release = walk / weapon. Not in 1.13b: setup row "Hold hint" (hold_hint, off by default).	yes	Insert #14193; #80 c14296
+Tactical	R (Item ping on)	A ring pulses on every item on the ground in the view that your mercs saw, for 2 seconds; longer while R is down. Not in 1.13b: setup row "Item ping".	yes	cursor.rs ping_tiles (#81, Insert #14210)
+Tactical	Shift+Enter (Enemy row on)	The view moves to the next gray bust of the enemy row (where your mercs last saw that enemy) and its bust gets a gold frame for 2 s; the next press takes the next gray bust. No gray bust = nothing. Enter with the row on also puts the gold frame on the bust of the enemy it goes to. In 1.13b Shift+Enter is Enter. Not in 1.13b: setup row "Enemy row".	yes	enemyrow.rs (Insert #14410)
+Tactical	Left click on an enemy bust in the top strip (Enemy row and Menu bar on)	The view moves to that enemy (red bust) or to the place where your mercs last saw it (gray bust). Rest the mouse half a second on a bust: its card shows under the strip. With Menu bar off the row stands on the map and takes no click.	yes	enemyrow.rs, menubar.rs (Insert #14955)
+Tactical	Left click on MENU (Menu bar on)	Opens the MENU list: MAP, TRAV, OPT, HELP, MODS, ABORT. A click on an item does what its 1.13b button does; a click outside, a right click or Escape closes the list. M, T, F10, H and A pick their item while the list shows.	yes	menubar.rs (Insert #14949)
+Tactical	Shift+B (Face marks on)	Hides or shows the merc marks. The choice stays after a restart. Not in 1.13b: setup row "Face marks".	yes	Insert #14203; #79 c14249
+Tactical	Rest the mouse on a merc mark (Face marks on)	After half a second a card opens beside the portrait: the merc's name and one line per mark (SEEN NOW, BLEEDING ...). The mouse off the mark, a click or a key closes it. Not in 1.13b: setup row "Face marks".	yes	Insert #14238; panel.rs draw_mark_card
+Tactical	H (Help card on)	Opens the help card over the sector: pages KEYS and MOUSE with the keys and clicks of the tactical screen (the keys of the mods that are on show under MODS ON), MERCS (the selected merc's panel, the bar colors and the portrait marks) and MODS with the switches that change while you play, under their setup tab names (a click or Up / Down + Enter switches one, ja1.cfg keeps it; the other options change on the setup screen). H or Escape closes it, a click outside the card closes it, a click inside does nothing else; Left / Right or a click on a tab changes the page. H opens it again on the page it showed last. The game clock stands still while it shows. With the help card off, H (and MENU, MODS) opens the MODS page alone while Quick keys, Turn warning, UI revamp, Face marks or Enemy row is on: their MODS-only rows stay in reach. Not in 1.13b: setup row "Help card" (on at the start).	yes	helpcard.rs (#82, Insert #14228)
+Tactical	Ctrl + mouse wheel (UI revamp on)	One notch up shows the map one zoom step closer, down one step farther, kept on the map spot under the mouse. The strip, faces and windows keep their size. The zoom is kept in ja1.cfg (map_zoom). Not in 1.13b: setup row "UI revamp".	yes	Insert #15468 rules 2 + 5
+Tactical	PgUp, PgDn (UI revamp on)	PgUp shows the map one zoom step farther (more of the sector), PgDn one step closer, kept on the map spot in the middle; from 1x to 8x, never past the sector and its border band. The strip, faces and windows keep their size, the view modes of 1.13b do not change. The zoom is kept in ja1.cfg (map_zoom). Not in 1.13b: setup row "UI revamp".	yes	Insert #15468 rules 2 to 5 + 8
+Tactical	Mouse wheel over the map (UI revamp on)	One notch moves the map one step up or down, the same as an arrow key; Shift + wheel moves it left or right. Not in 1.13b: setup row "UI revamp".	yes	Insert #15017 rule 7
+Tactical	Hold the middle button on the map (UI revamp on)	Setup row "Middle" = Drag: the map follows the mouse while the button is down. Auto: the map moves toward the mouse, faster when the mouse is farther from the press point. Not in 1.13b: setup row "UI revamp".	yes	Insert #15017 rule 7

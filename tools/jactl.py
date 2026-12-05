@@ -31,6 +31,8 @@ import struct
 import subprocess
 import sys
 import time
+import importlib.util as _ilu  # Insert #15582: test windows use SDL x11 only (validate/xtest.py)
+_s = _ilu.spec_from_file_location('xtest', os.path.join(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'validate'), 'xtest.py')); _xt = _ilu.module_from_spec(_s); _s.loader.exec_module(_xt)
 from common import ROOT, load_labels
 from jatypes import Types
 from memdump import Dump

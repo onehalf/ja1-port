@@ -9,7 +9,9 @@ A case fuzzes the bytes 0x92DC8, 0x93448, 0x284F11 and Alt, the record fields Sl
 rows, bars, faces, switches and the edges) and the buttons. The original runs in Unicorn with real SlotMouse,
 ClearStripHover, SetSlotView and hit tests, entered mid-function; the stubs log the calls in order and MousePoll reads
 the tape. WaitLeftUp / WaitRightUp only log. Cases with the byte 0x92DCC at 0 enter at the gate 0x141EC, and part of the
-on-map cases enter there with the byte at 1 and the real MouseInRect; all others hold it at 1. g_redrawOff stays 0 or 1. The port:
+on-map cases enter there with the byte at 1 and the real MouseInRect; all others hold it at 1. g_redrawOff stays 0 or 1.
+Half of the direct on-map cases run in the tactical view (0x92DDF = 1): UseItemAt 0x1D9B8 runs for real up to 0x1DA2D
+(its exits on the busy byte 0x92DCE and selected >= 8, and its hover clear), then its exit 0x1EDA2. The port:
 ja1f_slot_mouse = slotmouse.rs. Compared: the calls with their arguments, the four state bytes, all 8 records.
 Exits 1 on mismatch.
 """
@@ -18,7 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..", "..")
 sys.path[:0] = [HERE, os.path.join(ROOT, "tools")]
 from emu import Emu                  # noqa: E402
-from unicorn.x86_const import UC_X86_REG_ESP  # noqa: E402
+from unicorn import UC_HOOK_CODE  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_ESP  # noqa: E402
 
 argv = sys.argv[1:]
 LIB = argv[argv.index("--lib") + 1] if "--lib" in argv else os.path.join(ROOT, "port", "ja1front", "target", "release",
@@ -118,6 +121,18 @@ e.stub(rt(0x32EB8), lambda em, a, *_: log(21, e.r8(base + (a & 0xFF) * 512 + 0x1
 for a in (0x67BF0, 0x673AC, 0x67250, 0x24630, 0x32E74):
     e.stub(rt(a), lambda em, *_: 0)
 e.stub(rt(0x14721), lambda em, *_: 0)
+for a in (0x24880, 0x24830):                  # SetViewWindow, ClampView behind UseItemAt on the on-map path (not compared)
+    e.stub(rt(a), lambda em, *_: 0)
+
+
+def use_item_rest(uc, *_):
+    """UseItemAt 0x1D9B8 runs for real up to 0x1DA2D (its early exits and the hover clear 0x1DA0D..0x1DA28), then goes
+    to its own exit 0x1EDA2: the rest of it (cursor, click) is not part of this test."""
+    uc.reg_write(UC_X86_REG_EIP, rt(0x1EDA2))
+
+
+e.uc.hook_add(UC_HOOK_CODE, use_item_rest, None, rt(0x1DA2D), rt(0x1DA2D))
+e.uc.ctl_flush_tb()
 e.stub(rt(0x141F5), lambda em, *_: st.update(gate_closed=1) or 0)   # the return of the gate 0x141EC
 
 FIELDS = (0x138, 0x17E, 0x180, 0x182, 0x183, 0x194, 0x16A, 0x16B, 0x16C, 0x16D, 0x17F, 0x95, 0x1A6, 0x177, 0x196, 0x1A8)
@@ -156,6 +171,7 @@ def switch_point(k):
 
 calls_seen = {}
 gate_cases = [0, 0]
+tac_cases = [0, 0, 0, 0]          # on the map in the tactical view: (busy, no selected) 00, 01, 10, 11
 RECT = (0x229CB8, 0x229CC4, 0x229CD8, 0x229CDC)
 bad = 0
 for case in range(ncases):
@@ -201,7 +217,12 @@ for case in range(ncases):
     st["ground"][sel] = e.r8(rt(0x100A1E) + t2 * 8)
     e.w8(rt(CONT), cont)
     e.w8(rt(HOVER), hover)
-    e.w8(rt(SEL), sel)
+    # on the map in the tactical view (0x92DDF = 1): UseItemAt's hover clear reads the busy byte 0x92DCE and selected
+    tac = on_map and r.random() < 0.5
+    busy = int(tac and r.random() < 0.25)
+    sel_b = 0x40 if tac and r.random() < 0.2 else sel
+    e.w8(rt(0x92DCE), busy)
+    e.w8(rt(SEL), sel_b)
     e.w8(rt(ALT), alt)
     e.w8(rt(LAST), 0x40)
     e.w8(rt(OVER), 0)
@@ -229,6 +250,9 @@ for case in range(ncases):
             assert not st["gate_closed"], "the gate 0x141EC closed with the byte at 1"
             gate_cases[1] += 1
         else:
+            if tac:
+                e.w8(rt(0x92DDF), 1)
+                tac_cases[busy + 2 * (sel_b >= 8)] += 1
             e.call(rt(0x14225))
     else:
         e.w8(rt(0x92DDF), 2 if mode2 else r.randrange(2))
@@ -241,7 +265,8 @@ for case in range(ncases):
     if not PORT:
         continue
     rec = (ctypes.c_ubyte * (8 * 512)).from_buffer_copy(st["before"])
-    state = (ctypes.c_int * 7)(cont, hover, 0x40, 0, sel, alt, 3 if screen_off else (1 if on_map else (2 if mode2 else 0)))
+    state = (ctypes.c_int * 9)(cont, hover, 0x40, 0, sel_b, alt, 3 if screen_off else (1 if on_map else (2 if mode2 else 0)),
+                               e.r8(rt(0x92DDF)), busy)
     ptape = [v for t in tape for v in t]
     tp = (ctypes.c_int * len(ptape))(*ptape)
     ans = (ctypes.c_int * 4)(st["onscr"], st["cost"], st["enough"], st["ground"].get(sel, 0))
@@ -267,6 +292,7 @@ for case in range(ncases):
         bad += 1
         if bad <= 8:
             print(f"case {case}: k {k} sel {sel} cont {cont:#x} hover {hover:#x} on_map {on_map} tape {tape[:4]}: " + "; ".join(diffs) + (f" ORIG {orig_log} PORT {port_log}" if len(orig_log) < 12 else ""))
-print("calls seen", sorted(calls_seen.items()), "gate closed", gate_cases[0], "gate open", gate_cases[1])
+print("calls seen", sorted(calls_seen.items()), "gate closed", gate_cases[0], "gate open", gate_cases[1],
+      "on map in the tactical view (busy/no merc 00 10 01 11)", tac_cases)
 print(f"slotmouse_diff: {ncases} cases, {bad} mismatches")
 sys.exit(1 if bad else 0)

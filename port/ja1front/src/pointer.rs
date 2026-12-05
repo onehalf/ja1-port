@@ -171,9 +171,29 @@ pub fn rgba(sh: &Shape, pal: &[u8; 768], scale: i32) -> Vec<u8> {
 /// hand) 14 pixels to the right of the shape's left edge; the shape's top-left corner goes to (mouse x - 24,
 /// mouse y - 8).
 /// DrawMousePointer? 0x67A28 cuts the 42 x 16 shape at the screen's edges, so no pixel comes back on the other side.
+/// The size of the held item picture (item + hand) and its hot spot (the mouse pixel) inside it.
+pub const HELD_W: i32 = 42;
+pub const HELD_H: i32 = 16;
+pub const HELD_HOT: (i32, i32) = (24, 8);
+
+/// The rect of the held item picture for a mouse at (mx, my).
+pub fn held_rect(mx: i32, my: i32) -> (i32, i32, i32, i32) {
+    (mx - HELD_HOT.0, my - HELD_HOT.1, HELD_W, HELD_H)
+}
+
+/// Insert #15513 part 2 (ui_revamp canvas): the held item picture alone, `HELD_W` x `HELD_H` (0 = clear); None when
+/// the cursor item is not the pointer.
+pub fn held_picture_px(iso: &str, exe: &str, w: &crate::world::World) -> Result<Option<Vec<u8>>, i32> {
+    let mut buf = vec![0u8; 320 * 200];
+    if !held_on_screen(iso, exe, w, &mut buf, HELD_HOT.0, HELD_HOT.1)? {
+        return Ok(None);
+    }
+    Ok(Some((0..HELD_H as usize).flat_map(|y| buf[y * 320..y * 320 + HELD_W as usize].to_vec()).collect()))
+}
+
 pub fn held_item(p: &mut Painter, d: &InvData, pic: u8, mx: i32, my: i32) {
-    const W: i32 = 42;
-    const H: i32 = 16;
+    const W: i32 = HELD_W;
+    const H: i32 = HELD_H;
     let mut shape = vec![0u8; 320 * H as usize];
     {
         let mut q = Painter { d: p.d, buf: &mut shape, table0: &mut *p.table0, table29: p.table29 };
@@ -182,7 +202,7 @@ pub fn held_item(p: &mut Painter, d: &InvData, pic: u8, mx: i32, my: i32) {
     }
     for y in 0..H {
         for x in 0..W {
-            let (cx, cy, v) = (mx - 24 + x, my - 8 + y, shape[(y * 320 + x) as usize]);
+            let (cx, cy, v) = (mx - HELD_HOT.0 + x, my - HELD_HOT.1 + y, shape[(y * 320 + x) as usize]);
             if v != 0 && (0..320).contains(&cx) && (0..200).contains(&cy) {
                 p.put(cx, cy, v);
             }
@@ -240,6 +260,13 @@ pub fn turn_mouse(op: i32, x: i32, y: i32, now: (i32, i32), saved: &mut (i32, i3
         157 => Some(*saved),
         _ => None,
     }
+}
+
+/// Insert #15791: with port fix P19 op 157 does not move the pointer, but the 1.13b warp also made the next mouse step
+/// read the pointer's place (the cursor tile 0x229D2C and the hover name follow it: off the map they go). True = the
+/// window runs that same step at the pointer's place now.
+pub fn turn_refresh(op: i32) -> bool {
+    op == 157 && ja1logic::fanfix::port_on(19)
 }
 
 /// The picture id of held item type `item` (SetMouseShape? 0x674B0 reads the type table's byte +4).
@@ -321,6 +348,22 @@ mod tests {
             assert_eq!(turn_mouse(157, 0, 0, (40, 30), &mut saved), want);
             assert_eq!(turn_mouse(146, 80, 8, (40, 30), &mut saved), Some((80, 8)));
             assert_eq!(saved, (200, 150));
+        }
+        ja1logic::fanfix::port_set(mask);
+    }
+
+    /// Insert #15791: with P19 op 157 moves nothing but still asks for the cursor refresh at the pointer's place; in
+    /// 1.13b the warp does that step, so no extra refresh comes. Other ops never ask for it.
+    #[test]
+    fn the_turn_change_refreshes_the_cursor_with_p19() {
+        let _lock = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let mask = ja1logic::fanfix::port_mask();
+        for (m, want) in [(0u64, false), (1 << 18, true)] {
+            ja1logic::fanfix::port_set(m);
+            let mut saved = (200, 150);
+            assert_eq!(turn_mouse(157, 0, 0, (40, 30), &mut saved).is_none(), want);
+            assert_eq!(turn_refresh(157), want);
+            assert!(!turn_refresh(146) && !turn_refresh(147));
         }
         ja1logic::fanfix::port_set(mask);
     }

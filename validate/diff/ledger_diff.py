@@ -49,6 +49,21 @@ def pic(name):
 
 
 e = Emu(dump=dump, fast=True)
+# --goahead (#70 extra X09 Go Ahead, with --port): difficulty 2 shows "GO AHEAD" (jam115.exe file offset 0xE0CFD), not
+# "  HARD". 1.15m: DrawOfficeLedger 0x4C7EC `jne; jmp 0x16DB5`, the cave `call 0x54A70; jb 0x4C843; mov eax, K; call
+# 0x8AC7D; xchg esi, eax; jmp 0x4C848`. The original gets the 0x4C7EC bytes with the jmp sent to a scratch copy of
+# the cave's Go Ahead path (`mov esi, "GO AHEAD"; jmp 0x4C848`): 0x16DB5 holds live 1.13b code. Port:
+# ja1_go_ahead_set(1).
+GOAHEAD = "--goahead" in argv
+if GOAHEAD:
+    e.put_115m(only=[(0x4C7EC, 0x4C7F3)])
+    _text = e.alloc(b"GO AHEAD\0")
+    _cave = e.alloc(16)
+    e.uc.mem_write(_cave, b"\xBE" + _text.to_bytes(4, "little") + b"\xE9"
+                   + ((e.rt(0x4C848) - (_cave + 10)) & 0xFFFFFFFF).to_bytes(4, "little"))
+    e.w32(e.rt(0x4C7EE) + 1, _cave - (e.rt(0x4C7EE) + 5))
+    if PORT:
+        PORT.ja1_go_ahead_set(1)
 
 
 def load(em, eax, edx, ebx, ecx):

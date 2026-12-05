@@ -12,6 +12,7 @@ extern "C" {
     pub fn ja1_assign_item_press(w: *mut Ja1World, h: *const Ja1Host, slot: i32, armour: *mut i32) -> i32;
     pub fn ja1_assign_key_e(w: *mut Ja1World, h: *const Ja1Host, slot: i32);
     pub fn ja1_assign_right_press(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> i32;
+    fn ja1_max_ap(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> i32;
 }
 
 /// "No current record" (any index past the records).
@@ -103,6 +104,8 @@ pub struct AssignHost<'a> {
     pub faces: &'a [u8],
     pub store: ItemStore,
     pub world: *mut Ja1World,
+    /// #85 item_stats: the 8-bit palette of the screen (the T3 cells of the gun band).
+    pub pal: crate::iteminfo::Pal,
     /// Op 221: the next mouse states (x, y, buttons); none left = stop.
     pub events: VecDeque<(i32, i32, u8)>,
     /// (kind, value): 1 click, 2 cursor picture (type), 3 inv_extra (sound), 4 sfx (effect), 5 merc_text (text),
@@ -119,6 +122,8 @@ pub struct AssignHost<'a> {
     pub info_under: Option<Vec<u8>>,
     /// ItemInfoBox 0x260C6: a box with text and the mouse flag (argument 6): the window moves the mouse.
     pub info_mouse: bool,
+    /// The inputs of the last box (#85: the window's mouse step reads the short box's place from them).
+    pub info_box: Option<crate::iteminfo::Info>,
     /// A picture item (letter, photo, map piece; panel.md "Item info box" step 4): the screen with its picture. The
     /// original waits for a button inside op 231 and only then draws the screen again (result 1); the window shows
     /// this screen until the next button down and the redrawn one after it.
@@ -128,9 +133,25 @@ pub struct AssignHost<'a> {
     pub opt_sub: bool,
     /// The window: the text of an op 237 inv_extra to show in a 1000 ms message box (inventory.md "inv_extra").
     pub extra: Option<&'static str>,
+    /// #85 item_stats (Insert #14300): the record of the merc on the screen and its band numbers (AP rows), set by
+    /// the window before the press; None = no merc rows (the diff test).
+    pub band: Option<(usize, crate::iteminfo::Merc)>,
 }
 
 impl AssignHost<'_> {
+    /// #85 item_stats on the assignment screen: the selected merc S gives the merc rows (the store's items too, as
+    /// the inventory screen's S). Attachment: a right click on place 0 (strategic.md assign_right: rect x..x+41,
+    /// y..y+15) with entry 0 holding `t` shows entry 0's +3 / +5; place 12 (the attachment itself) and the store none.
+    fn band_stats(&self, t: u8) -> crate::iteminfo::Stats {
+        let Some((k, merc)) = self.band else { return crate::iteminfo::Stats { pal: self.pal, ..Default::default() } };
+        let so = unsafe { std::slice::from_raw_parts(self.soldiers.add(k * SOLDIER), SOLDIER) };
+        // SAFETY: world points to the press's Ja1World view for the whole press.
+        let (x, y) = unsafe { ((*self.world).mouse_x, (*self.world).mouse_y) };
+        let (px, py) = ITEM_PLACES[0];
+        let on0 = (px..=px + 41).contains(&x) && (py..=py + 15).contains(&y) && so[0] == t;
+        crate::iteminfo::Stats { merc: Some(merc), att: if on0 { (so[3], so[5]) } else { (0, 0) }, pal: self.pal, steel: false }
+    }
+
     fn counts(&self) -> &'static [u8] {
         // SAFETY: the world's stash_counts (136 bytes) lives longer than the host.
         unsafe { std::slice::from_raw_parts((*self.world).stash_counts, 136) }
@@ -228,19 +249,22 @@ impl AssignHost<'_> {
                 let i = crate::iteminfo::Info {
                     profile: arg(0) as u8, t: arg(1) as u8, count: arg(2) as i8, value: arg(3) as i16,
                     numbers: numbers_flag(arg(4)), opt_info: self.opt_info, opt_sub: self.opt_sub,
+                    short: crate::iteminfo::short_text_on(),
+                    stats: crate::iteminfo::item_stats_on().then(|| self.band_stats(arg(1) as u8)),
                 };
                 let shown = crate::iteminfo::draw(&mut self.sp, self.inv, i);
                 if shown != crate::iteminfo::Shown::Nothing {
                     self.info_under = Some(under);
                 }
                 self.info_mouse = info_waits_for_mouse(arg(6), shown);
+                self.info_box = Some(i);
                 if shown == crate::iteminfo::Shown::Picture {
                     self.info_shot = Some(self.sp.buf.to_vec());
                 }
                 // panel.md "The item's voice" on the screen sound; the next button down stops every sound.
                 if i.t != 0 {
                     let names = crate::sound::screen(|snd| {
-                        let v = crate::iteminfo::voice(&i, &self.inv.item_types, arg(5) != 0, &|arc, m| snd.inv_has(arc, m));
+                        let v = crate::iteminfo::box_voice(crate::iteminfo::item_voice_on(), &i, &self.inv.item_types, arg(5) != 0, &|arc, m| snd.inv_has(arc, m));
                         v.map(|v| snd.item_voice(&v))
                     });
                     eprintln!("assign item voice {}", names.map_or("none".to_string(), |n| n.join(" ")));
@@ -426,7 +450,7 @@ fn press_way(x: i32, right: bool) -> PressWay {
 
 pub fn window_press(pp: Painter, sp: Painter, inv: &InvData, faces: &[u8], w: &mut crate::world::World,
                     store: ItemStore, k: usize, (x, y): (i32, i32), (shift, ctrl): (bool, bool), answer: i32,
-                    armour: &mut i32) -> (ItemStore, Option<Vec<u8>>, Option<&'static str>, bool) {
+                    armour: &mut i32, pal: &[u8; 768]) -> (ItemStore, Option<Vec<u8>>, Option<&'static str>, Option<crate::iteminfo::Info>) {
     let rects = item_rects();
     let mut jw = Ja1World::view(w);
     jw.item_rects = rects.as_ptr();
@@ -439,12 +463,17 @@ pub fn window_press(pp: Painter, sp: Painter, inv: &InvData, faces: &[u8], w: &m
     jw.mouse_x = x;
     jw.mouse_buttons = if right { 2 } else { 1 };
     let mut h = AssignHost {
-        pp, sp, inv, soldiers: w.soldiers.as_mut_ptr(), faces, store, world: &mut jw,
+        pp, sp, inv, soldiers: w.soldiers.as_mut_ptr(), faces, store, world: &mut jw, pal: crate::iteminfo::Pal(*pal),
         events: VecDeque::from(vec![(x, y, 0); 1 + right as usize]), log: Vec::new(), loader: 0, quote: None, answer,
-        show_info: true, info_under: None, info_mouse: false, info_shot: None,
-        opt_info: crate::ctlpanel::get(w, 6) != 0, opt_sub: crate::ctlpanel::subtitles(w), extra: None,
+        show_info: true, info_under: None, info_mouse: false, info_box: None, info_shot: None,
+        opt_info: crate::ctlpanel::get(w, 6) != 0, opt_sub: crate::ctlpanel::subtitles(w), extra: None, band: None,
     };
     let jh = ja1_host(&mut h);
+    if crate::iteminfo::item_stats_on() && k < 8 {
+        // SAFETY: h.world and jh point to live values for this call; max AP only reads the records.
+        let ap = unsafe { ja1_max_ap(h.world, &jh, k as i32) };
+        h.band = Some((k, crate::iteminfo::merc_of(&w.soldiers[k * SOLDIER..(k + 1) * SOLDIER], ap)));
+    }
     // SAFETY: jw points into `w`, which stays in place for the call; h outlives the call.
     unsafe {
         match press_way(x, right) {
@@ -464,7 +493,7 @@ pub fn window_press(pp: Painter, sp: Painter, inv: &InvData, faces: &[u8], w: &m
         h.sp.buf.copy_from_slice(&shot);
         eprintln!("assign item picture");
     }
-    let (store, quote, extra, info_mouse) = (h.store, h.quote, h.extra, h.info_mouse);
+    let (store, quote, extra, info_mouse) = (h.store, h.quote, h.extra, h.info_mouse.then_some(h.info_box).flatten());
     jw.store(w);
     if let Some(q) = quote {
         w.last_quote = q;
@@ -504,5 +533,139 @@ mod tests {
         assert!(!asks_discard(1, true, (159, 115)));
         assert!(!asks_discard(0, false, (159, 115)));
         assert!(!asks_discard(1, false, (108, 73)));
+        // Above place 13 (y 110 < 115 - 4) and in no other place.
+        assert!(!asks_discard(1, false, (159, 110)));
+    }
+
+    fn store(records: &[[u8; 3]], cur: usize) -> ItemStore {
+        ItemStore { view: 0, records: records.to_vec(), cur, top: 0, shown: [0; 4], v: 0 }
+    }
+
+    /// Strategic.md "The item store": type ascending, then condition descending as a signed byte; a new record goes
+    /// after the records with the same type and condition (stash_put 0x51CB0, sorted insert 0x51C44).
+    #[test]
+    fn stash_put_sorts_by_type_then_signed_condition() {
+        let mut s = store(&[[5, 1, 50], [5, 1, 30], [7, 1, 0]], NONE);
+        assert_eq!(s.put(5, 2, 40), 1);
+        assert_eq!(s.records, vec![[5, 1, 50], [5, 2, 40], [5, 1, 30], [7, 1, 0]]);
+        // Equal type and condition: after the equal record.
+        let mut s = store(&[[5, 1, 50]], NONE);
+        s.put(5, 2, 50);
+        assert_eq!(s.records, vec![[5, 1, 50], [5, 2, 50]]);
+        // Condition 200 is -56 as a signed byte: lower than 10.
+        let mut s = store(&[[5, 1, 200]], NONE);
+        s.put(5, 1, 10);
+        assert_eq!(s.records, vec![[5, 1, 10], [5, 1, 200]]);
+        // A higher type goes after lower types, whatever their condition.
+        let mut s = store(&[[3, 1, 0]], NONE);
+        s.put(5, 1, 50);
+        assert_eq!(s.records, vec![[3, 1, 0], [5, 1, 50]]);
+        // A stored canteen is full again.
+        let mut s = store(&[], NONE);
+        s.put(CANTEEN, 1, 7);
+        assert_eq!(s.records, vec![[CANTEEN, 1, 100]]);
+        assert_eq!(s.cur, NONE);
+    }
+
+    /// The current record stays on its record when a record goes in before it or at its place.
+    #[test]
+    fn stash_put_keeps_the_current_record() {
+        let mut s = store(&[[2, 1, 0], [4, 1, 0], [6, 1, 0]], 1);
+        s.put(4, 1, 9); // at 1 = the current place
+        assert_eq!((s.cur, s.records[s.cur]), (2, [4, 1, 0]));
+        s.put(1, 1, 0); // before
+        assert_eq!((s.cur, s.records[s.cur]), (3, [4, 1, 0]));
+        s.put(9, 1, 0); // after
+        assert_eq!(s.cur, 3);
+    }
+
+    /// Op 323 stash_take_rec: 0x10000 + count * 256 + condition of the first matching record, which leaves the store.
+    #[test]
+    fn stash_take_finds_first_or_exact_record() {
+        let recs = [[2, 1, 1], [5, 2, 3], [5, 4, 6], [8, 1, 1]];
+        let mut s = store(&recs, NONE);
+        assert_eq!(s.take(5, 9, 9, false), 0x10203);
+        assert_eq!(s.records, vec![[2, 1, 1], [5, 4, 6], [8, 1, 1]]);
+        let mut s = store(&recs, NONE);
+        assert_eq!(s.take(5, 4, 6, true), 0x10406);
+        assert_eq!(s.records, vec![[2, 1, 1], [5, 2, 3], [8, 1, 1]]);
+        let mut s = store(&recs, NONE);
+        assert_eq!(s.take(5, 4, 7, true), 0); // condition differs
+        assert_eq!(s.take(5, 3, 6, true), 0); // count differs
+        assert_eq!(s.take(6, 1, 1, false), 0); // no record of the type
+        assert_eq!(s.records.len(), 4);
+    }
+
+    /// The current record after a take: a record before it moves it down one; at its place it moves onto the next
+    /// record; past the end = no current record.
+    #[test]
+    fn stash_take_keeps_the_current_record() {
+        let recs = [[2, 1, 1], [5, 2, 3], [7, 4, 6], [8, 1, 1]];
+        let mut s = store(&recs, 2);
+        s.take(2, 0, 0, false);
+        assert_eq!((s.cur, s.records[s.cur]), (1, [7, 4, 6]));
+        s.take(7, 0, 0, false); // at the current place
+        assert_eq!((s.cur, s.records[s.cur]), (1, [8, 1, 1]));
+        s.take(8, 0, 0, false); // the current record was the last
+        assert_eq!(s.cur, NONE);
+        let mut s = store(&recs, 1);
+        s.take(8, 0, 0, false); // after
+        assert_eq!(s.cur, 1);
+        let mut s = store(&recs, NONE);
+        s.take(2, 0, 0, false);
+        assert_eq!(s.cur, NONE);
+    }
+
+    /// Op 324 store_place: view 0 = the record cur + j (bits 24 + 25, type, count << 8, condition << 16); no current
+    /// record = bit 26; past the end = 0, or the last record with `last`. View 1 = bit 24 + the shown type.
+    #[test]
+    fn store_place_reads_the_record_or_the_type() {
+        let mut s = store(&[[1, 1, 1], [0x12, 0x34, 0x56], [0x21, 0x43, 0x65]], 0);
+        assert_eq!(s.place(1, false), 0x0356_3412);
+        assert_eq!(s.place(2, false), 0x0365_4321);
+        s.cur = 1;
+        assert_eq!(s.place(0, false), 0x0356_3412);
+        assert_eq!(s.place(1, false), 0x0365_4321);
+        assert_eq!(s.place(2, false), 0);
+        assert_eq!(s.place(3, true), 0x0365_4321);
+        assert_eq!(s.place(0, true), 0x0356_3412);
+        s.cur = NONE;
+        assert_eq!(s.place(0, false), 1 << 26);
+        s.view = 1;
+        s.shown = [7, 0x1F, 0, 0];
+        assert_eq!(s.place(1, false), 0x0100_001F);
+        assert_eq!(s.place(2, false), 0x0100_0000);
+    }
+
+    /// Op 325 first part: top = Fix(top, top), the current record = the first record of the top type (none: NONE).
+    #[test]
+    fn after_take_moves_to_the_first_record_of_the_top_type() {
+        let mut counts = [0u8; 136];
+        for t in [3, 5, 7, 9, 11, 13] {
+            counts[t] = 1;
+        }
+        let mut s = store(&[[3, 1, 0], [5, 1, 0], [5, 2, 0]], NONE);
+        s.top = 5;
+        s.after_take(&counts);
+        assert_eq!((s.top, s.cur), (5, 1));
+        s.top = 4; // no type 4 count: the first type above it with a count
+        s.after_take(&counts);
+        assert_eq!((s.top, s.cur), (5, 1));
+        s.top = 7; // no record of type 7
+        s.after_take(&counts);
+        assert_eq!((s.top, s.cur), (7, NONE));
+        s.top = 11; // fewer than 4 types from 11: the top moves back to show the last 4 (9..13 -> 7)
+        s.after_take(&counts);
+        assert_eq!((s.top, s.cur), (7, NONE));
+    }
+
+    /// `with`: a current record past the records comes back as NONE; a valid one stays.
+    #[test]
+    fn with_returns_the_list_state() {
+        let mut s = store(&[[1, 1, 1], [2, 1, 1]], 0);
+        s.with(&[0; 136], |st| { st.cur = 1; st.top = 9; st.view = 1; st.shown = [1, 2, 3, 4]; st.v = 5 });
+        assert_eq!((s.cur, s.top, s.view, s.shown, s.v), (1, 9, 1, [1, 2, 3, 4], 5));
+        s.with(&[0; 136], |st| st.cur = 2);
+        assert_eq!(s.cur, NONE);
     }
 }

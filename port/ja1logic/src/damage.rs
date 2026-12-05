@@ -14,7 +14,6 @@ pub(super) const LAST_SEEN_E_LEN: usize = 8 * 40 * 2;
 pub(super) const REMEMBER_M_LEN: usize = 16 * 8;
 pub(super) const REMEMBER_E_LEN: usize = 8 * 40;
 const SFX_CHANNEL: i32 = 0x2B11;
-const ITEM_TYPES_LEN: usize = 136 * 12;
 const WEAPONS_LEN: usize = 256 * 6;
 const ABSORB_LEN: usize = 288 * 2;
 
@@ -62,6 +61,11 @@ impl Ai {
 
     // ---- Take damage (op 110) ----
     pub(super) fn take_damage(&self, height: i32, damage: i32, k: u8, a: u8, tile: u16) {
+        self.take_damage_x(height, damage, k, a, tile, 1)
+    }
+
+    /// `take_damage` with step 5's breath cut `breath` times (1 = the original; Insert #14744 Wink's rock = 2).
+    pub(super) fn take_damage_x(&self, height: i32, damage: i32, k: u8, a: u8, tile: u16, breath: i32) {
         let mut k = k;
         let slot = self.slot();
         let mut d = damage;
@@ -109,11 +113,16 @@ impl Ai {
         // 5.
         if k == 1 || k == 4 {
             let v = 10000 - s16(self.rd16(0x10C) as i32);
-            let r = 50i32.wrapping_mul(d).wrapping_mul(v).wrapping_div(10000);
+            let r = 50i32.wrapping_mul(d).wrapping_mul(v).wrapping_div(10000).wrapping_mul(breath);
             self.rest(s16(r).wrapping_neg(), 1);
             if height != 0x1356 {
                 d = self.call(op::HIT_LOCATION, &[slot, height, d]) as i32;
             }
+        }
+        // Mod merc_perks (Insert #14316 slice 6): Biff's hit (Pacifist) stops at the target's health - 1.
+        let biff = a < 0x40 && crate::perks::pacifist(a as usize, self.rd8_of(a as usize, 0x179));
+        if biff {
+            d = crate::perks::pacifist_damage(d, self.s8(0x183));
         }
         // 6.
         self.wr8(0x195, 1);
@@ -212,6 +221,13 @@ impl Ai {
         } else {
             if k == 1 {
                 // a.
+                // Mod merc_perks Body Slam Part B (Insert #14659): It shrugs off the leg-hit knock-down (plain 0x28
+                // hit, no extra AP); the flag goes, as after a knock-down.
+                let shrug = unsafe { (*self.w).knockdown } != 0 && self.s8(0x183) >= 15
+                    && crate::perks::hard_to_drop(slot as usize, self.rd8(0x179), true);
+                if shrug {
+                    unsafe { (*self.w).knockdown = 0 };
+                }
                 if unsafe { (*self.w).knockdown } != 0 && self.s8(0x183) >= 15 {
                     // Fan fix F11 (#70 row 3; changelog 1.15m, found by MitchShudlem, fixed by DarzaR; 1.15m TakeDamage
                     // 0x3996B): ReplaceSoldier first, so a crouching merc knocked down by a leg hit falls at once.
@@ -243,7 +259,19 @@ impl Ai {
                 // k 7, so the fall check below runs (k >= 6 there) and a merc left at 0 health falls; the end of a
                 // task then follows the 0x2C / 0x2A pictures for any damage >= 0 instead of damage > 5.
                 let small = !(d > 0x28 || tile == self.rd16(0x114) || d > 5);
-                if d > 0x28 || tile == self.rd16(0x114) {
+                // Mod merc_perks Body Slam Part B (Insert #14659): a blast (k 4) gives It the plain 0x28 hit: no 0x2C
+                // / 0x2A picture, no extra 4 AP lost, no task end.
+                let it = k == 4 && crate::perks::hard_to_drop(slot as usize, self.rd8(0x179), !small);
+                if it {
+                    if small {
+                        self.wr8(0x195, 0);
+                        if crate::fanfix::on(8) {
+                            k = 7;
+                        }
+                    } else {
+                        self.d_anim(0x28, 1);
+                    }
+                } else if d > 0x28 || tile == self.rd16(0x114) {
                     self.d_anim(0x2C, 0);
                 } else if d > 5 {
                     self.d_anim(0x2A, 0);
@@ -253,9 +281,11 @@ impl Ai {
                         k = 7;
                     }
                 }
-                extra = 4;
+                if !it {
+                    extra = 4;
+                }
                 let end = if crate::fanfix::on(8) { !small && d >= 0 } else { d > 5 };
-                if end && self.rd8(0x1B9) != 0 {
+                if end && !it && self.rd8(0x1B9) != 0 {
                     self.call(op::END_TASK, &[slot, 0]);
                 }
             }
@@ -311,7 +341,8 @@ impl Ai {
         }
         // 16.
         if a < 0x40 {
-            self.wr8(0x1DA, a);
+            // Mod merc_perks: Biff's hit leaves no attacker (0x40), so a later death is no one's kill.
+            self.wr8(0x1DA, if biff { 0x40 } else { a });
             self.hit_reaction(a, 1, d as u8);
         }
     }
@@ -498,7 +529,7 @@ impl Ai {
         }
         // 2.
         let it = unsafe { (*self.w).item_types };
-        let r = s16(get8(it, ITEM_TYPES_LEN, 12 * g + 0x0B) as i32 * 15);
+        let r = s16(get8(it, crate::perks::item_types_len(), 12 * g + 0x0B) as i32 * 15);
         if r == 0 {
             return 0;
         }
@@ -510,6 +541,8 @@ impl Ai {
         let wp = unsafe { (*self.w).weapons };
         let b = get8(wp, WEAPONS_LEN, 6 * g + 5) as i32;
         let d = s16(b.wrapping_mul(100 - fall + roll + m).wrapping_div(100));
+        let f = 100 - fall + roll + m;
+        crate::trace::roll(crate::trace::Roll::Dmg { by: self.slot() as u8, base: b, factor: f, dmg: d.max(1) });
         d.max(1)
     }
 
@@ -578,7 +611,11 @@ impl Ai {
         if height > 6000 || height < 0 {
             return 0;
         }
+        let dmg_in = d;
+        let part: u8;
+        let mut took = 0;
         if height >= 5000 {
+            part = 1;
             // 7. Head.
             // Fan fix F43 (#70 row 93; 1.15m HitLocationDamage 0x38DF9 / 0x38FA9 / 0x39031 -> tails 0x8ADCC /
             // 0x8ADF0 / 0x8AE29): helmet, item 0x31 and body armour stop a hit only at condition >= 9 (signed).
@@ -586,15 +623,24 @@ impl Ai {
             if self.rd8(0x18) != 0 && self.worn_ok(0x18) {
                 a = self.armour_piece(2, true, r, &mut d);
             }
+            took = a;
             if a == 0 {
                 d = d.wrapping_add(d.wrapping_mul(50).wrapping_div(100));
                 match self.stat_loss(0x18D, d) {
                     Some(n) => self.loss_msg(1, n),
                     None => self.loss_msg(0, 0xFF),
                 }
+                // Mod merc_perks, Concussed (Insert #14780): one more roll for a merc after the retail wisdom roll.
+                if crate::perks::merc_perks_on() && self.s < 8 {
+                    let c = crate::perks::concussion_chance(d);
+                    if self.random(100) < c {
+                        crate::perks::concuss(self.s, self.rd8(0x179), unsafe { (*self.w).day });
+                    }
+                }
             }
         } else if height >= 2500 {
             // 8. Torso.
+            part = 2;
             let mut total = 0;
             if self.rd8(0x48) == 0x31 && self.worn_ok(0x48) {
                 total += self.armour_piece(6, false, r, &mut d);
@@ -602,6 +648,7 @@ impl Ai {
             if self.rd8(0x3C) != 0 && self.worn_ok(0x3C) {
                 total += self.armour_piece(5, false, r, &mut d);
             }
+            took = total;
             if total == 0 {
                 if let Some(n) = self.stat_loss(0x18C, d) {
                     self.loss_msg(2, n);
@@ -609,6 +656,7 @@ impl Ai {
             }
         } else {
             // 9. Legs.
+            part = 3;
             d = d.wrapping_sub(d.wrapping_mul(50).wrapping_div(100));
             if let Some(n) = self.stat_loss(0x18B, d) {
                 self.loss_msg(3, n);
@@ -618,6 +666,7 @@ impl Ai {
             }
         }
         // 10.
+        crate::trace::roll(crate::trace::Roll::Loc { to: self.slot() as u8, part, dmg_in, armour: took, dmg_out: d.max(0) });
         d.max(0)
     }
 
@@ -996,5 +1045,184 @@ mod guard_world_tests {
         Ai { w: wp, h: &h, s: 7 }.loss_msg(1, 2);
         Ai { w: wp, h: &h, s: 8 }.loss_msg(0, 0xFF);
         assert_eq!((n8, log.iter().filter(|&&o| o == op::LOSS_MSG).count()), (0, 2));
+    }
+}
+
+#[cfg(test)]
+mod pitch_breath_tests {
+    use super::*;
+    use std::os::raw::c_void;
+
+    unsafe extern "C" fn ops(_c: *mut c_void, _op: i32, _a: *const i32, _n: i32, _o: *mut u8, _os: i32) -> u32 {
+        0
+    }
+
+    /// Fatigue +0x10C of slot 0 (fatigue `f0`) after take_damage_x (height 0x1356 = no hit_location) of damage `d`,
+    /// kind `k`, breath times `b`.
+    fn fatigue(f0: u16, d: i32, k: u8, b: i32) -> u16 {
+        fatigue_of(0, f0, d, k, b)
+    }
+
+    /// As fatigue, for a slot 0 record of profile `p`.
+    fn fatigue_of(p: u8, f0: u16, d: i32, k: u8, b: i32) -> u16 {
+        let mut sol = vec![0u8; 48 * 0x200];
+        sol[0x179] = p;
+        sol[0x183] = 60;
+        sol[0x184] = 60;
+        sol[0x10C..0x10E].copy_from_slice(&f0.to_le_bytes());
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        let h = Ja1Host { ctx: std::ptr::null_mut(), random: None, call: Some(ops), host_ops: !0 };
+        let wp: *mut Ja1World = &mut *w;
+        Ai { w: wp, h: &h, s: 0 }.take_damage_x(0x1356, d, k, 0x40, 0, b);
+        u16::from_le_bytes([sol[0x10C], sol[0x10D]])
+    }
+
+    /// Insert #14744: breath 2 doubles step 5's cut (50 x d x (10000 - fatigue) / 10000); breath 1 = take_damage;
+    /// kind 2 (no step 5) cuts nothing either way.
+    #[test]
+    fn breath_cut_times() {
+        assert_eq!((fatigue(0, 5, 1, 1), fatigue(0, 5, 1, 2)), (250, 500));
+        assert_eq!((fatigue(2000, 5, 1, 1), fatigue(2000, 5, 1, 2)), (2200, 2400));
+        assert_eq!((fatigue(9900, 5, 1, 1), fatigue(9900, 5, 1, 2)), (9902, 9904), "the cut shrinks near 10000");
+        assert_eq!((fatigue(0, 5, 2, 1), fatigue(0, 5, 2, 2)), (0, 0));
+    }
+
+    /// Insert #15515 part 3: a hit on Sam takes the 1.13b breath (Out of breath is for his steps and actions only).
+    #[test]
+    fn sam_hit_breath_is_1_13b() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let was = crate::perks::merc_perks_on();
+        crate::perks::merc_perks_set(true);
+        let got = (fatigue_of(crate::perks::SAM, 0, 5, 1, 1), fatigue_of(crate::perks::SAM, 2000, 5, 1, 1));
+        crate::perks::merc_perks_set(was);
+        assert_eq!(got, (250, 2200));
+    }
+}
+
+#[cfg(test)]
+mod body_slam_tests {
+    use super::*;
+    use std::os::raw::c_void;
+
+    unsafe extern "C" fn ops(ctx: *mut c_void, op: i32, a: *const i32, n: i32, _o: *mut u8, _os: i32) -> u32 {
+        let args = std::slice::from_raw_parts(a, n.max(0) as usize).to_vec();
+        (*(ctx as *mut Vec<(i32, Vec<i32>)>)).push((op, args));
+        0
+    }
+
+    /// Take damage of slot 0 (profile `p`, health 60, standing anim 4) with damage `d` of kind `k`, the knock-down flag
+    /// set; the op log and the flag after it.
+    fn hit(p: u8, k: u8, d: i32) -> (Vec<(i32, Vec<i32>)>, u8) {
+        let mut sol = vec![0u8; 48 * 0x200];
+        sol[0x179] = p;
+        sol[0x183] = 60;
+        sol[0x184] = 60;
+        sol[0x1A5] = 20;
+        sol[0x1E8] = 4; // anim 4 (standing) at index 0
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        w.knockdown = 1;
+        let mut log: Vec<(i32, Vec<i32>)> = vec![];
+        let h = Ja1Host { ctx: &mut log as *mut _ as *mut c_void, random: None, call: Some(ops), host_ops: !0 };
+        let wp: *mut Ja1World = &mut *w;
+        Ai { w: wp, h: &h, s: 0 }.take_damage(0, d, k, 0x40, 0); // blast on his own tile (+0x114 = 0)
+        let kd = w.knockdown;
+        (log, kd)
+    }
+
+    fn has(log: &[(i32, Vec<i32>)], o: i32, a1: i32) -> bool {
+        log.iter().any(|(x, a)| *x == o && a.get(1) == Some(&a1))
+    }
+
+    fn ap(log: &[(i32, Vec<i32>)]) -> i32 {
+        log.iter().find(|(x, _)| *x == op::SPEND_AP).map(|(_, a)| a[1]).unwrap()
+    }
+
+    /// Insert #14659 Part B: a leg hit (bullet, k 1, knock-down flag) knocks another merc down (+4 AP) but not It (plain
+    /// 0x28 hit, flag cleared); a blast (k 4, 50 damage) gives another merc the 0x2C picture and +4 AP, It the plain
+    /// 0x28 hit and no extra AP; mod off = retail for It.
+    #[test]
+    fn hard_to_drop_rules() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::perks::merc_perks_set(true);
+        let (it_leg, it_kd) = hit(crate::perks::IT, 1, 20);
+        let (other_leg, _) = hit(28, 1, 20);
+        let (it_blast, _) = hit(crate::perks::IT, 4, 50);
+        let (other_blast, _) = hit(28, 4, 50);
+        crate::perks::merc_perks_set(false);
+        let (off_leg, _) = hit(crate::perks::IT, 1, 20);
+        let (off_blast, _) = hit(crate::perks::IT, 4, 50);
+        assert!(has(&other_leg, op::KNOCKDOWN_ANIM, 0x28) && has(&off_leg, op::KNOCKDOWN_ANIM, 0x28));
+        assert!(!it_leg.iter().any(|(x, _)| *x == op::KNOCKDOWN_ANIM) && has(&it_leg, op::SET_ANIM, 0x28) && it_kd == 0);
+        // (the bare world cuts the damage to 0 before step 14: the AP lost = the extra 4 only)
+        assert_eq!((ap(&it_leg), ap(&other_leg), ap(&off_leg)), (0, 4, 4));
+        assert!(has(&other_blast, op::SET_ANIM, 0x2C) && has(&off_blast, op::SET_ANIM, 0x2C));
+        assert!(!has(&it_blast, op::SET_ANIM, 0x2C) && !has(&it_blast, op::SET_ANIM, 0x2A) && has(&it_blast, op::SET_ANIM, 0x28));
+        assert_eq!(ap(&other_blast) - ap(&it_blast), 4);
+        assert_eq!(ap(&other_blast), ap(&off_blast));
+    }
+
+    /// Insert #14659: the helper is It only, mercs only, mod on only.
+    #[test]
+    fn hard_to_drop_only_it() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::perks::merc_perks_set(true);
+        let got = (crate::perks::hard_to_drop(0, 57, false), crate::perks::hard_to_drop(8, 57, false), crate::perks::hard_to_drop(0, 50, false));
+        crate::perks::merc_perks_set(false);
+        assert_eq!((got, crate::perks::hard_to_drop(0, 57, false)), ((true, false, false), false));
+    }
+}
+
+#[cfg(test)]
+mod concussion_hit_tests {
+    use super::*;
+    use std::os::raw::c_void;
+
+    struct Log {
+        rolls: Vec<i32>,
+        ret: i32,
+    }
+    unsafe extern "C" fn rnd(ctx: *mut c_void, n: i32) -> i32 {
+        let l = &mut *(ctx as *mut Log);
+        l.rolls.push(n);
+        l.ret.min(n - 1).max(0)
+    }
+    unsafe extern "C" fn ops(_c: *mut c_void, _op: i32, _a: *const i32, _n: i32, _o: *mut u8, _os: i32) -> u32 {
+        0
+    }
+
+    /// The random() calls of an open head hit (height 5500, damage 10 -> 15) on slot `s` (profile 40, day 3) with
+    /// the random results `ret`, the returned damage and whether profile 40 is concussed on day 3.
+    fn head_hit(s: usize, ret: i32) -> (Vec<i32>, i32, bool) {
+        let mut sol = vec![0u8; 48 * 0x200];
+        sol[s * 0x200 + 0x179] = 40;
+        sol[s * 0x200 + 0x17A] = s as u8;
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        w.day = 3;
+        let mut log = Log { rolls: vec![], ret };
+        let h = Ja1Host { ctx: &mut log as *mut Log as *mut c_void, random: Some(rnd), call: Some(ops), host_ops: !0 };
+        let wp: *mut Ja1World = &mut *w;
+        crate::perks::concussion_set(&[]);
+        let d = Ai { w: wp, h: &h, s }.hit_location(5500, 10);
+        (log.rolls, d, crate::perks::concussed(40, 3))
+    }
+
+    /// Insert #14780: mod off = the retail random() stream (the r roll, the wisdom roll); mod on adds one roll of
+    /// 100 after the wisdom roll for a merc only; a roll under 2 x 15 = 30 % concusses, 99 does not.
+    #[test]
+    fn concussion_roll_after_wisdom_roll() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let off = head_hit(2, 0);
+        crate::perks::merc_perks_set(true);
+        let on = head_hit(2, 0);
+        let miss = head_hit(2, 99);
+        let enemy = head_hit(10, 0);
+        crate::perks::merc_perks_set(false);
+        assert_eq!(off, (vec![100, 15], 15, false));
+        assert_eq!(on, (vec![100, 15, 100], 15, true));
+        assert_eq!((miss.0.len(), miss.2), (3, false));
+        assert_eq!(enemy, (vec![100, 15], 15, false));
     }
 }

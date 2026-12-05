@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential test: the wrapper of the inventory screen, FUN_00054d50 0x54D50, original vs port.
 
-usage: .venv/bin/python validate/diff/invwrap_diff.py [ncases=1500] [DUMP] [--lib SO] [--fan 66] [--pfix 11]
+usage: .venv/bin/python validate/diff/invwrap_diff.py [ncases=1500] [DUMP] [--lib SO] [--fan 66|72] [--pfix 11]
 A case: the merc that opens the screen, the hand items, action points and +0x16A of the 8 mercs, the bytes +0x1BB and +0x130, the view mode, panel ends. The original
 runs from its first line with real ReserveAp? and ActionApCost. The screen 0x53A9C, DrawMercBody?, LoadStripPccs, DrawStripBoxes,
 the mouse limit, MouseSetPos? are stubs (inv_diff, strips_diff, invdraw_diff test them); the redraw 0x1CB78 is a stub that sets
@@ -12,6 +12,10 @@ Third part: screen_drawn 0x92DCC during and after the pick-up's screen (CursorIt
 play::pick_screen_drawn; with --fan 66 the original side runs the 1.15m bytes (cave 0x2B6A1, #70 row 90 / F66).
 The selected slot 0x284F11 (the merc shown last in the screen) is random: 1.13b reserves only for the opener
 (#2 row 47); with --pfix 11 both sides reserve for the shown merc too (pfix.py cave at 0x54E7B, port fix P11).
+--fan 72 (#70 row 31, F72): the original side runs the 1.15m wrapper (0x54D50..0x54EC7, helpers 0x54283 and
+0x54D1C): +0x1BB / +0x130 = 0 before the screen, the screen stub then writes a random +0x130 (0, 0xFF = a move into
+the hand, 3) per merc on both sides; the merc loop with real ClearTarget, AnimStep and ReserveAp?; SelectSoldier?
+0x17D80 is a stub that logs its arguments, compared with the slot that ja1f_inv_after returns (0x100 | slot).
 Exits 1 on mismatch.
 """
 import ctypes, os, random, sys
@@ -28,7 +32,8 @@ PFIX = pfix.parse(argv)
 LIB = argv[argv.index("--lib") + 1] if "--lib" in argv else os.path.join(ROOT, "port", "ja1front", "target", "release",
                                                                          "libja1front.so")
 args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] not in ("--lib", "--fan"))]
-FAN = "--fan" in argv               # --fan 66: fan fix F66 (#70 row 90) vs the 1.15m CursorItemToSoldier? + cave 0x2B6A1
+FANS = {int(x) for x in argv[argv.index("--fan") + 1].split(",")} if "--fan" in argv else set()
+FAN = 66 in FANS                    # --fan 66: fan fix F66 (#70 row 90) vs the 1.15m CursorItemToSoldier? + cave 0x2B6A1
 ncases = int(args[0]) if args else 1500
 dump = args[1] if len(args) > 1 else os.path.join(ROOT, "build", "mem_tac60.bin")
 if not os.path.exists(dump):
@@ -41,7 +46,15 @@ P.ja1f_inv_after.restype = i32
 P.ja1f_cursor_after.argtypes = [ctypes.c_uint8, ctypes.c_uint8, i32, i32, i32]
 P.ja1f_cursor_after.restype = ctypes.c_int64
 SOL, REC, MODE, ENDS, FLAG, STRIPM = 0xFA958, 0x200, 0x92DDF, 0x92E35, 0x22A02E, 0x92E4F
+FAN72 = 72 in FANS                  # --fan 72: fan fix F72 (#70 row 31) vs the 1.15m wrapper end
+P.ja1f_inv_before.argtypes = [ctypes.POINTER(port_lib.World)]
+P.ja1f_inv_before.restype = i32
+P.ja1_fan_fixes_set.argtypes = P.ja1_fan_fixes_set_hi.argtypes = [ctypes.c_uint64]
+P.ja1_fan_fixes_set(0)
+P.ja1_fan_fixes_set_hi(1 << 7 if FAN72 else 0)    # F72 = bit 7 of the high half
 e = Emu(dump=dump, fast=True)
+if FAN72:
+    e.put_115m(only=[(0x54D50, 0x54EC8), (0x54283, 0x54295), (0x54D1C, 0x54D4E)])
 P.ja1_port_fixes_set.argtypes = [ctypes.c_uint64]
 P.ja1_port_fixes_set(0)
 if PFIX is not None:
@@ -53,6 +66,7 @@ if PFIX is not None:
     pfix.apply(e, PFIX, _FrontFixes)
 rt = e.rt
 log = []
+marks = []                 # --fan 72: the +0x130 bytes that the screen stub writes (8 mercs)
 
 
 def read_u8(a):
@@ -61,6 +75,10 @@ def read_u8(a):
 
 def screen(em, a, d, *_):
     log.append(("screen", a, d & 0xFF, read_u8(MODE), read_u8(STRIPM)))
+    if FAN72:
+        log.append(("before", tuple(read_u8(SOL + k * REC + o) for k in range(8) for o in (0x1BB, 0x130))))
+        for k, m in enumerate(marks):
+            em.uc.mem_write(rt(SOL) + k * REC + 0x130, bytes([m]))
     # The screen itself does not change the mercs here.
 
 
@@ -71,7 +89,8 @@ def redraw(em, *_):
 
 e.stub(rt(0x53A9C), screen)
 e.stub(rt(0x1CB78), redraw)
-for a in (0x555DC, 0x2F928, 0x55FD8):
+e.stub(rt(0x17D80), lambda em, a, d, b, *_: log.append(("select", a & 0xFFFFFFFF, d & 0xFFFFFFFF, b & 0xFFFFFFFF)) or 0)
+for a in (0x555DC, 0x2F928, 0x55FD8) + ((0x32EB8,) if FAN72 else ()):   # F72: SpendAP?'s merc slot draw (host op)
     e.stub(rt(a), lambda em, *_: 0)
 tail = []                  # the mouse limit and the mouse move at the end of 0x54D50
 e.stub(rt(0x682AC), lambda em, a, d, b, c: tail.append(("limit", a, d, b, c)) or 0)
@@ -109,6 +128,8 @@ for case in range(ncases):
     e.uc.mem_write(rt(0x222B50), bytes([r.randrange(2)]))
     stripm = r.randrange(2)
     e.uc.mem_write(rt(STRIPM), bytes([stripm]))
+    marks[:] = [r.choice((0, 0xFF, 0xFF, 3)) for _ in range(8)]
+    e.uc.mem_write(rt(0x92DCE), bytes([r.choice((0, 0, 1))]))
     shown = r.choice((opener, opener, r.randrange(8), 9))     # the selected slot at the end of the screen
     e.uc.mem_write(rt(0x284F11), bytes([shown]))
     # The world of the port, from the same state before the call.
@@ -128,10 +149,18 @@ for case in range(ncases):
     w = port_lib.World(**{k: ctypes.cast(a, port_lib.u8p) for k, a in arrays.items()}, **sc)
     host = port_lib.Host(None, port_lib.RANDOM_FN(lambda _c, k: 0), port_lib.CALL_FN(lambda *_a: 0), 0)
     pe = ctypes.c_uint8(ends)
+    if FAN72:
+        P.ja1f_inv_before(ctypes.byref(w))
+        sol = bufs["soldiers"]
+        want_log.insert(1, ("before", tuple(sol[k * REC + o] for k in range(8) for o in (0x1BB, 0x130))))
+        for k, m in enumerate(marks):
+            sol[k * REC + 0x130] = m
     rc = P.ja1f_inv_after(ctypes.byref(w), ctypes.byref(host), opener, mode, ctypes.byref(pe))
     msgs = []
     if rc < 0:
         msgs.append(f"rc {rc}")
+    elif rc & 0x100:
+        want_log.insert(-1, ("select", rc & 0xFF, 1, 0))
     if log != want_log:
         msgs.append(f"log {log}")
     o = bytes(e.uc.mem_read(rt(SOL), 48 * REC))

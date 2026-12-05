@@ -110,7 +110,7 @@ fn status_field(p: &mut Painter, s: &[u8], x: i32, y: i32) {
 
 /// The assignment health bar; `gap_rows` = false: the gap rows are not drawn (the office ledger). Returns the gap.
 pub(crate) fn health_bar(p: &mut Painter, s: &[u8], x: i32, mut y: i32, gap_rows: bool) -> i32 {
-    let (hp, hp_max, wounds) = (sb(s, HP), sb(s, HP_MAX), sb(s, WOUNDS));
+    let (hp, hp_max, wounds) = crate::panel::bar_health(sb(s, HP), sb(s, HP_MAX), sb(s, WOUNDS));
     let nh = hp / 4;
     let nm = hp_max / 4;
     let nw = if wounds == 0 {
@@ -221,7 +221,9 @@ const SUBJECTS: [&[u8]; 5] = [b"PHYSICAL", b"MEDICAL", b"EXPLOSIVES", b"MECHANIC
 pub fn duty_flags(s: &[u8]) -> [bool; 7] {
     let doc = matches!(s[0], 0x49 | 0x4A) && s[MEDICAL] != 0;
     let rep = s[0] == 0x4B && s[MECHANICAL] != 0;
-    [true, true, true, doc, sb(s, HP) < sb(s, HP_MAX), rep, true]
+    // Mod merc_perks (Insert #15515 part 9): Bud's Not With My Hands leaves DOCTOR and REPAIR out of his menu.
+    let hands = !ja1logic::perks::no_hands(s[0x179]);
+    [true, true, true, doc && hands, sb(s, HP) < sb(s, HP_MAX), rep && hands, true]
 }
 
 /// The team slot whose duty name box holds the mouse at (x, y).
@@ -568,6 +570,33 @@ pub fn panel_button_at(x: i32, y: i32) -> Option<usize> {
     PANEL_BUTTONS.iter().position(|&(bx, by, ..)| (bx..=bx + 19).contains(&x) && (by..=by + 15).contains(&y))
 }
 
+/// The key bytes of the arrow keys on the map screens (the window and `amap key N`): 0x80 + the DOS scan code.
+pub const KEY_LEFT: u8 = 0x80 | 0x4B;
+pub const KEY_RIGHT: u8 = 0x80 | 0x4D;
+pub const KEY_UP: u8 = 0x80 | 0x48;
+pub const KEY_DOWN: u8 = 0x80 | 0x50;
+
+/// Extra X08 ARROWS (#70 row 40, 1.15m cave 0x199BC): the panel button (0..3 = buttons 10..13) of arrow key `c`, or
+/// None (extra off, or not an arrow). The caller needs a selected merc; the button acts without its press sound and
+/// pressed face.
+pub fn arrow_button(c: u8) -> Option<usize> {
+    arrow_button_on(ja1logic::fanfix::extra_on(8), c)
+}
+
+/// `arrow_button` with the extra's switch given, so a unit test needs no shared switch.
+fn arrow_button_on(on: bool, c: u8) -> Option<usize> {
+    if !on {
+        return None;
+    }
+    match c {
+        KEY_LEFT => Some(0),
+        KEY_RIGHT => Some(1),
+        KEY_UP => Some(2),
+        KEY_DOWN => Some(3),
+        _ => None,
+    }
+}
+
 /// The face of panel button i on the screen: pressed or up; `v` = the overlay V of button 14.
 pub fn panel_button(screen: &mut Painter, i: usize, pressed: bool, v: u8) {
     let (bx, by, ov, dx, dy) = PANEL_BUTTONS[i];
@@ -885,5 +914,246 @@ mod tests {
             });
             assert!(got != other, "button {i}: the overlay place shows");
         }
+    }
+
+    fn even_counts() -> [u8; 136] {
+        let mut c = [0u8; 136];
+        for t in (2..=20).step_by(2) {
+            c[t] = 1;
+        }
+        c
+    }
+
+    /// Fix(T, p): the first 4 types with a count from T, or from p when p is not among them; fewer than 4 = the
+    /// lowest of the last 4 types.
+    #[test]
+    fn fix_top_rules() {
+        let c = even_counts();
+        assert_eq!(fix_top(&c, 2, 4), 2);
+        assert_eq!(fix_top(&c, 2, 12), 12);
+        assert_eq!(fix_top(&c, 16, 16), 14);
+        assert_eq!(fix_top(&c, 3, 3), 4);
+    }
+
+    fn records(n: u8) -> Vec<[u8; 3]> {
+        (1..=n).map(|t| [t, 1, 0]).collect()
+    }
+
+    /// Strategic.md "Store up / store down", view 0: up to 4 steps of prev / next; next needs 3 more records after
+    /// the next one; the top type = the type of the result, also when R stays.
+    #[test]
+    fn store_scroll_view_0() {
+        let counts = [0u8; 136];
+        let r7 = records(7);
+        let mut st = Store { view: 0, counts: &counts, records: &r7, cur: 0, top: 0, shown: [0; 4], v: 0 };
+        assert!(st.scroll(true));
+        assert_eq!((st.cur, st.top), (3, 4));
+        assert!(!st.scroll(true));
+        assert!(st.scroll(false));
+        assert_eq!((st.cur, st.top), (0, 1));
+        assert!(!st.scroll(false));
+        st.cur = 6;
+        assert!(!st.scroll(true));
+        assert_eq!(st.top, 7);
+        st.cur = 7; // none
+        st.top = 9;
+        assert!(!st.scroll(true));
+        assert!(!st.scroll(false));
+        assert_eq!((st.cur, st.top), (7, 9));
+        let r10 = records(10);
+        let mut st = Store { view: 0, counts: &counts, records: &r10, cur: 0, top: 0, shown: [0; 4], v: 0 };
+        assert!(st.scroll(true));
+        assert_eq!((st.cur, st.top), (4, 5)); // 4 steps at most
+        st.cur = 5;
+        assert!(st.scroll(false));
+        assert_eq!((st.cur, st.top), (1, 2));
+    }
+
+    /// View 1: store down moves the top over up to 4 types (Fix after each), store up the same way down.
+    #[test]
+    fn store_scroll_view_1() {
+        let counts = even_counts();
+        let mut st = Store { view: 1, counts: &counts, records: &[], cur: 0, top: 2, shown: [0; 4], v: 0 };
+        assert!(st.scroll(true));
+        assert_eq!(st.top, 10);
+        assert!(st.scroll(true));
+        assert_eq!(st.top, 14);
+        assert!(!st.scroll(true));
+        assert!(st.scroll(false));
+        assert_eq!(st.top, 6);
+        assert!(st.scroll(false));
+        assert_eq!(st.top, 2);
+        assert!(!st.scroll(false));
+        assert_eq!(st.top, 2);
+        // Types 2..12 in a row: store down moves the top 4 types, not to the next type without a count.
+        let mut row = [0u8; 136];
+        row[2..=12].fill(1);
+        let mut st = Store { view: 1, counts: &row, records: &[], cur: 0, top: 2, shown: [0; 4], v: 0 };
+        assert!(st.scroll(true));
+        assert_eq!(st.top, 6);
+    }
+
+    /// Button 14 at its press: the view flips, V = 0x38 for view 1, 0x39 for view 0.
+    #[test]
+    fn toggle_view_flips() {
+        let mut st = Store { view: 0, counts: &[], records: &[], cur: 0, top: 0, shown: [0; 4], v: 0 };
+        toggle_view(&mut st);
+        assert_eq!((st.view, st.v), (1, 0x38));
+        toggle_view(&mut st);
+        assert_eq!((st.view, st.v), (0, 0x39));
+    }
+
+    #[test]
+    fn merc_change_and_deselect_mouse() {
+        assert_eq!(other_merc(0, 5, false), 5);
+        assert_eq!(other_merc(5, 5, true), 0);
+        assert_eq!(other_merc(2, 5, true), 3);
+        assert_eq!(other_merc(2, 5, false), 1);
+        assert_eq!(other_merc(5, 5, false), 4);
+        assert_eq!(other_merc(0, 5, true), 1);
+        assert_eq!(other_merc(1, 5, false), 0);
+        assert_eq!(other_merc(4, 5, true), 5);
+        assert_eq!(deselect_mouse(0), (28, 33));
+        assert_eq!(deselect_mouse(2), (102, 33));
+    }
+
+    /// Choose: duty 0..5 sets duty (and trainWhat when given) and asks for the accounts; FIRE / ESCORT / none do not.
+    #[test]
+    fn choose_sets_duty_and_subject() {
+        let mut s = vec![0u8; 2 * SOLDIER];
+        assert!(choose(&mut s, 1, Some((3, Some(7)))));
+        assert_eq!((s[SOLDIER + DUTY], s[SOLDIER + TRAIN_WHAT]), (3, 7));
+        assert!(choose(&mut s, 1, Some((5, None))));
+        assert_eq!((s[SOLDIER + DUTY], s[SOLDIER + TRAIN_WHAT]), (5, 7));
+        assert!(choose(&mut s, 1, Some((0, None))));
+        assert_eq!(s[SOLDIER + DUTY], 0);
+        assert!(!choose(&mut s, 1, Some((6, Some(1)))));
+        assert!(!choose(&mut s, 1, None));
+        assert_eq!((s[SOLDIER + DUTY], s[SOLDIER + TRAIN_WHAT]), (0, 7));
+        assert!(s[..SOLDIER].iter().all(|&b| b == 0));
+    }
+
+    /// Extra X08 ARROWS: left/right/up/down = buttons 10..13 (0..3); off or another key = none.
+    #[test]
+    fn arrow_keys_map_to_store_buttons() {
+        assert_eq!(arrow_button_on(true, KEY_LEFT), Some(0));
+        assert_eq!(arrow_button_on(true, KEY_RIGHT), Some(1));
+        assert_eq!(arrow_button_on(true, KEY_UP), Some(2));
+        assert_eq!(arrow_button_on(true, KEY_DOWN), Some(3));
+        assert_eq!(arrow_button_on(true, b'a'), None);
+        assert_eq!(arrow_button_on(false, KEY_LEFT), None);
+    }
+
+    /// Strategic.md "Medical units" / "Med points": kit 0x49 weight 1, 0x4A weight 2; n = signed +1 units, unit 0
+    /// condition +2, unit j >= 1 at +7 + j (signed); n <= 0 = none.
+    #[test]
+    fn med_points_and_doctor_budget() {
+        let mut s = vec![0u8; SOLDIER];
+        s[0..3].copy_from_slice(&[0x49, 2, 50]);
+        s[8] = 30;
+        s[12..15].copy_from_slice(&[0x48, 5, 99]); // not a kit
+        s[24..27].copy_from_slice(&[0x49, 0xFF, 99]); // n = -1
+        s[36..39].copy_from_slice(&[0x4A, 1, 40]);
+        s[132..135].copy_from_slice(&[0x4A, 3, 10]);
+        s[140] = 20;
+        s[141] = 0xFB; // -5
+        assert_eq!(med_points(&s), 80 + 80 + 50);
+        // Doctor: t = (100 - dex) * 20 / 100; cap = ((wis - t) * med / 100) * 2; budget = min(med points, cap).
+        s[DEXTERITY] = 90;
+        s[WISDOM] = 79;
+        s[MEDICAL] = 50;
+        assert_eq!(doctor(&s), (76, 76));
+        s[DEXTERITY] = 60;
+        s[WISDOM] = 80;
+        assert_eq!(doctor(&s), (72, 72));
+        s[0] = 0x48;
+        s[36] = 0;
+        assert_eq!(doctor(&s), (50, 72));
+    }
+
+    /// Strategic.md "Repair value": v = ((mech * dex + (level - 1) * 5) * 3) / 200; points = toolkit condition * v / 100.
+    #[test]
+    fn repair_value_and_points() {
+        let mut s = vec![0u8; SOLDIER];
+        s[MECHANICAL] = 70;
+        s[DEXTERITY] = 60;
+        s[LEVEL] = 3;
+        assert_eq!(repair(&s), (0, 63));
+        s[0] = 0x4B;
+        s[2] = 80;
+        assert_eq!(repair(&s), (50, 63));
+        s[LEVEL] = 0;
+        assert_eq!(repair(&s), (49, 62));
+        s[0] = 0x4A;
+        assert_eq!(repair(&s).0, 0);
+    }
+
+    #[test]
+    fn stat_values_and_duty_flags() {
+        let mut s = vec![0u8; SOLDIER];
+        s[0x112] = 0x23;
+        s[0x113] = 0x01;
+        s[HP] = 0x90;
+        s[HP_MAX] = 10;
+        s[AGILITY] = 41;
+        s[DEXTERITY] = 0xF0;
+        s[MEDICAL] = 0;
+        s[0x18F] = 44;
+        assert_eq!(stat_value(&s, 0), 0x123);
+        assert_eq!(stat_value(&s, 1), -112);
+        assert_eq!(stat_value(&s, 2), 41);
+        assert_eq!(stat_value(&s, 3), -16);
+        assert_eq!(stat_value(&s, 6), 44);
+        // Doctor needs a kit in place 0 and medical != 0; repair a toolkit and mechanical != 0; patient hp < hpMax.
+        s[0] = 0x49;
+        assert_eq!(duty_flags(&s), [true, true, true, false, true, false, true]);
+        s[MEDICAL] = 1;
+        assert_eq!(duty_flags(&s)[3], true);
+        s[0] = 0x4A;
+        assert_eq!(duty_flags(&s)[3], true);
+        s[0] = 0x4B;
+        s[HP] = 10;
+        assert_eq!(duty_flags(&s), [true, true, true, false, false, false, true]);
+        s[MECHANICAL] = 1;
+        assert_eq!(duty_flags(&s)[5], true);
+        s[0] = 0x49;
+        assert_eq!(duty_flags(&s)[5], false);
+    }
+
+    #[test]
+    fn mercs_in_the_sector() {
+        let mut s = vec![0u8; 8 * SOLDIER];
+        for k in [0, 1, 3] {
+            s[k * SOLDIER + IN_SECTOR] = 1;
+        }
+        assert_eq!(merc_count(&s), 2);
+        assert!(in_sector(&s, 3));
+        assert!(!in_sector(&s, 2));
+        for k in 0..8 {
+            s[k * SOLDIER + IN_SECTOR] = 1;
+        }
+        assert_eq!(merc_count(&s), 8);
+    }
+
+    /// The mouse areas of the assignment screen: edges in and out.
+    #[test]
+    fn mouse_areas() {
+        assert!(exit_at(269, 166) && exit_at(294, 181));
+        assert!(!exit_at(268, 166) && !exit_at(295, 166) && !exit_at(269, 165) && !exit_at(269, 182));
+        assert_eq!((duty_box_at(11, 7), duty_box_at(47, 15), duty_box_at(48, 7)), (Some(0), Some(0), Some(1)));
+        assert_eq!((duty_box_at(10, 7), duty_box_at(11, 6), duty_box_at(11, 16)), (None, None, None));
+        assert_eq!((duty_box_at(306, 10), duty_box_at(307, 10)), (Some(7), None));
+        assert_eq!((face_box_at(11, 20), face_box_at(41, 46), face_box_at(48, 20)), (Some(0), Some(0), Some(1)));
+        assert_eq!((face_box_at(42, 20), face_box_at(10, 20), face_box_at(11, 19), face_box_at(11, 47)),
+                   (None, None, None, None));
+        assert_eq!(face_box_at(300, 30), Some(7));
+        assert!(panel_face_at(34, 12) && panel_face_at(62, 36));
+        assert!(!panel_face_at(33, 12) && !panel_face_at(63, 12) && !panel_face_at(34, 11) && !panel_face_at(34, 37));
+        assert!(panel_body_at(161, 48) && panel_body_at(199, 84));
+        assert!(!panel_body_at(160, 48) && !panel_body_at(200, 48) && !panel_body_at(161, 47) && !panel_body_at(161, 85));
+        assert_eq!((panel_button_at(8, 25), panel_button_at(27, 40), panel_button_at(28, 25)), (Some(0), Some(0), None));
+        assert_eq!((panel_button_at(7, 25), panel_button_at(8, 24), panel_button_at(8, 41)), (None, None, None));
+        assert_eq!((panel_button_at(69, 25), panel_button_at(79, 72), panel_button_at(79, 108)), (Some(1), Some(2), Some(3)));
+        assert_eq!((panel_button_at(98, 105), panel_button_at(79, 106)), (Some(4), None));
     }
 }

@@ -248,7 +248,7 @@ impl Default for Music {
 impl Music {
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         let d = self.dir.as_ref()?;
-        std::fs::read(d.join(name)).ok().or_else(|| std::fs::read(d.join(name.to_ascii_lowercase())).ok())
+        crate::datacache::read(d.join(name)).ok().or_else(|| crate::datacache::read(d.join(name.to_ascii_lowercase())).ok())
     }
 
     /// "Load a file", PlayXmiMusic 0x5C4C8: MISC\\<name>.XMI (the FM form). `name` is the short name ("INTRO") or the
@@ -261,7 +261,7 @@ impl Music {
         }
         let base = name.rsplit('\\').next().unwrap_or(name).to_ascii_uppercase();
         let d = self.dir.as_ref().map(|d| d.join("MISC")).and_then(|m| {
-            std::fs::read(m.join(format!("{}.XMI", base))).ok().or_else(|| std::fs::read(m.join(format!("{}.xmi", base.to_ascii_lowercase()))).ok())
+            crate::datacache::read(m.join(format!("{}.XMI", base))).ok().or_else(|| crate::datacache::read(m.join(format!("{}.xmi", base.to_ascii_lowercase()))).ok())
         });
         if let Some(d) = d {
             self.size = d.len();
@@ -747,6 +747,15 @@ fn global() -> &'static Mutex<Music> {
 pub fn with<R>(f: impl FnOnce(&mut Music) -> R) -> R {
     let mut g = global().lock().unwrap_or_else(|e| e.into_inner());
     f(&mut g)
+}
+
+/// [`with`], but None when the game holds the music now (see sound::try_screen).
+pub fn try_with<R>(f: impl FnOnce(&mut Music) -> R) -> Option<R> {
+    match global().try_lock() {
+        Ok(mut g) => Some(f(&mut g)),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(f(&mut e.into_inner())),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
 }
 
 /// The game's hard-disk folder: the folder of `exe` (JA.EXE) holds MISC\ and MADLAB.AD.

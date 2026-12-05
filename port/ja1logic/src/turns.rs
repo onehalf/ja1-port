@@ -621,12 +621,24 @@ impl T {
         if self.sector_state_at(9 * self.w().cur_sector as usize + 2) == 0 {
             self.w().combat = 0;
         }
+        // Mod merc_perks (Insert #14657): the turn end of the mercs' side counts the nervous mercs' turns alone, before
+        // step 12's AP refill reads Max AP. Mod off or no nervous merc: nothing (no read).
+        if crate::perks::merc_perks_on() && (0..8).any(|k| self.g8(k, 0x19C) == 4) {
+            let so: Vec<u8> = (0..8 * 0x200).map(|i| self.g8(i / 0x200, i % 0x200)).collect();
+            crate::perks::alone_turn_end(&so);
+        }
+        // Mod merc_perks (Insert #14879): Dug In moves this turn's step bit to the last turn's.
+        crate::perks::dug_turn_end();
         // 12.
         for k in 0..0x28 {
             if self.g8(k, 0x182) != 0 && self.g8(k, 0x138) != 0 && self.g8(k, 0x183) != 0 {
                 self.call(op::START_TURN, &[k as i32]);
             }
         }
+        // Mod merc_perks (Insert #15515 part 6): Jimmy's In and Out buff counts the refills it gave (after step 12).
+        crate::perks::in_out_turn_end();
+        // Mod merc_perks (Insert #15515 part 8): Beth's Follow My Lead marks age by one turn.
+        crate::perks::follow_turn_end();
         // 13.
         for k in 0x28..0x30 {
             self.p8(k, 0x198, self.g8(k, 0x9C));
@@ -927,6 +939,10 @@ impl Ai {
         if self.rd8(0x183) == 0 {
             return;
         }
+        // Mod merc_perks (Insert #14316 slice 9b): Larry's Lab Rat line for today's dose (perks::lab_line_take).
+        if let Some(q) = crate::perks::lab_line_take(self.s) {
+            self.call(op::MERC_MESSAGE, &[slot, q as i32, 0x40, 0, 1]);
+        }
         // 8.
         self.wr8(0x1F2, 0);
         if unsafe { (*self.w).combat } != 0 {
@@ -982,10 +998,7 @@ impl Ai {
     pub(super) fn bleed(&self) {
         let slot = self.slot();
         // 1.
-        if !(self.s8(0x185) > 12 || self.s8(0x186) == 1) {
-            return;
-        }
-        if matches!(self.rd8(0x1B9), 4 | 6) {
+        if !crate::ai::bleed_runs(self.s8(0x185) as i8, self.s8(0x186) as i8, self.rd8(0x1B9)) {
             return;
         }
         // 2.
@@ -1019,7 +1032,19 @@ impl Ai {
                 }
             }
             // 4 b.
-            self.call(op::TAKE_DAMAGE, &[slot, 0x1356, 1, 3, 0x40, NONE_I]);
+            // Mod merc_perks (Insert #15515 part 1, Lazarus): a dying merc takes no bleed damage; his timer counts
+            // down on the tick and at 0 he dies.
+            match crate::perks::lazarus_bleed(self.rd8(0x179)) {
+                None => {
+                    self.call(op::TAKE_DAMAGE, &[slot, 0x1356, 1, 3, 0x40, NONE_I]);
+                }
+                Some(false) => {}
+                Some(true) => {
+                    self.wr8(0x183, 0);
+                    self.call(op::KILL, &[slot, 0]);
+                    return;
+                }
+            }
         }
         // 5.
         let id = self.rd8(0x17A) as usize;
@@ -1097,6 +1122,10 @@ impl Ai {
         if self.s8(0x183) <= 0 || self.rd8(0x188) != 0 {
             return;
         }
+        // Mod merc_perks (Insert #14657): an AP spend of any merc resets the count of each nervous merc in company.
+        if self.any_nervous() {
+            crate::perks::alone_spend(&self.merc_records());
+        }
         // 2.
         let mut d = amount as u8;
         if d != 0x63 && d != 0 {
@@ -1132,6 +1161,13 @@ impl Ai {
         let mut t = tire & 0xFFFF;
         if t != 0 {
             t = self.fatigue_scale(t);
+            // Mod merc_perks (Insert #14316 slice 2): a nervous merc alone tires faster (Insert #14891: not at Rank
+            // II / III, Steady Alone).
+            if self.perk_alone(self.s) && !self.perk_steady(self.s) {
+                t = crate::perks::alone_tire(s16(t)) & 0xFFFF;
+            }
+            // Mod merc_perks (Insert #15515 part 3): Sam's Old Hand, Out of breath: a cost x 5/4 rounded up.
+            t = crate::perks::sam_breath(self.rd8(0x179), s16(t)) & 0xFFFF;
         }
         // 4.
         if self.rd8(0x181) == 0 {
@@ -1143,6 +1179,39 @@ impl Ai {
         }
         // 5.
         self.rest(-(s16(t)), 1);
+    }
+
+    /// #74 mod (aim_chance): the fatigue part of Spend AP (steps 1, 3, the step 4 return and Rest steps 1..3) on
+    /// fatigue +0x10C and energy +0x18A only, with no op calls. For a record copy that the caller puts back.
+    pub(super) fn preview_tire(&self, tire: i32) {
+        if self.s8(0x183) <= 0 || self.rd8(0x188) != 0 {
+            return;
+        }
+        let mut t = tire & 0xFFFF;
+        if t != 0 {
+            t = self.fatigue_scale(t);
+            // Mod merc_perks (Insert #14316 slice 2): a nervous merc alone tires faster (Insert #14891: not at Rank
+            // II / III, Steady Alone).
+            if self.perk_alone(self.s) && !self.perk_steady(self.s) {
+                t = crate::perks::alone_tire(s16(t)) & 0xFFFF;
+            }
+        }
+        if self.rd8(0x181) != 0 && (self.rd8(0x182) == 0 || self.rd8(0x183) == 0 || self.rd8(0x138) == 0) {
+            return;
+        }
+        let f = s16((self.rd16(0x10C) as i32).wrapping_sub(-(s16(t))));
+        self.wr16(0x10C, if f > 0 { f as u16 } else { 0 });
+        if self.rd16(0x10C) as i16 > 10000 {
+            self.wr16(0x10C, 10000);
+        }
+        let mut e = (100 - (self.rd16(0x10C) as i16 as i32) / 100) as u8;
+        if e as i8 > 100 {
+            e = 100;
+        }
+        if (e as i8) < 0 {
+            e = 0;
+        }
+        self.wr8(0x18A, e);
     }
 
     /// Fatigue scale (turns.md).
@@ -1165,7 +1234,7 @@ impl Ai {
             c = c.wrapping_add(mt & 0xFFFF);
         }
         // 5.
-        if self.rd8(0x19C) == 5 && matches!(self.cur_anim() as i16, 0x39 | 0x3A | 0x3C) {
+        if crate::ai::swim_tired(self.rd8(0x19C), self.cur_anim()) {
             c = c.wrapping_mul(5);
         }
         // 6.
@@ -1318,6 +1387,11 @@ pub extern "C" fn ja1_effect_start(
 #[no_mangle]
 pub extern "C" fn ja1_stage_effects(w: *mut Ja1World, h: *const Ja1Host) {
     stage_effects(w, h)
+}
+/// AgeKnowledge? 0x741F8 (turns.md "Age knowledge"); the C entry is for ai_diff age (Insert #14709 part 1).
+#[no_mangle]
+pub extern "C" fn ja1_age_knowledge(w: *mut Ja1World, h: *const Ja1Host, side: i32) {
+    with(w, h, (), |t| t.age_knowledge(side as u8))
 }
 #[no_mangle]
 pub extern "C" fn ja1_stage_five(w: *mut Ja1World, h: *const Ja1Host) {
@@ -1641,7 +1715,7 @@ impl T {
     }
     /// StepApCost 0x39B30 of soldier k into tile t.
     fn swap_step_ap(&self, k: usize, t: i32) -> u8 {
-        self.a.step_cost(t, self.g8(k, 0x1A8), self.g8(k, 0x177), self.g8(k, 0x196)) as u8
+        self.a.step_cost_of(k, t, self.g8(k, 0x1A8), self.g8(k, 0x177), self.g8(k, 0x196)) as u8
     }
     /// 0x3F8A4 PlaceAt: soldier k stands at view pixel (x, y): its old tile freed, tile = ViewTile(x, y), StopAnim
     /// (k, 1), walk order none, pixel pairs +0x116/+0x118 and +0x126/+0x128 = (x, y), the tile taken, the tile bytes

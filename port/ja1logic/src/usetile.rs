@@ -24,7 +24,6 @@ const CURSOR_TO_SOLDIER: i32 = op::CURSOR_TO_SOLDIER;
 const DISARM_ASK: i32 = op::DISARM_ASK;
 const GROUND_ITEM_RESET: i32 = op::GROUND_ITEM_RESET;
 const MENU_REDRAW: i32 = op::MENU_REDRAW;
-const ITEM_TYPES_LEN: usize = 136 * 12;
 /// The four story items: (type, quote, `story` flag offset).
 const STORY_PICKUPS: [(u8, i32, i64); 4] = [(0x79, 0x12, 0x1A), (0x86, 0x15, 0x1B), (0x5F, 0x1B, 0x1D), (0x6E, 0x1F, 0x1C)];
 
@@ -123,6 +122,7 @@ impl Ai {
             (0..12)
                 .find(|k| self.ut_sector_word(0x30 + 4 * k) == tile)
                 .map(|k| self.ut_sector_word(0x30 + 4 * k + 2))
+                .map(|v| crate::perks::in_out_crate(self.rd8(0x179), self.rd8(0x192), v))
                 .unwrap_or(0)
         };
         // 2.
@@ -163,8 +163,13 @@ impl Ai {
         let a = if f < v {
             f
         } else if bar {
-            // SPEC GAP: f = 0 divides by zero in the original; a = 0.
-            if f == 0 { 0 } else { v.wrapping_mul(v).wrapping_div(f) }
+            // f = 0 divides by zero in the original (0x3B474 idiv): host op 47 div_zero (port_api.md), then a = 0.
+            if f == 0 {
+                self.call(op::DIV_ZERO, &[]);
+                0
+            } else {
+                v.wrapping_mul(v).wrapping_div(f)
+            }
         } else {
             v
         };
@@ -500,7 +505,11 @@ impl Ai {
         self.call(op::FOCUS, &[self.rd8(0x17A) as i32, 0]);
         // 3.
         let b = |o: usize| self.rd8(o) as i8 as i32;
-        let q = (b(0x18C).wrapping_mul(b(0x190)).wrapping_mul(b(0x18D)) / 10000) as u8;
+        // Mod merc_perks (Insert #15515 part 6): Jimmy's In and Out Rank II lock skill (no wisdom; the u8 steps stay).
+        let q = match crate::perks::in_out_skill(self.rd8(0x179), self.rd8(0x192), b(0x190), b(0x18C), true) {
+            Some(_) => (b(0x190).wrapping_mul(b(0x18C)) / 100) as u8,
+            None => (b(0x18C).wrapping_mul(b(0x190)).wrapping_mul(b(0x18D)) / 10000) as u8,
+        };
         let skill = q.wrapping_add(self.rd8(0x192).wrapping_mul(5));
         let skill = ((skill as i32 * b(2)) / 100) as u8;
         let need = match self.ut_w().difficulty as i8 {
@@ -527,7 +536,12 @@ impl Ai {
             self.call(op::VOICE, &[0x2B11, 0x32, 1]);
             let c = self.rd8(2);
             if c as i8 > 5 {
-                self.wr8(2, c.wrapping_sub((self.random(5) + 1) as u8));
+                // Mod merc_perks (#76 Insert #14891): Speck's Steady Hands never wears the kit (the roll stays).
+                let n = (self.random(5) + 1) as u8;
+                if !crate::perks::steady_hands(self.rd8(0x179), self.rd8(0x19C), self.rd8(0x192))
+                    && !crate::perks::in_out_no_wear(self.rd8(0x179)) {
+                    self.wr8(2, c.wrapping_sub(n));
+                }
             }
         }
     }
@@ -565,7 +579,7 @@ impl Ai {
         } else {
             r = (self.random(4) + 4) as u8;
             sample = 0x10;
-            kind = if item == 0x5D { 8 } else { 9 };
+            kind = if crate::perks::is_rock(item) { 8 } else { 9 }; // Insert #14788: is_rock
         }
         // 5.
         let vol = r.wrapping_mul(10).wrapping_add(20) as i8 as i32;
@@ -845,25 +859,34 @@ impl Ai {
             return set_off();
         }
         // 6.
-        let chance = self.s8(0x18F) * 70 / 100 + self.s8(0x18C) * 20 / 100 + self.s8(0x192) - (100 - self.s8(0x18D)) / 5;
-        if self.random(100) >= chance {
+        let chance = disarm_chance(self.s8(0x18F), self.s8(0x18C), self.s8(0x192), self.s8(0x18D));
+        let roll = self.random(100);
+        if roll >= chance {
             self.call(op::STAT_PRACTICE, &[slot, 6, 5, 0]);
+            // Mod merc_perks, Smoke's Smart Charges (Insert #15515 part 5, design #109 c15389): a small miss (Rank I)
+            // or any miss (Rank II+) cancels as the "no" answer: no blast, he can try again.
+            if crate::perks::smart_cancel(self.rd8(0x179), self.rd8(0x192), roll, chance) {
+                cancel();
+                return 0;
+            }
             return set_off();
         }
+        let salvage = crate::perks::smart_salvage(self.rd8(0x179), self.rd8(0x192));
         // 7.
         self.call(op::STAT_PRACTICE, &[slot, 6, 10, 0]);
         match self.ut_ge(g, 0) {
             0x11 => {
                 let r = self.random(9);
                 self.ut_ge_put(g, 6, 1);
-                self.ut_ge_put(g, 2, (r + 1) as u8);
+                // Smart Charges: the mine comes back at the salvage condition (the random draw stays).
+                self.ut_ge_put(g, 2, salvage.unwrap_or((r + 1) as u8));
                 self.call(GROUND_ITEM_RESET, &[g as i32]);
             }
             0x14 | 0x16 | 0x18 | 0x1A | 0x1C | 0x1D => self.ut_ge_put(g, 2, self.ut_ge(g, 2).wrapping_neg()),
             t @ (0x13 | 0x2C | 0x72 | 0x29 | 0x3F | 0x71) => {
                 self.ut_ge_put(g, 0, if matches!(t, 0x13 | 0x2C | 0x72) { 0x40 } else { 0x21 });
                 let r = self.random(10);
-                self.ut_ge_put(g, 2, (r + 1) as u8);
+                self.ut_ge_put(g, 2, salvage.unwrap_or((r + 1) as u8));
                 self.ut_ge_put(g, 1, 1);
                 self.ut_ge_put(g, 6, 1);
                 self.call(GROUND_ITEM_RESET, &[g as i32]);
@@ -878,7 +901,7 @@ impl Ai {
         }
         // 8.
         let typ = self.ut_ge(g, 0) as i64;
-        if self.ut_ge(g, 1) as i8 > 1 && get(self.ut_w().item_types, ITEM_TYPES_LEN, 12 * typ + 6) > 1 {
+        if self.ut_ge(g, 1) as i8 > 1 && get(self.ut_w().item_types, crate::perks::item_types_len(), 12 * typ + 6) > 1 {
             let base = 12 * g as usize;
             let mut j = 0usize;
             while (j as i64) < self.ut_ge(g, 1) as i8 as i64 - 1 {
@@ -896,10 +919,41 @@ impl Ai {
     }
 }
 
+/// combat.md "Disarming an explosive, exact steps" step 6: the disarm chance (DisarmExplosivePrompt 0x3BC8x, EBX at
+/// the Random roll 0x3BCEF) from the signed stat bytes explosives S[0x18F], dexterity S[0x18C], level S[0x192] and
+/// wisdom S[0x18D]: expl x 70 / 100 + dex x 20 / 100 + level - (100 - wis) / 5 (idiv: rounds toward zero). The roll
+/// passes when random(100) < chance; the value can be below 0 or above 100.
+pub fn disarm_chance(expl: i32, dex: i32, level: i32, wis: i32) -> i32 {
+    expl * 70 / 100 + dex * 20 / 100 + level - (100 - wis) / 5
+}
+
+/// #86 mod `action_chance` (Insert #14343 slice 1): the disarm chance of the soldier record `rec` (0x200 bytes) as the
+/// step 6 roll would use it; a pure read (no random call, no stat practice, no byte written). The raw value: the
+/// front-end clamps the shown number to 0..100. A null record gives 0.
+#[no_mangle]
+pub extern "C" fn ja1_disarm_chance(rec: *const u8) -> i32 {
+    if rec.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller passes a soldier record of 0x200 bytes.
+    let r = |o: usize| unsafe { *rec.add(o) } as i8 as i32;
+    disarm_chance(r(0x18F), r(0x18C), r(0x192), r(0x18D))
+}
+
 /// Op 247 mine_spotted for `Ai::dispatch`.
 pub(super) fn mine_spotted(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, g: u8) -> u8 {
     match Ai::new(w, h, slot) {
         Some(a) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.mine_spotted(tile, g))).unwrap_or(0),
+        None => 0,
+    }
+}
+
+/// UseCrowbar? 0x3B474 (combat.md "Crowbar, exact steps"); the C entry is for ai_diff crowbar (Insert #14709 part 1).
+/// SPEC GAP: a null world / host or a slot outside 0..47 gives 0 (no host call).
+#[no_mangle]
+pub extern "C" fn ja1_crowbar(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, flag: i32) -> i32 {
+    match Ai::new(w, h, slot) {
+        Some(a) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.crowbar(tile, flag as u8))).unwrap_or(0),
         None => 0,
     }
 }
@@ -1215,6 +1269,20 @@ pub extern "C" fn ja1_walter(w: *mut Ja1World, h: *const Ja1Host, slot: i32, til
 #[cfg(test)]
 mod guard_tests {
     use super::*;
+
+    #[test]
+    fn disarm_chance_preview() {
+        // #86 slice 1: the formula with idiv rounding, signed bytes, and no byte written by the preview.
+        let mut rec = vec![0u8; 0x200];
+        assert_eq!(ja1_disarm_chance(rec.as_ptr()), -20);
+        (rec[0x18F], rec[0x18C], rec[0x192], rec[0x18D]) = (60, 90, 3, 70);
+        let before = rec.clone();
+        assert_eq!(ja1_disarm_chance(rec.as_ptr()), 42 + 18 + 3 - 6);
+        assert_eq!(rec, before);
+        (rec[0x18F], rec[0x18C], rec[0x192], rec[0x18D]) = (0x80, 0xFF, 0x81, 0x80);   // -128, -1, -127, -128
+        assert_eq!(ja1_disarm_chance(rec.as_ptr()), -89 + 0 - 127 - 45);
+        assert_eq!(ja1_disarm_chance(std::ptr::null()), 0);
+    }
 
     #[test]
     fn guard_get_range() {

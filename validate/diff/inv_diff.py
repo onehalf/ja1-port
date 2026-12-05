@@ -13,7 +13,7 @@ loop leaves. UI drawing, sounds, prompts (merge question, disarm), Random, Spend
 stubbed on both sides with the same scripted results. Compared: the ordered call list (callee + arguments), the whole
 data object afterwards (soldiers, cursor item, ground items, flags) and how the run ended. Exits 1 on any mismatch.
 """
-import os, random, sys
+import os, random, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..", "..")
 sys.path[:0] = [HERE, os.path.join(ROOT, "tools")]
@@ -58,8 +58,33 @@ SEED = int(sys.argv[sys.argv.index("--seed") + 1]) if "--seed" in sys.argv else 
 VERBOSE = "-v" in sys.argv
 PORT = "--port" in sys.argv
 FAN = [int(x.strip().lstrip("Ff")) for x in sys.argv[sys.argv.index("--fan") + 1].split(",")] if "--fan" in sys.argv else None
-FAN_RUNS = {56: [(0x54A4D, 0x54A4E)]}   # #70 F56: 1.15m UseInventoryItem? pick up counts a mine down only for MineSpotted? > 0
+# --goahead (#70 row 51, extra X09 Go Ahead): camouflage gives 2 days, not 3. Original: the 1.15m bytes of the two
+# camouflage sites (AssignScreen? 0x4926D, UseInventoryItem? 0x53E1B: `mov bl,2; call 0x54A70; adc [s+0x1B1], bl`)
+# with the call sent to a scratch copy of the 1.15m test helper 0x54A70 (`cmp byte [0x22A1FA], 2; ret`): the real
+# helper address holds live 1.13b code (0x54A6E..0x54A81 is a 1.15m cave in the middle of a 1.13b block; putting it
+# there crashed the original at 0x1 in 9 of 2000 cases). Save byte 0x22A1FA = 3 (Go Ahead + quick-save mode chosen);
+# port: ja1_go_ahead_set(1).
+GOAHEAD = "--goahead" in sys.argv
+GA_RNG = random.Random(5151)          # --goahead: a camouflage kit on the cursor + a body press (own stream)
+GOAHEAD_RUNS = [(0x4926D, 0x49280), (0x53E1B, 0x53E2E)]
+FAN_RUNS = {56: [(0x54A4D, 0x54A4E)],
+            # #70 F71: UseInventoryItem? 0x543A1..0x543C4 + 0x5442E -> silent vest cave 0x19A1E..0x19A45 (MsgVestNotEmpty
+            # DL = 0, runs 0x4A7D3 / 0x4A7F2). Of the 0x5436D run only the jne target byte 0x54379 (slot != 6 now skips
+            # 0x5442E); its +0x130 OR change is row 31, left out.
+            71: [(0x54379, 0x5437A), (0x543A1, 0x543C4), (0x5442E, 0x54433), (0x19A1E, 0x19A45), (0x4A7D3, 0x4A7E0),
+                 (0x4A7F2, 0x4A7FE)],
+            # #70 F72 (row 31 part): +0x130 OR (place - 1) (the jne target byte is F71's too); 0x53C5E / 0x53DD6: the
+            # drink / camouflage AP check after the click and the cursor type test (refused -> WaitLeftUp, end)
+            # and 0x54414 -> cave 0x19A45: DrawMercBody? after the vest swap
+            72: [(0x5436D, 0x5437A), (0x53C5E, 0x53C92), (0x53DD6, 0x53E00), (0x54414, 0x54419), (0x19A45, 0x19A52)],
+            # #70 F75 (row 94): 0x54040 / 0x54CAF jump over the inline skill bonus to `call ArmorBonus?` 0x5409E / 0x54D09
+            # (1.13b: call SetViewPose? 0x2B6A0); ArmorBonus? 0x5383C also writes the view range, condition >= 10
+            75: [(0x54040, 0x54042), (0x5409E, 0x540A3), (0x54CAF, 0x54CB1), (0x54D09, 0x54D0E), (0x5383C, 0x53897)]}   # #70 F56: 1.15m UseInventoryItem? pick up counts a mine down only for MineSpotted? > 0
+F75_RNG = random.Random(7575)          # --fan 75: goggles / extended ear with conditions at the 10 edge (own stream)
+F71_RNG = random.Random(7171)          # --fan 71: empty / filled own vest pockets + a place 6 press (own stream)
 F56_RNG = random.Random(5656)          # --fan 56: MineSpotted? -1 answers (own stream: the plain cases stay)
+F72_RNG = random.Random(7272)          # --fan 72: a mouth / body press with a drink, kit or other item on the cursor (own stream)
+F72_PRESS = []                        # the press rect fuzz chose for make_events (empty = none)
 SOL = 0xFA958
 MSG = {7: 0x97887, 8: 0x98F7F, 9: 0x98FF7, 10: 0x9AE05}          # op 125 text number -> the original's string
 SOUNDS = (None, 0x91020, 0x91018, 0x9102C, 0x9100C)              # op 237 sound / text numbers (port_api.md)
@@ -118,11 +143,41 @@ class Case:
         return v % max(ai._i32(a0 & 0xFFFFFFFF), 1) if name == "random" else v
 
 
+# #86 action_chance (Insert #14343 slice 2): the kind 1 chance that the port's merge ask shows (ja1_merge_preview_*,
+# asks answered yes) must equal EDX at the original's roll compare 0x4A577 (MergeApply 0x4A4DC, kind 1 only), case
+# by case: the % is the roll's chance and nothing changes it between the ask and the roll.
+# Slice 3: for each kind 3 (explosive) merge, the condition the original writes at 0x4A7AC (EBX, clamped) and its roll
+# ([esp+8], Random 0x4A6C4) must equal clamp(base - roll, 10, 100) with the base that the port's ask showed; so the
+# shown range clamp(base - 99)..clamp(base) holds every real outcome, and the base is the roll's base.
+MERGE_PV = {"orig": [], "port": [], "rolls": 0, "orig3": [], "port3": [], "conds": 0}
+
+
+def merge_cond(base, roll):
+    return max(10, min(100, base - roll))
+
+
 def run_dump(path, rng, n):
     e = Emu(dump=path, fast=True)
+    if PORT and not STRIP:
+        from unicorn import UC_HOOK_CODE
+        from unicorn.x86_const import UC_X86_REG_EDX
+        e.uc.hook_add(UC_HOOK_CODE, lambda uc_, *_: MERGE_PV["orig"].append(ai._i32(uc_.reg_read(UC_X86_REG_EDX))),
+                      begin=e.rt(0x4A577), end=e.rt(0x4A577))
+        from unicorn.x86_const import UC_X86_REG_EBX
+        e.uc.hook_add(UC_HOOK_CODE, lambda uc_, *_: MERGE_PV["orig3"].append(
+            (ai._i32(uc_.reg_read(UC_X86_REG_EBX)),
+             ai._i32(struct.unpack("<I", uc_.mem_read(uc_.reg_read(UC_X86_REG_ESP) + 8, 4))[0]))),
+            begin=e.rt(0x4A7AC), end=e.rt(0x4A7AC))
     if FAN is not None:                  # original: only these fixes' 1.15m bytes; port: only their mask bits
         e.put_115m(only=[r_ for f_ in FAN for r_ in FAN_RUNS[f_]])
         port_lib.fan_fixes(sum(1 << (f_ - 1) for f_ in FAN))
+    if GOAHEAD:
+        e.put_115m(only=GOAHEAD_RUNS)
+        helper = e.alloc(b"\x80\x3D" + struct.pack("<I", e.rt(0x22A1FA)) + b"\x02\xC3")
+        for site in (0x49275, 0x53E23):                # call rel32 -> the scratch helper
+            e.w32(e.rt(site) + 1, helper - (e.rt(site) + 5))
+        e.w8(e.rt(0x22A1FA), 3)
+        port_lib.lib().ja1_go_ahead_set(1)
     if PFIX is not None:                 # original: the asm form of each port fix; port: its P mask bits
         pfix.apply(e, PFIX, port_lib)
     rt = e.rt
@@ -257,7 +312,12 @@ def run_dump(path, rng, n):
             else:
                 raise SystemExit(f"inv_diff --port: unmapped op {name} {list(a)}")
             c.log.append((stub, conv(STUBS[stub][1], vals, False)))
-            return c.take(stub, vals[0] if vals else 0) & 0xFFFFFFFF, None
+            r_ = c.take(stub, vals[0] if vals else 0)
+            if name == "merge_prompt" and r_ == 1 and port_lib.lib().ja1_merge_preview_kind() == 1:
+                MERGE_PV["port"].append(port_lib.lib().ja1_merge_preview_chance())   # #86: the % shown at this ask
+            if name == "merge_prompt" and r_ == 1 and port_lib.lib().ja1_merge_preview_kind() == 3:
+                MERGE_PV["port3"].append(port_lib.lib().ja1_merge_preview_base())    # #86 slice 3: the shown base
+            return r_ & 0xFFFFFFFF, None
 
         def rnd(n):
             c.log.append(("random", conv("n", [n], False)))
@@ -330,6 +390,7 @@ def run_dump(path, rng, n):
         pre = bytes(e.uc.mem_read(rt(DATA_LO), DATA_HI - DATA_LO))
         redraw = rng.choice([0, 0, 1])
         # original
+        MERGE_PV["orig"].clear(); MERGE_PV["port"].clear(); MERGE_PV["orig3"].clear(); MERGE_PV["port3"].clear()
         c.reset(); c.ended = False; case[0] = c
         sp = e.r32(rt(0x100958) + 4 * slot)
         try:
@@ -358,6 +419,14 @@ def run_dump(path, rng, n):
         COVER.update({nm for nm, *_ in log_o} | {"end " + how_o})
         post_m = bytes(e.uc.mem_read(rt(DATA_LO), DATA_HI - DATA_LO))
         bad = []
+        if PORT and not STRIP:
+            MERGE_PV["rolls"] += len(MERGE_PV["orig"])
+            if MERGE_PV["orig"] != MERGE_PV["port"]:
+                bad.append(f"merge preview: original roll chances {MERGE_PV['orig']}, port shown {MERGE_PV['port']}")
+            MERGE_PV["conds"] += len(MERGE_PV["orig3"])
+            if (len(MERGE_PV["orig3"]) != len(MERGE_PV["port3"])
+                    or any(merge_cond(b, r) != v for (v, r), b in zip(MERGE_PV["orig3"], MERGE_PV["port3"]))):
+                bad.append(f"merge cond preview: original (cond, roll) {MERGE_PV['orig3']}, port shown bases {MERGE_PV['port3']}")
         if how_o != how_m:
             bad.append(f"end: original {how_o}, mirror {how_m}")
         if log_o != log_m:
@@ -475,6 +544,36 @@ def fuzz(w, rng, slot, stackable, ammo):
         if g < 200 and rng.random() < .3:
             w.s8(inv.G_GROUND + 12 * g + 6, 0xFF)
             w.s8(inv.G_GROUND + 12 * g + 2, rng.choice([0x80, 0xF0, 50]))
+    if FAN and 72 in FAN:                             # #70 F72: the old +0x130 mark that the OR keeps (own stream)
+        s[0x130] = F71_RNG.choice([0, 0, 1, 5, 0x80])
+    F72_PRESS.clear()
+    if FAN and 72 in FAN and F72_RNG.random() < .3:   # #70 F72: 0x53C5E / 0x53DD6 type tests come before the AP check
+        w.s8(inv.CURSOR, F72_RNG.choice([0x41, 0x4F, 0x47, 0x27, 0]))
+        w.s8(inv.CURSOR + 1, 1)
+        w.s8(inv.CURSOR + 2, F72_RNG.choice([100, 50, 5]))
+        F72_PRESS.append(F72_RNG.choice([(108, 62, 156, 86), (112, 82, 150, 118)]))
+    if FAN and 75 in FAN and F75_RNG.random() < .7:   # #70 F75: goggles + extended ear, conditions at the 10 edge
+        for o_, ty_ in ((0x24, 0x27), (0x30, 0x2B)):
+            w.s8(s.addr + o_, F75_RNG.choice([ty_, ty_, 0]))
+            w.s8(s.addr + o_ + 1, 1)
+            w.s8(s.addr + o_ + 2, F75_RNG.choice([0, 9, 10, 11, 30, 99, 100, 0x80]))
+    if GOAHEAD and GA_RNG.random() < .4:              # --goahead: one camouflage kit on the cursor
+        w.s8(inv.CURSOR, 0x47)
+        w.s8(inv.CURSOR + 1, GA_RNG.choice([1, 1, 1, 2]))
+        w.s8(inv.CURSOR + 2, GA_RNG.choice([100, 40, 21, 20, 5]))
+    if FAN and 71 in FAN and F71_RNG.random() < .3:   # #70 F71: place 6 with own pockets empty or not
+        empty = F71_RNG.random() < .6
+        for q in range(7, 12):
+            w.s8(s.addr + 12 * q, 0 if empty else F71_RNG.choice([0, 0x27, 0x41, 0x47]))
+            w.s8(s.addr + 12 * q + 1, 1)
+            w.s8(s.addr + 12 * q + 2, 100)
+        if not empty:
+            w.s8(s.addr + 12 * F71_RNG.randrange(7, 12), 0x41)
+        w.s8(s.addr + 72, F71_RNG.choice([0, 0x33, 0x34, 0x35]))
+        w.s8(inv.CURSOR, F71_RNG.choice([0, 0x32, 0x33, 0x34, 0x35, 0x41]))
+        w.s8(inv.CURSOR + 1, 1)
+        w.s8(inv.VEST_OWNER, F71_RNG.choice([0x40, slot, F71_RNG.randrange(8), F71_RNG.randrange(8)]))
+        return ("press", 6)
     if rng.random() < .08:                            # 0x538FC: a smaller vest on place 6, pockets drop to the ground
         w.s8(s.addr + 72, rng.choice([0x33, 0x34, 0x35]))
         v = w.g8(s.addr + 72)                         # a smaller vest, or the same type (no drop; box 1 #45 c13004)
@@ -555,6 +654,13 @@ def port_safe_events(events, item_pos):
 
 def make_events(rng, item_pos, slot_pos, pair=False):
     ev = []
+    if GOAHEAD and GA_RNG.random() < .4:              # --goahead: press the body rect (camouflage, 0x53E00)
+        x, y = 112 + GA_RNG.randrange(39), 82 + GA_RNG.randrange(37)
+        ev += [(x, y, 1, 0, 0), (x, y, 0, 0, 0)]
+    if F72_PRESS:                                     # --fan 72: the mouth or body press that fuzz chose
+        x0, y0, x1, y1 = F72_PRESS.pop()
+        x, y = F72_RNG.randrange(x0, x1 + 1), F72_RNG.randrange(y0, y1 + 1)
+        ev += [(x, y, 1, 0, 0), (x, y, 0, 0, 0)]
     if isinstance(pair, tuple):                       # a first press that fuzz prepared (fuzz, the end)
         x, y = item_pos[pair[1]]
         ev += [(x + 2, y + 2, 1, 0, 0), (x + 2, y + 2, 0, 0, 0)]
@@ -606,6 +712,14 @@ def main():
         total += per
     if VERBOSE:
         print(" ".join(f"{k}:{v}" for k, v in sorted(COVER.items())))
+    if PORT and not STRIP:
+        print(f"merge preview: {MERGE_PV['rolls']} kind 1 rolls, {MERGE_PV['conds']} kind 3 conditions")
+        if MERGE_PV["rolls"] < 5 and N >= 2000:
+            fails += 1
+            print(f"MISMATCH merge preview: only {MERGE_PV['rolls']} kind 1 rolls (floor 5)")
+        if MERGE_PV["conds"] < 5 and N >= 2000:          # the --fan 71,72 variant gets 9
+            fails += 1
+            print(f"MISMATCH merge preview: only {MERGE_PV['conds']} kind 3 conditions (floor 5)")
     print(f"inv_diff: {total} cases on {len(dumps)} dumps, {fails} mismatches")
     sys.exit(1 if fails else 0)
 

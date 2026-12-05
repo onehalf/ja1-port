@@ -68,7 +68,16 @@ pub struct EvLog {
     battle: Option<(Vec<u8>, Vec<u8>, Option<usize>)>,
     /// Guards who quit this morning (op 261 kinds 0 / 1) and the tappers of the table at that moment.
     quit: Option<(i32, u32, u64)>,
+    /// The last op 124 nearest_merc answer (slot, distance): the `near` of the DAY 4 `say` line that follows it.
+    near: Option<(i32, i32)>,
     polls: u64,
+    /// #107 slice 2 ROLLS: the roll records of the open shots (shooter, record), and the shooter of the last damage
+    /// record (the hit location record right after it belongs to the same shot).
+    rolls: Vec<(usize, ja1logic::trace::Roll)>,
+    roll_by: Option<usize>,
+    /// Insert #15712: hits that armour stopped whole since the last poll (shooter of the newest damage record, if
+    /// any; victim): each closes the open shot at that victim as `hit 0 ... armor` (no health drop shows it).
+    armour: Vec<(Option<usize>, usize)>,
     st_ptr: usize,
     /// The owned bit of each sector as the last gained / lost line (or the first poll) gave it: a second world
     /// buffer that takes over a change gives no second line.
@@ -97,13 +106,30 @@ fn item_totals(items: &[u8; 24]) -> [u32; 256] {
 /// `JA1_RECORD_DIR`.
 static TO_STDERR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether the event lines run (JA1_EVENTS, the recorder or the event log; EvLog::new / log_switch).
+static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `out` writes anything now (callers outside events.rs test it before they format a line).
+pub fn on() -> bool {
+    ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One event line to stderr (JA1_EVENTS=1; not the `ev rnd` draw lines: thousands a day), the recorder's events.log
+/// and the event log ring (Insert #15332 part 1: the one source of every log line).
+pub fn out(line: &str) {
+    if !on() {
+        return;
+    }
+    if TO_STDERR.load(std::sync::atomic::Ordering::Relaxed) && !line.starts_with("ev rnd ") {
+        eprintln!("{}", line);
+    }
+    crate::record::event(line);
+    crate::eventlog::push(line);
+}
+
 macro_rules! ev_out {
     ($($a:tt)*) => {{
-        let line = format!($($a)*);
-        if TO_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
-            eprintln!("{}", line);
-        }
-        crate::record::event(&line);
+        out(&format!($($a)*));
     }};
 }
 
@@ -120,6 +146,53 @@ fn posture(w: &Ja1World, anim: u16) -> u8 {
     unsafe { *w.posture.add(anim as usize) }
 }
 
+/// The `say` line of host op 54 merc_message (slot, message q): T = the soldier's tile, N = the turn count; DAY 4 (the
+/// nervous merc's "alone" quote, update.rs ActiveFrame step 3) adds ` near D` = the op 124 answer that call used.
+pub fn say_line(slot: usize, q: i32, tile: u16, turn: i32, near: Option<i32>) -> String {
+    let mut l = format!("ev say {} quote {} tile {} turn {}", who(slot), q, tile, turn);
+    if let (4, Some(d)) = (q, near) {
+        l += &format!(" near {d}");
+    }
+    l
+}
+
+/// #107 slice 2 ROLLS: the ring lines of shooter `by`'s oldest shot (its to-hit roll up to the next one; a damage
+/// record joins the hit location record right after it), taken out of `rolls`.
+fn shot_rolls(rolls: &mut Vec<(usize, ja1logic::trace::Roll)>, by: usize) -> Vec<String> {
+    use ja1logic::trace::Roll;
+    let mut mine = vec![];
+    let mut hits = 0;
+    let mut i = 0;
+    while i < rolls.len() {
+        if rolls[i].0 == by {
+            if matches!(rolls[i].1, Roll::Hit { .. }) {
+                hits += 1;
+                if hits == 2 {
+                    break;
+                }
+            }
+            mine.push(rolls.remove(i).1);
+        } else {
+            i += 1;
+        }
+    }
+    let mut out: Vec<String> = vec![];
+    for r in mine {
+        match r {
+            Roll::Hit { chance, roll, .. } => out.push(format!("ev roll hit {} {}", chance, roll)),
+            Roll::Dmg { base, factor, dmg, .. } => out.push(format!("ev roll dmg {} {} {}", base, factor, dmg)),
+            Roll::Loc { part, dmg_in, armour, dmg_out, .. } => {
+                let t = format!("{} {} {} {}", part, dmg_in, armour, dmg_out);
+                match out.last_mut() {
+                    Some(l) if l.starts_with("ev roll dmg ") && l.split(' ').count() == 6 => *l += &format!(" {}", t),
+                    _ => out.push(format!("ev roll loc {}", t)),
+                }
+            }
+        }
+    }
+    out
+}
+
 fn who(k: usize) -> String {
     match k {
         0..=7 => format!("merc {}", k),
@@ -128,13 +201,65 @@ fn who(k: usize) -> String {
     }
 }
 
+/// The kind of the last load (Insert #15332 part 2): `quick` (Quick Restore), `day` (Restore Game), `continue`
+/// (Continue, Continue last day); the next poll writes `ev load <kind> day <N>` with the loaded world's day.
+static LOADED: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// Whether a pending line (load, sector entry) will be written: the lines run or will run (before EvLog::new).
+fn wanted() -> bool {
+    on() || crate::record::on() || crate::eventlog::on() || std::env::var("JA1_EVENTS").is_ok_and(|v| v == "1")
+}
+
+/// A load happened (the last call before a poll wins: Continue last day = a Quick Restore + `continue`).
+pub fn loaded(kind: &'static str) {
+    if !wanted() {
+        return;
+    }
+    if let Ok(mut g) = LOADED.lock() {
+        *g = Some(kind);
+    }
+}
+
+/// The `ev load` line of a pending load, taken.
+fn load_line(day: i32) -> Option<String> {
+    LOADED.lock().ok()?.take().map(|k| format!("ev load {} day {}", k, day))
+}
+
+/// A sector entry (Insert #15332 part 3): the library's sector entry or traverse setup ran (host.rs); the next poll
+/// writes `ev enter sector S` with the world's current sector.
+static ENTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A sector entry happened.
+pub fn entered() {
+    if wanted() {
+        ENTERED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 impl EvLog {
     pub fn new() -> EvLog {
         let err = std::env::var("JA1_EVENTS").is_ok_and(|v| v == "1");
         TO_STDERR.store(err, std::sync::atomic::Ordering::Relaxed);
-        let on = err || crate::record::on();
+        let on = err || crate::record::on() || crate::eventlog::on();
         ja1logic::trace::set_on(on);
+        crate::eventlog::keep(crate::eventlog::on());
+        ja1logic::trace::set_rolls(on);
+        ON.store(on, std::sync::atomic::Ordering::Relaxed);
         EvLog { on, ..Default::default() }
+    }
+
+    /// #107 mod event_log is live (the H card MODS page): switched on in a run, the lines start at the next poll (a
+    /// fresh compare, as at a new world buffer); switched off, the ring keeps no more lines.
+    fn log_switch(&mut self) {
+        let log = crate::eventlog::on();
+        crate::eventlog::keep(log);
+        if log && !self.on {
+            self.on = true;
+            self.snap = None;
+            ja1logic::trace::set_on(true);
+            ja1logic::trace::set_rolls(true);
+            ON.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// Compares the world `w` with the last poll and prints the events between them.
@@ -142,10 +267,18 @@ impl EvLog {
     /// # Safety
     /// `w` is null or a bound library world whose buffers have the sizes of world.rs.
     pub unsafe fn poll(&mut self, w: *const Ja1World) {
+        self.log_switch();
         if !self.on || w.is_null() || (*w).soldiers.is_null() || (*w).sector_state.is_null() {
             return;
         }
         let w = &*w;
+        if let Some(l) = load_line(w.day as i32) {
+            out(&l);
+        }
+        if ENTERED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            ev_out!("ev enter sector {}", w.cur_sector);
+        }
+        self.take_rolls();
         let sol = std::slice::from_raw_parts(w.soldiers as *const u8, SLOTS * REC);
         let st = std::slice::from_raw_parts(w.sector_state as *const u8, SECTORS * 9);
         let codes = if w.move_codes.is_null() { None } else { Some(std::slice::from_raw_parts(w.move_codes as *const u8, 2 * 3136)) };
@@ -244,6 +377,21 @@ impl EvLog {
                 for (m, s) in self.ap_mark.iter_mut().zip(cur.iter()) {
                     *m = s.ap;
                 }
+            }
+        }
+        // Insert #15712: a hit that armour stopped whole (hit_location gave 0) closes the open shot at that soldier (of
+        // the shooter of the newest damage record, when one came first) as a hit for 0, before a new Launch of its
+        // shooter closes it as a miss. With no such shot, the shooter's newest open shot gives an `ev hit` line, as a
+        // wound with no victim match.
+        for (by, j) in std::mem::take(&mut self.armour) {
+            if let Some(i) = self.shots.iter().position(|s| s.victim == Some(j) && by.is_none_or(|b| s.by == b)) {
+                let mut s = self.shots.remove(i);
+                s.hp = cur[j].hp; // the health line "x->x": nothing came off
+                self.hit_by[j] = Some(s.by);
+                self.result(&s, Some(cur[j].hp), &cur);
+            } else if let Some(s) = by.and_then(|b| self.shots.iter().rev().find(|s| s.by == b)) {
+                self.hit_by[j] = Some(s.by);
+                ev_out!("ev hit {} by {} hp {}->{} armor", who(j), who(s.by), cur[j].hp, cur[j].hp);
             }
         }
         // Shots: a new Launch closes the shooter's open shot.
@@ -411,7 +559,7 @@ impl EvLog {
         // SAFETY: `accounts` is null or the world's Day accounts (more than 0x58 bytes).
         let wage = if w.accounts.is_null() { None } else { Some(unsafe { (w.accounts.add(0x54) as *const i32).read_unaligned() }) };
         if self.day.is_some_and(|d| d != w.day) {
-            ev_out!("ev day {}", w.day);
+            ev_out!("ev day {} sector {}", w.day, w.cur_sector);
             self.clock = None;
             self.took.clear();
         }
@@ -481,11 +629,25 @@ impl EvLog {
     ///
     /// # Safety
     /// As in `poll`; `args` holds `nargs` values.
+    /// Op 124 nearest_merc answered `d` for `slot` (play.rs cb_call): kept for the next DAY 4 `say` line.
+    pub fn nearest(&mut self, slot: i32, d: i32) {
+        self.near = Some((slot, d));
+    }
+
     pub unsafe fn host_op(&mut self, w: *const Ja1World, op: i32, args: *const i32, nargs: i32) {
+        self.log_switch();
         if !self.on || w.is_null() || (*w).sector_state.is_null() || nargs < 2 {
             return;
         }
         let w = &*w;
+        if op == 54 && !w.soldiers.is_null() {
+            let (slot, q) = ((*args).clamp(0, 47) as usize, *args.add(1) & 0xFF);
+            let t = w.soldiers.add(slot * 0x200 + 0x114);
+            let tile = u16::from_le_bytes([*t, *t.add(1)]);
+            let near = self.near.take().filter(|n| n.0 as usize == slot).map(|n| n.1);
+            ev_out!("{}", say_line(slot, q, tile, self.turn, near));
+            return;
+        }
         let st = std::slice::from_raw_parts(w.sector_state as *const u8, SECTORS * 9);
         let (a0, a1) = (*args, *args.add(1));
         let taps = |st: &[u8]| (0..60).map(|s| st[s * 9 + 3] as u32).sum::<u32>();
@@ -534,12 +696,40 @@ impl EvLog {
     fn result(&mut self, s: &Shot, hp: Option<u8>, cur: &[Snap]) {
         let mut line = format!("ev shot {} -> ", who(s.by));
         match (s.victim, hp) {
+            // Insert #15712: no health drop = armour took the whole hit (only `armour` closes a shot so).
+            (Some(v), Some(h)) if h >= s.hp => line += &format!("{} hit 0 hp {}->{} armor", who(v), s.hp, h),
             (Some(v), Some(h)) => line += &format!("{} hit {} hp {}->{}", who(v), s.hp.saturating_sub(h), s.hp, h),
             (Some(v), None) => line += &format!("{} miss", who(v)),
             (None, _) => line += &format!("tile {} miss", s.target),
         }
         ev_out!("{} ap {}->{}", line, s.ap, cur[s.by].ap);
         self.ap_mark[s.by] = cur[s.by].ap;
+        for l in shot_rolls(&mut self.rolls, s.by) {
+            out(&l);
+        }
+    }
+
+    /// #107 slice 2 ROLLS: the library's roll records since the last poll, each with its shooter.
+    fn take_rolls(&mut self) {
+        use ja1logic::trace::Roll;
+        for r in ja1logic::trace::take_rolls() {
+            let by = match r {
+                Roll::Hit { by, .. } | Roll::Dmg { by, .. } => Some(by as usize),
+                Roll::Loc { .. } => self.roll_by,
+            };
+            if let Roll::Loc { to, armour, dmg_out: 0, .. } = r {
+                if armour > 0 && (to as usize) < SLOTS {
+                    self.armour.push((self.roll_by, to as usize));
+                }
+            }
+            self.roll_by = if let Roll::Dmg { by, .. } = r { Some(by as usize) } else { None };
+            if let Some(b) = by {
+                if self.rolls.len() == 64 {
+                    self.rolls.remove(0);
+                }
+                self.rolls.push((b, r));
+            }
+        }
     }
 
     /// The end of a turn or a fight: the open shots are misses; the walk lines of the turn.
@@ -547,6 +737,8 @@ impl EvLog {
         for s in std::mem::take(&mut self.shots) {
             self.result(&s, None, cur);
         }
+        self.rolls.clear();
+        self.armour.clear();
         for k in 0..SLOTS {
             if let Some(f) = self.walk_from[k].take() {
                 let t = cur[k].tile;
@@ -563,5 +755,38 @@ impl EvLog {
         if let Some(cur) = self.snap.clone() {
             self.close_all(&cur);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #107 slice 2 ROLLS: each shot takes its shooter's records up to its next to-hit roll; damage joins the hit
+    /// location right after it; other shooters' records stay.
+    #[test]
+    fn shot_roll_lines() {
+        use ja1logic::trace::Roll;
+        let mut r = vec![
+            (0, Roll::Hit { by: 0, chance: 58, roll: 31 }),
+            (41, Roll::Hit { by: 41, chance: 40, roll: 90 }),
+            (0, Roll::Dmg { by: 0, base: 36, factor: 87, dmg: 31 }),
+            (0, Roll::Loc { to: 41, part: 2, dmg_in: 31, armour: 10, dmg_out: 21 }),
+            (0, Roll::Hit { by: 0, chance: 50, roll: 70 }),
+            (0, Roll::Loc { to: 41, part: 3, dmg_in: 9, armour: 0, dmg_out: 5 }),
+        ];
+        assert_eq!(shot_rolls(&mut r, 0), vec!["ev roll hit 58 31", "ev roll dmg 36 87 31 2 31 10 21"]);
+        assert_eq!(r.len(), 3);
+        assert_eq!(shot_rolls(&mut r, 0), vec!["ev roll hit 50 70", "ev roll loc 3 9 0 5"]);
+        assert_eq!(shot_rolls(&mut r, 41), vec!["ev roll hit 40 90"]);
+        assert!(r.is_empty() && shot_rolls(&mut r, 0).is_empty());
+    }
+
+    /// Insert #14308 todo 1: the `say` line of a merc message, and the DAY 4 line with the NearestMerc answer.
+    #[test]
+    fn say_lines() {
+        assert_eq!(say_line(2, 13, 1371, 3, None), "ev say merc 2 quote 13 tile 1371 turn 3");
+        assert_eq!(say_line(2, 13, 1371, 3, Some(7)), "ev say merc 2 quote 13 tile 1371 turn 3", "near only on DAY 4");
+        assert_eq!(say_line(5, 4, 900, 0, Some(6)), "ev say merc 5 quote 4 tile 900 turn 0 near 6");
     }
 }

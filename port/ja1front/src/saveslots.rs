@@ -41,7 +41,7 @@ impl Headers {
         let mut h = Headers::default();
         for n in 0..10 {
             h.days[n] = 0xFFFF;
-            if let Ok(f) = std::fs::read(dir.join(slot_file(n))) {
+            if let Ok(f) = std::fs::read(crate::iso::any_case(&dir.join(slot_file(n)))) {
                 h.used[n] = true;
                 let mut b = [0u8; 28];
                 let m = f.len().min(28);
@@ -488,10 +488,10 @@ pub fn finish(w: &mut crate::world::World, sl: &SlotList, out: Outcome, dir: Opt
     };
     let path = dir.join(slot_file(n));
     if sl.mode == SAVE {
-        if let Err(e) = std::fs::write(&path, w.save_bytes()) {
-            eprintln!("save: {}: {}", path.display(), e);
-        }
-        return format!("slots saved {}", n);
+        // Insert #14698 part A: an error keeps the old file and its side files and says so.
+        let s = w.save_bytes();
+        let ok = crate::savewrite::write_save(&path, &s, &w.profiles);
+        return format!("slots {} {}", if ok { "saved" } else { "failed" }, n);
     }
     match crate::world::World::load(iso, exe, &path.to_string_lossy()) {
         Ok(mut nw) => {
@@ -502,6 +502,7 @@ pub fn finish(w: &mut crate::world::World, sl: &SlotList, out: Outcome, dir: Opt
             // strategic.md "The day replay": no load writes replay_carry (the original's byte is not in a save).
             nw.replay_carry = w.replay_carry;
             *w = nw;
+            crate::events::loaded("day");
             format!("slots restored {} day {}", n, w.day)
         }
         Err(e) => {

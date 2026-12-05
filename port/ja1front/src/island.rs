@@ -45,7 +45,7 @@ fn pic(main: &[u8], name: &str) -> Result<Vec<u8>, i32> {
 
 fn load(exe: &str) -> Result<MapData, i32> {
     let dir = std::path::Path::new(exe).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let main = std::fs::read(dir.join("DAT").join("MAIN.DAT")).map_err(|_| crate::E_FILE)?;
+    let main = crate::datacache::read(dir.join("DAT").join("MAIN.DAT")).map_err(|_| crate::E_FILE)?;
     let dark = pic(&main, "MAPDARK.PCC")?;
     let bright = pic(&main, "MAP.PCC")?;
     let mut buf = vec![0u8; 640 * 200];

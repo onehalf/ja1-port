@@ -1049,7 +1049,8 @@ impl Ai {
                 self.wr16(GOAL, self.rd16(TILE));
                 self.wr16(0x120, NONE);
                 self.call(op::STOP_WALK, &[slot, 0]);
-                if self.s8(HP) <= 0 {
+                if self.s8(HP) <= 0 && !self.lazarus_save() {
+                    crate::perks::lazarus_end(self.rd8(0x179));
                     self.call(op::KILL, &[slot, 0]);
                     go = false;
                 }
@@ -1057,7 +1058,8 @@ impl Ai {
             0x1EE => {
                 self.next_word();
                 let t = self.s16_at(0xDC);
-                if t != NONE as i32 && self.rd8(0x001) != 0 {
+                // (Body Slam Part A, Insert #14664: It's fist = the Knife with count 1.)
+                if t != NONE as i32 && self.hand_count() != 0 {
                     self.call(op::START_ATTACK, &[slot, t]);
                     self.call(op::ATTACK_GO, &[slot, t]);
                 }
@@ -1453,5 +1455,37 @@ mod guard_world_tests {
         let ai = Ai { w: &mut *w, h: &h, s: 0 };
         assert!(ai.occupy_for(0xC40, 0));
         assert!(!ai.occupy_for(0xC41, 0));
+    }
+}
+
+impl Ai {
+    /// Mod merc_perks (Insert #15515 part 1, Lazarus): Needle's slot and level when he is on the team, in the sector
+    /// and able to act (alive, health 15+; as nearest_merc_mod), else None.
+    pub(super) fn needle_able(&self) -> Option<(usize, u8)> {
+        (0..8usize).find(|&k| {
+            self.rd8_of(k, 0x179) == crate::perks::NEEDLE && self.rd8_of(k, 0x188) == 0
+                && self.rd8_of(k, 0x183) as i8 >= 15 && self.rd8_of(k, 0x182) != 0 && self.rd8_of(k, 0x138) != 0
+        }).map(|k| (k, self.rd8_of(k, 0x192)))
+    }
+
+    /// Lazarus at the fall end (word 0x1EC) of this soldier with health 0 or less: true = Needle saves him, he lies
+    /// dying at health 1 with the bleeding mark and Needle says DAY 17 ("We won't leave the wounded behind!").
+    fn lazarus_save(&self) -> bool {
+        let needle = self.needle_able();
+        let day = unsafe { (*self.w).day };
+        if !crate::perks::lazarus_save(self.s, self.rd8(0x179), needle.map(|n| n.1), day) {
+            return false;
+        }
+        self.wr8(HP, 1);
+        if self.rd8(0x185) > 0 {
+            self.wr8(0x185, self.rd8(0x185) - 1);
+        }
+        self.wr8(0x186, 1);
+        self.wr16(0x1F0, 1);
+        if let Some((k, _)) = needle {
+            self.call(op::MERC_MESSAGE, &[k as i32, 0x11, 0x40, 0, 1]);
+        }
+        self.call(op::PORTRAIT, &[self.slot(), 1]);
+        true
     }
 }

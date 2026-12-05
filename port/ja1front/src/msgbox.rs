@@ -92,12 +92,26 @@ fn darken(buf: &mut [u8], table: &[u8; 256], x0: i32, y: i32, w: i32, h: i32) {
     }
 }
 
+/// The box width of text `s` (zero-ended) in font widths `widths`: x0 = (PW - w) / 2.
+fn box_w(widths: &[u8; 131], s: &[u8]) -> i32 {
+    let t: i32 = s.iter().map(|&b| widths.get((b as usize).wrapping_sub(0x20)).copied().unwrap_or(0) as i32).sum();
+    if t > 190 { 206 } else { t + 16 }
+}
+
+/// The 320 x 200 rect (x, y, w, h) that `draw` changes for `s` (dark rows and both frames).
+pub fn box_rect(widths: &[u8; 131], s: &[u8]) -> (i32, i32, i32, i32) {
+    let s = &s[..s.iter().position(|&b| b == 0).unwrap_or(s.len())];
+    let w = box_w(widths, s);
+    let x0 = (PW - w) / 2;
+    let yb = 63 + LINE_H * lines(widths, s).1;
+    (x0 - 1, 57, w + 3, yb + 6 - 57 + 1)
+}
+
 /// Draws the box of `s` (zero-ended or not) with darkening table `dark` and frame colour `colour`.
 pub fn draw(p: &mut Painter, s: &[u8], dark: &[u8; 256], colour: u8) {
     let s = &s[..s.iter().position(|&b| b == 0).unwrap_or(s.len())];
     let widths = p.d.fonts[FONT].widths;
-    let t: i32 = s.iter().map(|&b| widths.get((b as usize).wrapping_sub(0x20)).copied().unwrap_or(0) as i32).sum();
-    let w = if t > 190 { 206 } else { t + 16 };
+    let w = box_w(widths, s);
     let x0 = (PW - w) / 2;
     let (ls, rows) = lines(widths, s);
     darken(p.buf, dark, x0, 58, w, LINE_H / 2);
@@ -167,4 +181,29 @@ pub fn draw_tactical(iso: &str, exe: &str, tileset: u8, s: &[u8], screen: &mut [
     let mut p = Painter { d: &d, buf: screen, table0: &mut table0, table29: crate::panel::table29(&c) };
     draw(&mut p, s, &t.table28, frame_colour(TACTICAL_TABLE));
     Ok(())
+}
+
+/// Plan D part 2 (#98 Insert #15658): the tactical message box of `s` as a dark card for the wide canvas: its 320 x 200
+/// rect, its pixels (rows of rect.2; 0 = a pixel that the box only darkens) and the darkening table (the tileset's
+/// table 28). The canvas darkens its own pixels under the 0s, so the map round the card and under it stays the canvas
+/// map (no part of the 1.13b view goes with the box).
+pub fn tactical_card(iso: &str, exe: &str, tileset: u8, s: &[u8]) -> Result<((i32, i32, i32, i32), Vec<u8>, [u8; 256]), i32> {
+    let c = crate::common(iso)?;
+    let d = crate::panel::panel_data(iso, exe)?;
+    let t = crate::tileset_data(iso, tileset)?;
+    let r = box_rect(d.fonts[FONT].widths, s);
+    let mut buf = vec![0u8; 320 * 200];
+    let mut table0 = c.remap[0];
+    let mut p = Painter { d: &d, buf: &mut buf, table0: &mut table0, table29: crate::panel::table29(&c) };
+    draw(&mut p, s, &[0u8; 256], frame_colour(TACTICAL_TABLE));
+    let mut px = vec![0u8; (r.2 * r.3) as usize];
+    for yy in 0..r.3 {
+        for xx in 0..r.2 {
+            let (x, y) = (r.0 + xx, r.1 + yy);
+            if (0..320).contains(&x) && (0..200).contains(&y) {
+                px[(yy * r.2 + xx) as usize] = buf[(y * 320 + x) as usize];
+            }
+        }
+    }
+    Ok((r, px, t.table28))
 }

@@ -71,6 +71,16 @@ const S_MECHANICAL: usize = 0x190;
 const S_LEVEL: usize = 0x192;
 const S_AP_LEFT: usize = 0x1A5;
 const S_CAMO: usize = 0x1B1;
+
+/// Camouflage days of one kit: 3, 2 in a Go Ahead game (#70 row 51, extra X09; 1.15m 0x49275 / 0x53E23:
+/// `mov bl,2; call 0x54A70; adc [s+0x1B1], bl`, the carry = save byte 21286 < 2).
+fn camo_days() -> u8 {
+    if crate::fanfix::go_ahead() {
+        2
+    } else {
+        3
+    }
+}
 const S_OUT: usize = 0x1BB;
 const S_SKILL_BONUS: usize = 0x1D0;
 const S_1D5: usize = 0x1D5;
@@ -80,6 +90,52 @@ const SECTOR_ROWS: usize = 60;
 const SECTOR_ROW: usize = 0xB1;
 const WEAPONS: usize = 256;
 const MERGE_ROWS: usize = 82;
+
+/// inventory.md "Merge kinds" kind 1 (MergeApply 0x4A4DC, EDX at the roll compare 0x4A577): the success chance from
+/// the signed stat bytes mechanical S[0x190] and dexterity S[0x18C]: mech - (100 - dex) / 2 (rounds toward zero). The
+/// merge works when random(100) < chance; a fail costs the items up to random(100) - chance condition.
+pub fn merge_chance(mech: i32, dex: i32) -> i32 {
+    mech - (100 - dex) / 2
+}
+
+/// #86 action_chance: the merge kind of the newest merge ask (the table row's kind byte; -1 = no ask yet) and the
+/// kind 1 chance of its soldier at that moment. Front-end state only: no world byte, not saved.
+pub static MERGE_PREVIEW_KIND: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+/// See `MERGE_PREVIEW_KIND`.
+pub static MERGE_PREVIEW_CHANCE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// #86 slice 3: the raw kind 3 condition base of the newest merge ask (((h + x) / 2 + h * x / 100) / 2 + explosives,
+/// before the roll; the merge sets condition = clamp(base - random(100), 10, 100)).
+pub static MERGE_PREVIEW_BASE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The kind 3 (explosive merge) condition: ((h + x) / 2 + h * x / 100) / 2 + explosives - roll, clamped 10..100
+/// (MergeApply 0x4A757..0x4A7AC; h = entry 0 condition, x = swap condition, all divisions round toward zero).
+pub fn merge_cond_base(h: i32, x: i32, expl: i32) -> i32 {
+    ((h + x) / 2 + h * x / 100) / 2 + expl
+}
+
+/// The condition kind 3 writes for a base and a roll (0..99).
+pub fn merge_cond(base: i32, roll: i32) -> i32 {
+    (base - roll).clamp(10, 100)
+}
+
+/// The kind 3 condition base (raw) of the newest merge ask; the range shown is merge_cond(base, 99)..merge_cond(base, 0).
+#[no_mangle]
+pub extern "C" fn ja1_merge_preview_base() -> i32 {
+    MERGE_PREVIEW_BASE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The merge kind of the newest merge ask (-1 = none).
+#[no_mangle]
+pub extern "C" fn ja1_merge_preview_kind() -> i32 {
+    MERGE_PREVIEW_KIND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The kind 1 chance (raw, may be below 0 or above 100) of the newest merge ask.
+#[no_mangle]
+pub extern "C" fn ja1_merge_preview_chance() -> i32 {
+    MERGE_PREVIEW_CHANCE.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 const MONEY: u8 = 0x6F;
 
@@ -184,6 +240,21 @@ impl Inv {
         }
         wr(self.wd().soldiers, SLOTS * REC, s * REC + off, v)
     }
+    /// Extra X10 fixed_perks (Insert #14269 todo 2): entry `p` (0 = main hand, 1 = second hand) of merc `s` is held
+    /// by his relentless lock: true after his DAY 8 refusal (the same quote as a refused walk); the caller does
+    /// nothing else.
+    fn hand_refused(&self, s: usize, p: usize) -> bool {
+        if p > 1 || s >= 8 || !crate::perks::lock_rule_mod() {
+            return false;
+        }
+        let so: Vec<u8> = (0..SLOTS * REC).map(|i| self.sb(i / REC, i % REC)).collect();
+        crate::ai::perk_sight_refresh(self.w, self.h); // Insert #15215: own sight, checked now
+        if !crate::ai::perk_hands_locked(&so, s) {
+            return false;
+        }
+        self.call(op::MERC_MESSAGE, &[s as i32, 8, 0x40, 0, 1]);
+        true
+    }
     fn tile_of(&self, s: usize) -> i32 {
         (self.sb(s, S_TILE) as u16 | (self.sb(s, S_TILE + 1) as u16) << 8) as i16 as i32
     }
@@ -219,6 +290,14 @@ impl Inv {
             }
         }
     }
+    /// MsgVestNotEmpty 0x4A7BC with DL = 0 (1.15m silent cave 0x19A1E): AL = the merc's slot byte +0x17A, the
+    /// record comes from the slot table 0x100958 (not the caller's record); slot >= 0x40 = empty, else entries
+    /// 7..11 of that record all hold no item.
+    fn vest_pockets_empty(&self, s: usize) -> bool {
+        let slot = self.sb(s, S_SLOT) as usize;
+        slot >= 0x40 || (7..12).all(|k| self.typ(Loc::Sol(slot, k)) == 0)
+    }
+
     fn typ(&self, l: Loc) -> u8 {
         self.gb(l, 0)
     }
@@ -255,7 +334,7 @@ impl Inv {
 
     // ---- tables ----
     fn item_type(&self, t: u8, i: usize) -> u8 {
-        rd(self.wd().item_types, ITEM_TYPES * 12, t as usize * 12 + i)
+        rd(self.wd().item_types, crate::perks::item_types_len(), t as usize * 12 + i)
     }
     fn max_stack(&self, t: u8) -> u8 {
         self.item_type(t, 6)
@@ -382,11 +461,25 @@ impl Inv {
     }
     /// The skill bonus (+0x1D0) of S.
     fn skill_bonus(&self, s: usize) {
-        self.sw(s, S_SKILL_BONUS, (self.ss(s, S_LEVEL) > 3) as u8);
-        let ear = Loc::Sol(s, 4);
-        if self.typ(ear) == 0x2B {
-            let v = self.ss(s, S_SKILL_BONUS) + 5 - (100 - self.cond(ear)) / 20;
-            self.sw(s, S_SKILL_BONUS, v as u8);
+        if crate::fanfix::on(75) {
+            // #70 F75: 1.15m UseInventoryItem? 0x54040 / 0x54CAF jump to `call ArmorBonus?` 0x5409E / 0x54D09 in place of
+            // this inline copy and SetViewPose? 0x2B6A0 (op INV_LEAVE_MERC): view range +0x19E and skill bonus together.
+            let it = |k: usize, o: usize| self.sb(s, 12 * k + o);
+            let (view, bonus) = crate::sector::armour_bonus_115m(self.sb(s, S_LEVEL), it(3, 0), it(3, 2), it(4, 0), it(4, 2));
+            self.sw(s, 0x19E, view);
+            self.sw(s, S_SKILL_BONUS, bonus);
+        } else {
+            self.sw(s, S_SKILL_BONUS, (self.ss(s, S_LEVEL) > 3) as u8);
+            let ear = Loc::Sol(s, 4);
+            if self.typ(ear) == 0x2B {
+                let v = self.ss(s, S_SKILL_BONUS) + 5 - (100 - self.cond(ear)) / 20;
+                self.sw(s, S_SKILL_BONUS, v as u8);
+            }
+        }
+        // Mod merc_perks (Insert #15515 part 11): Ears' Big Ears adds +3 / +5 / +7 by rank on top.
+        let ears = crate::perks::big_ears(self.sb(s, S_PROFILE), self.sb(s, S_LEVEL));
+        if ears > 0 {
+            self.sw(s, S_SKILL_BONUS, self.sb(s, S_SKILL_BONUS).wrapping_add(ears));
         }
     }
     /// Gave an item (slot n): GaveItem? 0x53958.
@@ -540,6 +633,10 @@ impl Inv {
         if result == 0 {
             return 1;
         }
+        // #86 action_chance (Insert #14343 slice 2): the preview of this ask for the front-end's box (no world byte).
+        MERGE_PREVIEW_KIND.store(kind as i32, std::sync::atomic::Ordering::Relaxed);
+        MERGE_PREVIEW_CHANCE.store(merge_chance(self.ss(s, S_MECHANICAL), self.ss(s, S_DEX)), std::sync::atomic::Ordering::Relaxed);
+        MERGE_PREVIEW_BASE.store(merge_cond_base(self.cond(hl), self.cond(x), self.ss(s, S_EXPLOSIVES)), std::sync::atomic::Ordering::Relaxed);
         if self.call(MERGE_PROMPT, &[xt as i32, ht as i32]) != 1 {
             return -1;
         }
@@ -563,7 +660,7 @@ impl Inv {
                 3
             }
             1 => {
-                let skill = self.ss(s, S_MECHANICAL) - (100 - self.ss(s, S_DEX)) / 2;
+                let skill = merge_chance(self.ss(s, S_MECHANICAL), self.ss(s, S_DEX));
                 let roll = self.random(100);
                 if roll < skill {
                     self.stat_practice(s, 7, 10);
@@ -609,9 +706,7 @@ impl Inv {
                 let skill = self.ss(s, S_EXPLOSIVES);
                 let roll = self.random(100);
                 self.stat_practice(s, 6, 10);
-                let h = self.cond(hl);
-                let xc = self.cond(x);
-                let v = (((h + xc) / 2 + h * xc / 100) / 2 + skill - roll).clamp(10, 100);
+                let v = merge_cond(merge_cond_base(self.cond(hl), self.cond(x), skill), roll);
                 self.pb(hl, 2, v as u8);
                 2
             }
@@ -659,7 +754,9 @@ impl Inv {
         }
         // After the loop.
         self.skill_bonus(s);
-        self.call(INV_LEAVE_MERC, &[s as i32]);
+        if !crate::fanfix::on(75) {
+            self.call(INV_LEAVE_MERC, &[s as i32]);
+        }
         self.call(INV_END, &[]);
         Ok(0)
     }
@@ -717,13 +814,34 @@ impl Inv {
             return Ok(Flow::Next);
         }
         // 5.
+        // Fan fix F72 (#70 row 31 part, 1.15m UseInventoryItem? 0x53C5E / 0x53DD6): the click sound and the cursor
+        // type test come first, the AP check only for a drink / camouflage kit; a refusal ends the click (0x53DAB:
+        // WaitLeftUp) where 1.13b goes on to the next rectangle. So a wrong item gives no "not enough AP" text.
+        let fan = crate::fanfix::on(72);
         let (x, y) = self.mouse();
+        if in_rect(x, y, 108, 62, 156, 86) && fan {
+            self.click();
+            let t = self.typ(Loc::Cursor);
+            if (t == 0x41 || t == 0x4F) && !self.refused(*s, 5) {
+                self.drink_item(*s, t);
+            }
+            self.wait_up()?;
+            return Ok(Flow::Next);
+        }
         if in_rect(x, y, 108, 62, 156, 86) && !self.refused(*s, 5) {
             self.drink(*s);
             self.wait_up()?;
             return Ok(Flow::Next);
         }
         let (x, y) = self.mouse();
+        if in_rect(x, y, 112, 82, 150, 118) && fan {
+            self.click();
+            if self.typ(Loc::Cursor) == 0x47 && !self.refused(*s, 10) {
+                self.camouflage_item(*s, armour);
+            }
+            self.wait_up()?;
+            return Ok(Flow::Next);
+        }
         if in_rect(x, y, 112, 82, 150, 118) && !self.refused(*s, 10) {
             self.camouflage(*s, armour);
             self.wait_up()?;
@@ -796,6 +914,12 @@ impl Inv {
         if t != 0x41 && t != 0x4F {
             return;
         }
+        self.drink_item(s, t);
+    }
+
+    /// `drink` from the item count test on (0x53C91): the cursor holds type `t` (0x41 or 0x4F).
+    fn drink_item(&self, s: usize, t: u8) {
+        let c = Loc::Cursor;
         if t == 0x41 && self.count(c) != 1 {
             self.message(MSG_ONE_DRINK);
         } else {
@@ -837,11 +961,17 @@ impl Inv {
         if self.typ(c) != 0x47 {
             return;
         }
+        self.camouflage_item(s, armour);
+    }
+
+    /// `camouflage` from the item count test on (0x53E00): the cursor holds a camouflage kit.
+    fn camouflage_item(&self, s: usize, armour: &mut i32) {
+        let c = Loc::Cursor;
         if self.count(c) != 1 {
             self.message(MSG_ONE_KIT);
         } else {
             self.click();
-            self.sw(s, S_CAMO, self.sb(s, S_CAMO).wrapping_add(3));
+            self.sw(s, S_CAMO, self.sb(s, S_CAMO).wrapping_add(camo_days()));
             self.spend_ap(s, 10, 0);
             self.slot_redraw(s);
             *armour = self.body(s);
@@ -899,7 +1029,9 @@ impl Inv {
             self.set_give(1, cur as u8);
         }
         self.skill_bonus(cur);
-        self.call(INV_LEAVE_MERC, &[cur as i32]);
+        if !crate::fanfix::on(75) {
+            self.call(INV_LEAVE_MERC, &[cur as i32]);
+        }
         *s = k;
         *armour = self.body(k);
         self.wait_up()?;
@@ -917,7 +1049,7 @@ impl Inv {
             if self.wd().key_ctrl != 0 {
                 // Port fix P02 (#71, #2 row 10): rects 12 / 13 (attachment, ground) hold no item entry; the original
                 // unstacks soldier bytes +0x90 / +0x9C there. With P02 the click is still used, nothing moves.
-                if !(crate::fanfix::port_on(2) && p >= 12) && self.unstack(Loc::Sol(s, p)) {
+                if !(crate::fanfix::port_on(2) && p >= 12) && !self.hand_refused(s, p) && self.unstack(Loc::Sol(s, p)) {
                     self.hide();
                     self.draw_slot(s, p);
                     self.show();
@@ -933,6 +1065,10 @@ impl Inv {
             return if self.typ(Loc::Cursor) == 0 { self.pick_up(s, armour) } else { self.put_down(s, armour) };
         }
         let c = Loc::Cursor;
+        if self.hand_refused(s, p) {
+            self.wait_up()?;
+            return Ok(Flow::Next);
+        }
         // Reload.
         if p < 12 {
             let e = Loc::Sol(s, p);
@@ -974,18 +1110,31 @@ impl Inv {
         }
         self.sw(s, S_D0, 0x41);
         self.sw(s, S_D0 + 1, 0x0C);
-        self.sw(s, S_130, 1);
+        if crate::fanfix::on(72) {
+            // #70 F72 (row 31 part): 1.15m 0x5436D `dec eax; or [esi+0x130], al`: place 0 (the hand) marks 0xFF, the
+            // mark the 1.15m InvScreenRun? merc loop reads (negative = hand changed); places 1..12 OR p - 1.
+            let v = self.sb(s, S_130) | (p as i32 - 1) as u8;
+            self.sw(s, S_130, v);
+        } else {
+            self.sw(s, S_130, 1);
+        }
         let mut skip = false;
         let ct = self.typ(c);
         if p == 6 && (0x32..=0x35).contains(&ct) {
             let o = self.wd().vest_owner;
             if o < NO_SLOT && o as usize != s {
+                let own_empty = self.vest_pockets_empty(s);
                 for k in 7..12 {
                     let a = Loc::Sol(s, k);
                     let b = Loc::Sol(o as usize, k);
                     let ab = self.get12(a);
                     self.copy(a, b);
                     self.put12(b, &ab);
+                }
+                // #70 F71: 1.15m 0x543AA -> cave 0x19A20 (silent MsgVestNotEmpty) forgets the owner when the
+                // pockets that went to it were empty.
+                if crate::fanfix::on(71) && own_empty {
+                    self.wd().vest_owner = NO_SLOT;
                 }
             } else {
                 if o < NO_SLOT {
@@ -1004,11 +1153,17 @@ impl Inv {
                         }
                     }
                     self.call(INV_VEST_END, &[0x25]);
+                    if crate::fanfix::on(72) {
+                        // #70 F72 (row 31 part): 1.15m 0x54414 -> cave 0x19A45 draws the merc body again after
+                        // the vest swap (DrawMercBody?; its result is not kept).
+                        let _ = self.body(s);
+                    }
                     self.gave(s);
                     skip = true;
                 }
             }
-        } else if p == 6 {
+        } else if p == 6 && !(crate::fanfix::on(71) && self.vest_pockets_empty(s)) {
+            // #70 F71: 1.15m 0x5442E -> cave 0x19A20: a vest with empty pockets gets no owner (0x92E40 kept).
             self.wd().vest_owner = s as u8;
         }
         if p < 12 && !skip && !self.missing(s, p) {
@@ -1150,11 +1305,13 @@ impl Inv {
             g = 0xFF;
         }
         if self.picked(s) == 0 {
-            if g == 0xFF || self.refused(s, 4) {
+            // Mod merc_perks (Insert #15515 part 6): Jimmy's In and Out pick-up AP (1.13b 4).
+            let ap = crate::perks::in_out_pickup_ap(self.sb(s, 0x179), self.sb(s, 0x192));
+            if g == 0xFF || self.refused(s, ap) {
                 self.wait_up()?;
                 return Ok(Flow::Next);
             }
-            self.spend_ap(s, 4, 0);
+            self.spend_ap(s, ap, 0);
             self.set_picked(s, 1);
         }
         let spotted = self.call(MINE_SPOTTED, &[s as i32, tile, g as i32]) as u8 as i8;
@@ -1223,6 +1380,14 @@ impl Inv {
         let k = (0..7).rev().find(|&k| x >= STRIP_EDGES[k] - 1).map_or(-1, |k| k as i32);
         let entry = |k: i32| if k < 0 { 0 } else { STRIP_ENTRY[k as usize] };
         let buttons = self.wd().mouse_buttons;
+        if buttons & 1 != 0 && self.hand_refused(s, entry(k)) {
+            self.call(WAIT_UP, &[1]);
+            return;
+        }
+        if buttons & 2 != 0 && (k == 0 || k == 6) && self.hand_refused(s, if k == 6 { 1 } else { 0 }) {
+            self.call(WAIT_UP, &[2]);
+            return;
+        }
         if buttons & 1 != 0 {
             let p = entry(k);
             let e = Loc::Sol(s, p);
@@ -1320,6 +1485,45 @@ pub(super) fn strip_click(w: *mut Ja1World, h: *const Ja1Host, slot: i32, mode: 
     Inv { w, h, a }.strip_click(slot as usize, mode);
 }
 
+/// #98 ui_revamp action bar DRINK (`kind` 0) and CAMO (`kind` 1) for the merc in `slot`, as the player does it on the
+/// inventory screen: the first entry (0..11) that holds a canteen or water (0x41 / 0x4F; CAMO: a camouflage kit 0x47)
+/// goes onto the item cursor, the mouth (DRINK) or body (CAMO) click runs (the AP test of 5 / 10 AP, `drink_item` /
+/// `camouflage_item`: the count-1 rule, the texts, the AP, the energy or camouflage days), and what is left on the
+/// cursor goes back into the same entry. The cursor bytes the call found come back at the end.
+/// Answer: -1 = no such item (the button is grey), 0 = refused for AP (the merc said so), 1 = the click ran.
+pub(super) fn act_item(w: *mut Ja1World, h: *const Ja1Host, slot: i32, kind: i32) -> i32 {
+    if !(0..SLOTS as i32).contains(&slot) || !(0..=1).contains(&kind) {
+        return -1;
+    }
+    let Some(a) = Ai::new(w, h, slot) else { return -1 };
+    let inv = Inv { w, h, a };
+    let s = slot as usize;
+    let fits = |t: u8| if kind == 0 { t == 0x41 || t == 0x4F } else { t == CAMO_KIT };
+    let Some(e) = (0..12).find(|&e| fits(inv.typ(Loc::Sol(s, e)))) else { return -1 };
+    if inv.refused(s, if kind == 0 { 5 } else { 10 }) {
+        return 0;
+    }
+    let held = inv.get12(Loc::Cursor);
+    inv.copy(Loc::Cursor, Loc::Sol(s, e));
+    inv.clear(Loc::Sol(s, e));
+    inv.click();
+    if kind == 0 {
+        let t = inv.typ(Loc::Cursor);
+        inv.drink_item(s, t);
+    } else {
+        let mut armour = 0;
+        inv.camouflage_item(s, &mut armour);
+    }
+    inv.copy(Loc::Sol(s, e), Loc::Cursor);
+    inv.put12(Loc::Cursor, &held);
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn ja1_act_item(w: *mut Ja1World, h: *const Ja1Host, slot: i32, kind: i32) -> i32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| act_item(w, h, slot, kind))).unwrap_or(-1)
+}
+
 #[no_mangle]
 pub extern "C" fn ja1_strip_click(w: *mut Ja1World, h: *const Ja1Host, slot: i32, mode: i32) {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| strip_click(w, h, slot, mode))).unwrap_or(())
@@ -1403,7 +1607,7 @@ impl Inv {
             self.click();
             if self.typ(c) == CAMO_KIT {
                 self.click();
-                self.sw(s, S_CAMO, self.sb(s, S_CAMO).wrapping_add(3));
+                self.sw(s, S_CAMO, self.sb(s, S_CAMO).wrapping_add(camo_days()));
                 self.call(ASSIGN_PANEL, &[s as i32]);
                 self.extra(SND_HMM, TXT_NONE);
                 let v = self.gb(c, 2).wrapping_sub(20);
@@ -1571,12 +1775,17 @@ impl Inv {
         if p == 6 && Self::is_pocket_vest(self.typ(c)) {
             let o = self.wd().vest_owner;
             if o < NO_SLOT && o != self.sb(s, S_SLOT) {
+                let own_empty = self.vest_pockets_empty(s);
                 for k in 7..12 {
                     let a = Loc::Sol(s, k);
                     let b = Loc::Sol(o as usize, k);
                     let ab = self.get12(a);
                     self.copy(a, b);
                     self.put12(b, &ab);
+                }
+                // #70 F71: 1.15m AssignScreen 0x49825 -> cave 0x19A1E, same rule as item_click.
+                if crate::fanfix::on(71) && own_empty {
+                    self.wd().vest_owner = NO_SLOT;
                 }
             } else {
                 if o < NO_SLOT {
@@ -1594,7 +1803,8 @@ impl Inv {
                     self.call(STORE_AGAIN, &[0]);
                 }
             }
-        } else if p == 6 {
+        } else if p == 6 && !(crate::fanfix::on(71) && self.vest_pockets_empty(s)) {
+            // #70 F71: 1.15m AssignScreen 0x49891 -> cave 0x19A1E: no owner for a vest with empty pockets.
             self.wd().vest_owner = self.sb(s, S_SLOT);
         }
         if p < 12 && !skip && !self.missing(s, p) {
@@ -1747,7 +1957,8 @@ pub(super) fn store_all(w: *mut Ja1World, h: *const Ja1Host, slot: i32, redraw: 
     let s = slot as usize;
     for p in (0..12).rev() {
         let l = Loc::Sol(s, p);
-        if inv.typ(l) != 0 {
+        // Insert #14788: the store refuses the baseball (pay.rs stash_item); key E leaves it with the merc.
+        if inv.typ(l) != 0 && !crate::perks::is_ball(inv.typ(l)) {
             // Port fix P06 (#2 row 20): the entry is cleared only when the store took it (Store an
             // item clears its copy then); 1.13b clears it always, so an item of a type with 99+ in the store is lost.
             let mut c = inv.get12(l);
@@ -1847,6 +2058,95 @@ mod tests {
         assert_eq!(cursor, [0u8; 12]);
         assert_eq!(picked[0], 1);
         assert_eq!(give, [0x40, 0x40]);
+    }
+
+    /// act_item (#98 DRINK / CAMO): run `kind` for slot 0 with item entries `items` (entry, type, count, cond);
+    /// answer, the host op list, the soldier record and the cursor after.
+    fn act(kind: i32, items: &[(usize, u8, u8, u8)], combat: u8, ap: u8) -> (i32, Vec<(i32, Vec<i32>)>, Vec<u8>, [u8; 12]) {
+        let mut sold = vec![0u8; SLOTS * REC];
+        let items_t = vec![0u8; ITEM_TYPES * 12];
+        let mut cursor = [7u8; 12];
+        let mut swap = [0u8; 12];
+        for &(e, t, n, c) in items {
+            sold[S_ITEMS + 12 * e] = t;
+            sold[S_ITEMS + 12 * e + 1] = n;
+            sold[S_ITEMS + 12 * e + 2] = c;
+        }
+        sold[S_ENERGY] = 50;
+        sold[S_AP_LEFT] = ap;
+        let mut w: Ja1World = unsafe { std::mem::zeroed() };
+        w.soldiers = sold.as_mut_ptr();
+        w.item_types = items_t.as_ptr();
+        w.inv_cursor = cursor.as_mut_ptr();
+        w.inv_swap = swap.as_mut_ptr();
+        w.vest_owner = NO_SLOT;
+        w.combat = combat;
+        let mut host = Host { calls: vec![], polls: vec![], w: &mut w };
+        let h = Ja1Host { ctx: &mut host as *mut Host as *mut c_void, random: Some(rnd), call: Some(call), host_ops: !0 };
+        let r = ja1_act_item(&mut w, &h, 0, kind);
+        (r, host.calls, sold[..REC].to_vec(), cursor)
+    }
+
+    #[test]
+    fn act_drink_runs_the_mouth_click() {
+        // canteen in entry 3 (count 1, cond 50): 20 sips, 5 AP, rest (100 - 50) * 20, "Drank", cond 30 back in entry 3
+        let (r, calls, rec, cur) = act(0, &[(1, 0x47, 1, 100), (3, 0x41, 1, 50)], 1, 20);
+        assert_eq!(r, 1);
+        let ops: Vec<i32> = calls.iter().map(|c| c.0).collect();
+        assert_eq!(ops, vec![INV_CLICK, INV_CLICK, op::SPEND_AP, op::PORTRAIT_REFRESH, REST, op::RESERVE_AP, INV_EXTRA, CURSOR_PIC2]);
+        assert_eq!(calls[2].1, vec![0, 5, 0]);
+        assert_eq!(calls[4].1, vec![0, 1000, 1]);
+        assert_eq!(calls[6].1, vec![SND_HMM, TXT_DRANK]);
+        assert_eq!(&rec[36..39], &[0x41, 1, 30]);
+        assert_eq!(&rec[12..15], &[0x47, 1, 100], "the kit stays");
+        assert_eq!(cur, [7u8; 12], "the cursor comes back");
+        // water (0x4F) cond 3: all 3 sips; the cond 0 entry is cleared after the delay
+        let (r, calls, rec, _) = act(0, &[(0, 0x4F, 1, 3)], 0, 0);
+        assert_eq!(r, 1);
+        assert!(calls.iter().any(|c| c.0 == op::DELAY));
+        assert_eq!(&rec[0..3], &[0, 0, 0]);
+    }
+
+    #[test]
+    fn act_drink_count_and_ap_rules() {
+        // two canteens in one entry: the count-1 text, nothing spent, the entry stays
+        let (r, calls, rec, _) = act(0, &[(2, 0x41, 2, 50)], 0, 0);
+        assert_eq!(r, 1);
+        assert_eq!(calls.iter().map(|c| c.0).collect::<Vec<_>>(), vec![INV_CLICK, op::MESSAGE, CURSOR_PIC2]);
+        assert_eq!(calls[1].1, vec![MSG_ONE_DRINK]);
+        assert_eq!(&rec[24..27], &[0x41, 2, 50]);
+        // in a fight with 4 AP: refused (the merc says so), nothing moves
+        let (r, calls, rec, cur) = act(0, &[(2, 0x41, 1, 50)], 1, 4);
+        assert_eq!(r, 0);
+        assert_eq!(calls, vec![(op::MERC_TEXT, vec![0, 1, 1200])]);
+        assert_eq!((&rec[24..27], cur), (&[0x41u8, 1, 50][..], [7u8; 12]));
+        // 5 AP is enough
+        assert_eq!(act(0, &[(2, 0x41, 1, 50)], 1, 5).0, 1);
+        // no canteen: -1, no host call
+        let (r, calls, ..) = act(0, &[(1, 0x47, 1, 100)], 0, 0);
+        assert_eq!((r, calls.len()), (-1, 0));
+    }
+
+    #[test]
+    fn act_camo_runs_the_body_click() {
+        let (r, calls, rec, cur) = act(1, &[(0, 0x41, 1, 50), (5, 0x47, 1, 100)], 1, 10);
+        assert_eq!(r, 1);
+        let ops: Vec<i32> = calls.iter().map(|c| c.0).collect();
+        assert_eq!(ops, vec![INV_CLICK, INV_CLICK, op::SPEND_AP, op::PORTRAIT_REFRESH, INV_BODY, INV_EXTRA, CURSOR_PIC2]);
+        assert_eq!(calls[2].1, vec![0, 10, 0]);
+        assert_eq!(calls[5].1, vec![SND_HMM, TXT_OK]);
+        assert_eq!(rec[S_CAMO], camo_days());
+        assert_eq!(&rec[60..63], &[0x47, 1, 80]);
+        assert_eq!(cur, [7u8; 12]);
+        // 9 AP in a fight: refused
+        assert_eq!(act(1, &[(5, 0x47, 1, 100)], 1, 9).0, 0);
+        // the last 20: the kit is used up
+        let (_, calls, rec, _) = act(1, &[(5, 0x47, 1, 20)], 0, 0);
+        assert_eq!(&rec[60..63], &[0, 0, 0]);
+        assert_eq!(calls.iter().filter(|c| c.0 == INV_EXTRA).last().unwrap().1, vec![SND_EMPTY, TXT_EMPTY]);
+        // two kits: the count-1 text
+        let (_, calls, _, _) = act(1, &[(5, 0x47, 2, 100)], 0, 0);
+        assert_eq!(calls[1], (op::MESSAGE, vec![MSG_ONE_KIT]));
     }
 }
 

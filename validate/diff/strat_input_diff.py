@@ -64,7 +64,7 @@ compared: CalcLedgerAll reads the money and soldier records of each side's own w
 compares that call on one state. Without --port only the original runs (a smoke test of the harness). Exits 1 on
 mismatch. STRAT_DEBUG=1 prints the count of the day questions.
 """
-import ctypes, os, random, sys
+import ctypes, os, random, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..", "..")
 sys.path[:0] = [HERE, os.path.join(ROOT, "tools")]
@@ -74,7 +74,13 @@ from emu import Emu, EmuStop        # noqa: E402
 argv = sys.argv[1:]
 LIB = argv[argv.index("--lib") + 1] if "--lib" in argv else os.path.join(ROOT, "port", "ja1front", "target", "release",
                                                                          "libja1front.so")
-args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] != "--lib")]
+args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] not in ("--lib", "--fan"))]
+FAN = None
+if "--fan" in argv:
+    v = argv[argv.index("--fan") + 1]
+    FAN = (1 << 128) - 1 if v == "all" else sum(1 << (int(x.strip().lstrip("Ff")) - 1) for x in v.split(","))
+    if "--port" not in argv:
+        raise SystemExit("strat_input_diff: --fan needs --port")
 ncases = int(args[0]) if args else 60
 dump = args[1] if len(args) > 1 else os.path.join(ROOT, "build", "mem_tac60.bin")
 PORT = None
@@ -86,6 +92,10 @@ if "--port" in argv:
     PORT.ja1f_map_pass.restype = ctypes.c_int32
     ISO, EXE = os.path.join(ROOT, "rom", "JA1.gog").encode(), os.path.join(ROOT, "build", "game113b", "JA.EXE").encode()
     SAVE = os.path.join(ROOT, "rom", "__support", "save", "QICKSTRT.SAV").encode()
+    if FAN is not None:
+        for name, v in (("ja1_fan_fixes_set", FAN), ("ja1_fan_fixes_set_hi", FAN >> 64)):
+            getattr(PORT, name).argtypes = [ctypes.c_uint64]
+            getattr(PORT, name)(v & ((1 << 64) - 1))
 
 if not os.path.exists(dump):
     print(f"strat_input_diff: {dump} missing")
@@ -116,6 +126,10 @@ if not os.path.exists(dump):
     print(f"strat_input_diff: {dump} missing")
     sys.exit(1)
 e = Emu(dump=dump, fast=True)
+if FAN is not None:
+    # #70 F74: only the 1.15m bytes of the Leave test (AssignScreen? 0x48AE2..0x48B65); the arrow-key jump 0x48A2F
+    # (extra X08) stays 1.13b.
+    e.put_115m(only=[(0x48AE2, 0x48B65)])
 tape, pos, cur_poll = [], [0], [0]
 orig = []
 msg_by_addr = {e.rt(a): s for a, s in MSG.items()}
@@ -288,6 +302,9 @@ e.stub(e.rt(0x275E4), confirm, 12)              # ConfirmDialog?: the day questi
 # The day start path of the start button: the switch's sprintf_ writes the sector text (Watcom clib, cdecl).
 e.stub_sprintf()
 e.stub(e.rt(0x36010), lambda em, *_: 0, 4)       # DrawPanelPccFields: one stack arg (push 0xe)
+if FAN is not None:      # F74: 1.15m's Leave runs DrawAssignMap? 0x478A4; its LoadArchivePcx? has one stack arg (0x140)
+    e.stub(e.rt(0x532BC), lambda em, *_: 0, 4)
+    e.stub(e.rt(0x681D0), lambda em, *_: 0)     # MouseSetPos? (DrawAssignMap's mouse to a merc name): DOS mouse driver
 e.stub(e.rt(0x52908), lambda em, *_: 0, 16)      # FadePalette: 4 stack args
 e.stub(e.rt(0x52AE0), lambda em, *_: 0, 8)       # BlitCopy: 2 stack args (the finance page's two blits)
 # The water rotation 0x43E07: every tape entry takes POLL_MS on the clock. The other timer waits (the finance page's
@@ -349,6 +366,9 @@ def a_tape(kind, team=1):
                 bx, by = QBUTTONS[a]
                 qx, qy = bx + r.randrange(38), by + r.randrange(16)
                 ps += [(qx, qy, 1), (qx, qy, 0)]
+                if FAN is not None and a == 0:
+                    # F74: 1.15m's NO goes on at the panel face release, whose WaitLeftUp 0x67C54 polls once more
+                    ps.append((qx, qy, 0))
         QANSWERS[:] = answers
         for _ in range(2):
             p = point(r.randrange(60))
@@ -550,12 +570,50 @@ def original(ps):
     return list(orig), pos[0]
 
 
+fanr = random.Random(5)       # --fan: own stream for the team, so the plain run keeps its cases
+FAN_SAVE = os.path.join(tempfile.gettempdir(), f"strat_input_fan_{os.getpid()}_%d.SAV")
+
+
+def fan_team(i):
+    """--fan (F74): the team of QICKSTRT.SAV with fuzzed size, duties and hand items, in the original's soldier
+    records and in a scratch save for the port (one name per case: the port keeps a world per save path). Returns (save path, the on-duty count after the Leave duty check)."""
+    raw = bytearray(open(SAVE, "rb").read())
+    team = raw[0x1C:0x101C]
+    n = fanr.randrange(1, 9)
+    off_all = fanr.random() < 0.5
+    count = 0
+    for k in range(8):
+        b = k * 0x200
+        if k >= n:
+            team[b + 0x182] = 0
+            continue
+        team[b + 0x182] = 1
+        team[b] = fanr.choice([0x01, 0x49, 0x4A, 0x4B, team[b]])
+        team[b + 0x17E] = fanr.choice([1, 2, 3, 4, 5, 6, 7] if off_all else [0, 1, 2, 3, 5])
+        doc = team[b] in (0x49, 0x4A) and team[b + 0x18E] != 0
+        rep_ = team[b] == 0x4B and team[b + 0x190] != 0
+        d = team[b + 0x17E]
+        if d == 0 or (d == 3 and not doc) or (d == 5 and not rep_):
+            count += 1
+    raw[0x1C:0x101C] = team
+    open(FAN_SAVE % i, "wb").write(raw)
+    e.uc.mem_write(e.rt(0xFA958), bytes(team))
+    return (FAN_SAVE % i).encode(), count
+
+
 for i in range(ncases):
     kind = r.choice(["none", "none", "none", "none", "none", "none", "14", "14", "15", "hint", "hint", "hint",
                      "wage", "wage", "wagemax", "wagemax", "finance", "finance", "wagechange", "wagechange",
                      "plants", "plants", "assign", "assign", "assign"])
-    mode = fuzz(r, kind)
-    ps = a_tape(kind, e.r32(e.rt(TEAM)))
+    save = SAVE if PORT else None
+    if FAN is not None:
+        kind = "assign"
+        mode = fuzz(r, kind)
+        save, on_duty = fan_team(i)
+        ps = a_tape(kind, on_duty)
+    else:
+        mode = fuzz(r, kind)
+        ps = a_tape(kind, e.r32(e.rt(TEAM)))
     if edge.random() < 0.25 and kind == "none":     # a press on the last row of the map and the first row of the panel,
         ax = point(edge.randrange(60))              # with a sector framed: the panel row must not click the sector
         ps = [(ax[0], ax[1], 0), (ax[0], edge.choice([140, 141]), 1), (ax[0], 141, 0), (ax[0], ax[1], 0)] + ps
@@ -604,8 +662,10 @@ for i in range(ncases):
     ev = (ctypes.c_int32 * (4 * cap))()
     ct = (ctypes.c_int32 * 6)()
     tx = (ctypes.c_uint8 * 2048)()
-    rc = PORT.ja1f_map_pass(ISO, EXE, SAVE, sec, acc, pl, order, cur0, team0, mode, 0, t, len(ps), ev, cap, ct,
+    rc = PORT.ja1f_map_pass(ISO, EXE, save, sec, acc, pl, order, cur0, team0, mode, 0, t, len(ps), ev, cap, ct,
                             tx, 2048)
+    if FAN is not None:
+        os.remove(save)
     got = []
     port_limits = []
     texts = bytes(tx)

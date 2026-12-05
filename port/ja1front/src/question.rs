@@ -60,7 +60,8 @@ pub fn draw_items(p: &mut Painter, main: &InvData, s: &[u8], pic: Option<&str>, 
 }
 
 /// The merge question over the screen `base`: three screens, with no button, NO and OK pressed.
-pub fn merge_screens(iso: &str, exe: &str, base: &[u8], items: &[BoxItem; 2]) -> Result<Vec<Vec<u8>>, i32> {
+pub fn merge_screens(iso: &str, exe: &str, base: &[u8], items: &[BoxItem; 2], label: Option<&[u8]>)
+                     -> Result<Vec<Vec<u8>>, i32> {
     let (c, d, inv) = (crate::common(iso)?, crate::panel::panel_data(iso, exe)?, crate::invdraw::inv_data(iso, exe)?);
     let mut out = Vec::new();
     for pressed in [None, Some(0), Some(1)] {
@@ -68,6 +69,9 @@ pub fn merge_screens(iso: &str, exe: &str, base: &[u8], items: &[BoxItem; 2]) ->
         let mut table0 = c.remap[0];
         let mut p = Painter { d: &d, buf: &mut img, table0: &mut table0, table29: crate::panel::table29(&c) };
         draw_items(&mut p, &inv, MERGE_ASK.0, Some(MERGE_ASK.1), items, "PANEL_P.PCC");
+        if let Some(t) = label {
+            label_under(&mut p, MERGE_ASK.0, t, 11);
+        }
         if let Some(k) = pressed {
             button(&mut p, k, true);
         }
@@ -179,6 +183,14 @@ pub fn go_screen(iso: &str, exe: &str, base: &[u8], go: &crate::sanim::Anim) -> 
 /// and OK pressed.
 pub fn face_screens(iso: &str, exe: &str, s: &[u8], profile: u8, nick: &[u8], panel: &str, base: &[u8])
                     -> Result<Vec<Vec<u8>>, i32> {
+    face_screens_chance(iso, exe, s, profile, nick, panel, base, None)
+}
+
+/// `face_screens` with the #86 `action_chance` label: `chance` = the raw success chance (shown clamped to 0..100),
+/// None = the 1.13b box.
+#[allow(clippy::too_many_arguments)]
+pub fn face_screens_chance(iso: &str, exe: &str, s: &[u8], profile: u8, nick: &[u8], panel: &str, base: &[u8],
+                           chance: Option<i32>) -> Result<Vec<Vec<u8>>, i32> {
     let (c, d, inv) = (crate::common(iso)?, crate::panel::panel_data(iso, exe)?, crate::invdraw::inv_data(iso, exe)?);
     let mut out = Vec::new();
     for pressed in [None, Some(0), Some(1)] {
@@ -186,12 +198,86 @@ pub fn face_screens(iso: &str, exe: &str, s: &[u8], profile: u8, nick: &[u8], pa
         let mut table0 = c.remap[0];
         let mut p = Painter { d: &d, buf: &mut img, table0: &mut table0, table29: crate::panel::table29(&c) };
         draw_face(&mut p, &inv, s, profile, nick, panel);
+        if let Some(ch) = chance {
+            chance_label(&mut p, s, ch);
+        }
         if let Some(k) = pressed {
             button(&mut p, k, true);
         }
         out.push(img);
     }
     Ok(out)
+}
+
+// ---- #86 mod `action_chance` (Insert #14343; port mod, not in the original, default off) ----
+
+/// The `action_chance` setting (JA1_ACTION_CHANCE = 1; no MODS row, #87).
+pub fn action_chance_on() -> bool {
+    crate::config::read::action_chance(std::env::var("JA1_ACTION_CHANCE").ok().as_deref())
+}
+
+/// The label text of a raw chance: "CHANCE n%", n clamped to 0..100 (a raw 100 or more always passes, 0 or less
+/// always fails: random(100) < chance).
+pub fn chance_text(chance: i32) -> Vec<u8> {
+    format!("CHANCE {}", chance.clamp(0, 100)).into_bytes()   // (the caller adds the %)
+}
+
+/// The #86 label under the question text `s` of a face box: the #74 look (font 0, the % glyph, white, a 1-pixel 0xFE
+/// outline), centred on the text column (x BOX.x + 140), 3 rows below the last text line.
+pub fn chance_label(p: &mut Painter, s: &[u8], chance: i32) {
+    let mut t = chance_text(chance);
+    t.push(b'%');
+    label_under(p, s, &t, 10);
+}
+
+/// `label` in the #86 look under the text `s` (line height `lh`) of a question box.
+fn label_under(p: &mut Painter, s: &[u8], label: &[u8], lh: i32) {
+    let cut = &s[..s.iter().position(|&b| b == 0).unwrap_or(s.len())];
+    let (ls, _) = crate::msgbox::lines_wrap(&p.d.fonts[2].widths, cut, WRAP);
+    let (bx, by, _, _) = BOX;
+    let (px, w) = crate::cursor::label_pixels(&p.d.fonts[0], label, false);
+    let top = by + 13 + lh * ls.len() as i32 + 3;
+    crate::cursor::outlined(p.buf, PW, &px, bx + 140 - w / 2, top, 0xFF);
+}
+
+/// #86 slice 2: the label of a steel + gun merge (kind 1) with the raw chance `chance`: "CHANCE n%" (n clamped to
+/// 0..100) and, unless the merge always works, the worst condition loss of a fail: the roll is at most 99, an item
+/// loses up to roll - chance, so "FAIL: UP TO -N" with N = 99 - chance (clamped to 0..100).
+pub fn merge_label_text(chance: i32) -> Vec<u8> {
+    let mut t = chance_text(chance);
+    t.push(b'%');
+    if chance < 100 {
+        t.extend(format!(" FAIL: UP TO -{}", (99 - chance).clamp(0, 100)).bytes());
+    }
+    t
+}
+
+/// #86 slice 3: the label of an explosive merge (kind 3) with the raw condition base `base`: the merge always works and
+/// sets condition = clamp(base - roll, 10, 100) with roll 0..99, so "COND lo..hi" (lo = roll 99, hi = roll 0), or
+/// "COND n" when both ends are the same (a base of 199 or more, or 19 or less).
+pub fn merge_cond_label_text(base: i32) -> Vec<u8> {
+    let (lo, hi) = (ja1logic::ai::merge_cond(base, 99), ja1logic::ai::merge_cond(base, 0));
+    if lo == hi { format!("COND {}", lo).into_bytes() } else { format!("COND {}..{}", lo, hi).into_bytes() }
+}
+
+/// #86 slices 2 + 3: the label to show on the merge question that the library asks now: Some only with
+/// `action_chance` on and a kind 1 merge (steel + gun: the chance) or a kind 3 merge (explosives: the condition
+/// range); kinds 0, 2, 4 show nothing (no roll or no risk). The second value is the raw number (chance or base).
+pub fn merge_label_shown() -> Option<(i32, Vec<u8>)> {
+    if !action_chance_on() {
+        return None;
+    }
+    match ja1logic::ai::ja1_merge_preview_kind() {
+        1 => {
+            let c = ja1logic::ai::ja1_merge_preview_chance();
+            Some((c, merge_label_text(c)))
+        }
+        3 => {
+            let b = ja1logic::ai::ja1_merge_preview_base();
+            Some((b, merge_cond_label_text(b)))
+        }
+        _ => None,
+    }
 }
 
 /// The tactical ABORT / RESTART questions (panel.md "Abort and restart questions"): text and picture.
@@ -212,13 +298,13 @@ pub const EXIT: (&[u8], &str) = (b"Exit to DOS?", "Q_MARK.PCC");
 /// up to its zero byte.
 pub fn quit_line(exe: &str, k: i32) -> Vec<u8> {
     let at = 0x9AF0B + 0x470A4 + 80 * k.clamp(0, 22) as usize;
-    let b = std::fs::read(exe).unwrap_or_default();
+    let b = crate::datacache::read(exe).unwrap_or_default();
     b.get(at..at + 80).unwrap_or(&[]).iter().copied().take_while(|&c| c != 0).collect()
 }
 
 /// panel.md "Exit to DOS" step 3: with no `QUICK.SAV` in `dir`, the day files are deleted.
 pub fn exit_deletes(dir: &std::path::Path) -> bool {
-    if dir.join("QUICK.SAV").exists() {
+    if crate::iso::any_case(&dir.join("QUICK.SAV")).exists() {
         return false;
     }
     crate::quicksave::delete_day_files(dir);
@@ -324,6 +410,22 @@ pub fn key_answer(c: u8) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_chance_label_texts() {
+        // #86: the shown number is clamped; the fail line goes with a sure pass and is clamped to 0..100.
+        assert_eq!(chance_text(57), b"CHANCE 57");
+        assert_eq!(chance_text(-19), b"CHANCE 0");
+        assert_eq!(chance_text(140), b"CHANCE 100");
+        assert_eq!(merge_label_text(60), b"CHANCE 60% FAIL: UP TO -39");
+        assert_eq!(merge_label_text(100), b"CHANCE 100%");
+        assert_eq!(merge_label_text(-50), b"CHANCE 0% FAIL: UP TO -100");
+        assert_eq!(merge_label_text(99), b"CHANCE 99% FAIL: UP TO -0");
+        assert_eq!(merge_cond_label_text(150), b"COND 51..100");
+        assert_eq!(merge_cond_label_text(80), b"COND 10..80");
+        assert_eq!(merge_cond_label_text(199), b"COND 100");
+        assert_eq!(merge_cond_label_text(5), b"COND 10");
+    }
 
     #[test]
     fn hits_and_keys() {

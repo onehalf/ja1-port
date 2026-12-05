@@ -103,6 +103,8 @@ impl X {
     fn mark(&self, x: i32, v: u8) {
         self.set(x, 4, (self.tb(x, 4) & 0x80) | v);
     }
+    // 0x23938 returns 0 / 1, but marks() compares it with shadow ids (0x46..0x51): those tests never pass.
+    // Kept for parity (#2 row 24: the meant value is byte 4 & 0x7F, the shadow id).
     fn q(&self, x: i32) -> u8 {
         (self.tb(x, 4) != 0) as u8
     }

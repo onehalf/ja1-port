@@ -56,6 +56,18 @@ def _ebp(uc, addr, size, user):
     uc.reg_write(UC_X86_REG_EBP, ENDSAB)
 
 
+# --goahead (#70 extra X09 Go Ahead, the guide's two 1.15m rule sites): plant 2 advice without the gap test
+# (0x5FE9B..0x5FEB8: `call 0x54A70; jae` past `gap * 2 < 25`) and the random silence of advice entry 2 gone (0x60342:
+# chance + 100 for Random(100), the draw stays). The calls go to a scratch helper that answers "Go Ahead" (`push eax;
+# mov al, 3; cmp al, 2; pop eax; ret`): the real helper 0x54A70 sits on live 1.13b code (see inv_diff --goahead).
+# Port: ja1_go_ahead_set(1).
+GOAHEAD = "--goahead" in argv
+if GOAHEAD:
+    e.put_115m(only=[(0x5FE9B, 0x5FEB8), (0x60342, 0x6034F)])
+    _helper = e.alloc(b"\x50\xB0\x03\x3C\x02\x58\xC3")
+    for _site in (0x5FEAE, 0x60342):
+        e.w32(rt(_site) + 1, _helper - (rt(_site) + 5))
+    port_lib.lib().ja1_go_ahead_set(1)
 e.uc.hook_add(__import__("unicorn").UC_HOOK_CODE, _ebp, begin=rt(0x5F94C), end=rt(0x5F94C))
 log, draws = [], []
 case = {"quest": b"", "answers": []}
@@ -225,9 +237,18 @@ def port(bufs, scalars, dr, answers):
     q, a_ = list(dr), list(answers)
     got, plog = [], []
 
+    over = [0]
+
     def random_(n):
-        v = q.pop(0)[1] if q else 0
-        got.append((n, v))
+        # past the original's draws (a mismatch already): count up so that a port loop that draws until a value
+        # fits ends, and keep `got` small (clock_diff grew past 6 GB this way under a planted fault)
+        if q:
+            v = q.pop(0)[1]
+        else:
+            over[0] += 1
+            v = over[0] % n if n > 0 else 0
+        if len(got) < len(dr) + 64:
+            got.append((n, v))
         return v
 
     def call(op, a):

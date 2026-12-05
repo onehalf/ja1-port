@@ -43,6 +43,21 @@ if not os.path.exists(DUMP):
 e = Emu(dump=DUMP, fast=True)
 rt = e.rt
 e.stub_sprintf()
+# --goahead (with --port; #70 extra X09 Go Ahead, rows 54 + 53): the 1.15m clock-tick bytes 0x1F80A..0x1F83B (same
+# weather tire, shorter, + the 240-minute test at 0x1F823), 0x1F856 (`call 0x2116F`) and 0x1F874 (`mov esi, eax;
+# jmp 0x1F823; cdq`). The caves call 0x54A70 over live 1.13b code: 0x1F824 calls a scratch `clc; ret` (Go Ahead),
+# 0x1F856 a scratch copy of the cave's Go Ahead path (`sar edx, 16; xor edx, edx; cmp edx, ecx; ret`).
+GOAHEAD = "--goahead" in argv
+if GOAHEAD:
+    if not PORT:
+        raise SystemExit("clock_diff: --goahead needs --port")
+    e.put_115m(only=[(0x1F80A, 0x1F83B), (0x1F856, 0x1F85B), (0x1F874, 0x1F879)])
+    _clc = e.alloc(b"\xF8\xC3")
+    e.w32(rt(0x1F824) + 1, (_clc - (rt(0x1F824) + 5)) & 0xFFFFFFFF)
+    _day = e.alloc(b"\xC1\xFA\x10\x31\xD2\x39\xCA\xC3")
+    e.w32(rt(0x1F856) + 1, (_day - (rt(0x1F856) + 5)) & 0xFFFFFFFF)
+    port_lib.lib().ja1_go_ahead_set(1)
+GA_RNG = random.Random(53)
 log, draws = [], []
 rng = random.Random(7)
 case = {"pick": [], "move": [], "enter": []}
@@ -120,6 +135,8 @@ def fuzz(r):
     e.w8(rt(MINUTE), m)
     e.w8(rt(HOUR), r.choice([(7 + h - 1) % 12 + 1, 12, 12, 1, r.randrange(256)]))
     tot = r.choice([60 * s8(h) + m] * 3 + [r.randrange(-50, 800), r.randrange(1 << 32)])
+    if GOAHEAD and GA_RNG.random() < .3:            # --goahead: whole 240-minute steps (own RNG)
+        tot = 240 * GA_RNG.choice([0, 1, 2, 3, -1])
     e.w32(rt(MINUTES), tot)
     e.w32(rt(BAR), r.choice([0, 3, 19, 20, r.randrange(1 << 32), tot * 100 // 720 // 5 if tot >= 0 else 0]))
     e.w8(rt(HARD), r.choice([0, 0, 1, r.randrange(256)]))
@@ -181,9 +198,18 @@ def port(kind, n, bufs, scalars, dr):
     got = []
     pk, mv, en = list(case["pick0"]), list(case["move0"]), list(case["enter0"])
 
+    extra = [0]
+
     def random_(m):
-        v = q.pop(0)[1] if q else 0
-        got.append((m, v))
+        # Past the original's draws (a mismatch already): count up, not 0, so that a port loop that draws until a
+        # value fits ends (a planted Go Ahead "day limit 1" spun on 0 and grew `got` past 48 GB), and keep `got` small.
+        if q:
+            v = q.pop(0)[1]
+        else:
+            extra[0] += 1
+            v = extra[0] % m if m > 0 else 0
+        if len(got) < len(dr) + 64:
+            got.append((m, v))
         return v
 
     def call(op, a):
@@ -286,7 +312,7 @@ def main():
     if missing:
         print(f"clock_diff: never reached: {missing}")
         fails += 1
-    print(f"clock_diff{' (port)' if PORT else ''}: {N} cases, {fails} mismatches")
+    print(f"clock_diff{' (port)' if PORT else ''}{' --goahead' if GOAHEAD else ''}: {N} cases, {fails} mismatches")
     sys.exit(1 if fails else 0)
 
 

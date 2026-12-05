@@ -16,6 +16,36 @@ pub const QUEUE_MAX: u32 = RATE * 2 * 15 / 100;
 pub fn queue_stale(queued: u32) -> bool {
     queued > QUEUE_MAX
 }
+/// The window's audio queue on the test clock (JA1_TEST_CLOCK=1): the sound device drains in real time, but the
+/// mix comes in game time, so `AudioQueue::size` would say how fast the test box runs, not what a player hears.
+/// This model drains `2 * RATE` bytes per second of game time (the test clock): a test sees the queue a player's
+/// device would hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VirtualQueue {
+    /// Bytes in the queue at `at_ns`.
+    bytes: u64,
+    /// Game time of the last change (ns).
+    at_ns: u64,
+}
+
+impl VirtualQueue {
+    pub const ZERO: VirtualQueue = VirtualQueue { bytes: 0, at_ns: 0 };
+    /// The bytes still in the queue at game time `now_ns`.
+    pub fn size(&self, now_ns: u64) -> u32 {
+        let played = now_ns.saturating_sub(self.at_ns) as u128 * 2 * RATE as u128 / 1_000_000_000;
+        self.bytes.saturating_sub(played as u64).min(u32::MAX as u64) as u32
+    }
+    /// A part of `n` bytes goes into the queue at `now_ns`.
+    pub fn push(&mut self, n: u64, now_ns: u64) {
+        self.bytes = self.size(now_ns) as u64 + n;
+        self.at_ns = self.at_ns.max(now_ns);
+    }
+    pub fn clear(&mut self, now_ns: u64) {
+        self.bytes = 0;
+        self.at_ns = self.at_ns.max(now_ns);
+    }
+}
+
 /// The AIL digital master volume (DIG driver +0x68, 0..127): 127 from the driver install on; only the volume keys
 /// set it (0x5CE94 -> AIL_set_digital_master_volume). Every Sound shares it, like the one driver of the original.
 static DIG_MASTER: AtomicI32 = AtomicI32::new(127);
@@ -49,7 +79,7 @@ pub fn volumes() -> Volumes {
 }
 
 /// The loudness cap of a volume key: 100 in 1.13b; 127 under port fix P17 (#2 row 40), the AIL master range.
-fn volume_cap() -> i32 {
+pub fn volume_cap() -> i32 {
     if ja1logic::fanfix::port_on(17) { 127 } else { 100 }
 }
 
@@ -59,6 +89,40 @@ fn volume_cap() -> i32 {
 pub fn start_volumes() {
     if ja1logic::fanfix::port_on(17) {
         set_volumes(Volumes { music: 127, sound: 127 });
+    }
+    // Insert #14709 part 2: a kept number (ja1.cfg music_volume / sound_volume) is set and sent as the master volume,
+    // as a volume key does; no line = the start above (1.13b: the masters stay at 127).
+    let (m, d) = std::fs::read_to_string(crate::config::path()).map(|t| crate::config::kept_volumes(&t)).unwrap_or((None, None));
+    start_kept(m, d);
+}
+
+/// The kept numbers (held to 0..cap) go out through send_volume; nothing for None.
+fn start_kept(m: Option<i32>, d: Option<i32>) {
+    let cap = volume_cap();
+    if let Some(x) = m {
+        send_volume(MasterSet::Music(x.clamp(0, cap)));
+    }
+    if let Some(x) = d {
+        send_volume(MasterSet::Digital(x.clamp(0, cap)));
+    }
+    VOL_CHANGED.store(false, Ordering::Relaxed);
+    if m.is_some() || d.is_some() {
+        let v = volumes();
+        eprintln!("volume kept music {} sound {} master {} {}", v.music, v.sound, crate::music::with(|mu| mu.master()), digital_master());
+    }
+}
+
+/// A volume key or an H card gauge changed a number since the start or the last save_kept_volumes.
+static VOL_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Insert #14709 part 2: the H card closes or the game ends: a changed volume goes into ja1.cfg (an existing file
+/// only, config::set_volumes_in_file), once, not at each key press.
+pub fn save_kept_volumes() {
+    if VOL_CHANGED.swap(false, Ordering::Relaxed) {
+        let v = volumes();
+        if let Err(e) = crate::config::set_volumes_in_file(v.music, v.sound) {
+            eprintln!("config: volume not kept: {}", e);
+        }
     }
 }
 
@@ -78,6 +142,17 @@ fn battle_part(d: &[u8]) -> &[u8] {
 }
 
 /// Unit tests that change the shared port fix mask take this lock first.
+/// PlayQuote 0x24F08: the archive (`<CAT>\\<speaker>`) and member base (`<speaker><CAT><q>`) of a quote voice.
+/// NAT quotes come from one archive NAT\\NAT, members without a speaker prefix (`NAT30.8`; speech.md). Jack's quotes
+/// q >= 80 (category 3, signed compare at 0x250C9) open `<CAT>\\<speaker>b` (strcat of "b" 0x904C4): JAC\\64B.
+fn voice_file(cat: &str, p: u8, q: i32) -> (String, String) {
+    if cat == "NAT" {
+        return ("NAT\\NAT".to_string(), format!("NAT{}", q));
+    }
+    let b = if cat == "JAC" && q >= 0x50 { "B" } else { "" };
+    (format!("{}\\{}{}", cat, p, b), format!("{}{}{}", p, cat, q))
+}
+
 #[cfg(test)]
 pub(crate) static TEST_FIX_MASK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -128,12 +203,24 @@ pub fn volume_key(key: u8, v: &mut Volumes) -> Option<MasterSet> {
 pub fn press_volume_key(key: u8) -> Option<MasterSet> {
     let mut v = volumes();
     let m = volume_key(key, &mut v)?;
+    send_volume(m);
+    Some(m)
+}
+
+/// Sets the music or sound number and sends it as the master volume, as a volume key does (0x5CEB4 XMIDI, 0x5CE94
+/// digital). One path for the volume keys and the H card VOLUME gauges (Insert #14638 todo 3).
+pub fn send_volume(m: MasterSet) {
+    VOL_CHANGED.store(true, Ordering::Relaxed);
+    let mut v = volumes();
+    match m {
+        MasterSet::Music(x) => v.music = x,
+        MasterSet::Digital(x) => v.sound = x,
+    }
     set_volumes(v);
     match m {
         MasterSet::Music(x) => crate::music::with(|mu| mu.set_master(x)),
         MasterSet::Digital(x) => set_digital_master(x),
     }
-    Some(m)
 }
 
 const EFFECTS: usize = 128;
@@ -231,17 +318,85 @@ pub const STREAM_BUFFER_TIME: std::time::Duration = std::time::Duration::from_mi
 /// OpenInvExtra 0x25CA4: the archive of the inventory remarks.
 pub const INV_EXTRA: (&str, &str) = ("INV", "EXTRA");
 
+/// Insert #15454 part 1: a background thread reads the voice archives of profiles `team` into the read cache (DAY\\<p>,
+/// game folder first, then the CD; DGALT\\DAY\\<p> with dg_voices; DGALT\\PERKS\\<p> with merc_perks) and NAT\\NAT once.
+/// Nothing waits for it: a quote before it ends reads through the same cache slot (the slot lock). A profile already
+/// sent for this folder is not read again. Returns the thread (tests wait for it); None when nothing is new.
+pub fn preload_speech(dir: &std::path::Path, iso: &str, team: &[u8]) -> Option<std::thread::JoinHandle<()>> {
+    static SENT: OnceLock<Mutex<std::collections::HashSet<(PathBuf, u16)>>> = OnceLock::new();
+    const NAT: u16 = 0x100;
+    let new: Vec<u16> = {
+        let mut sent = SENT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        team.iter().map(|&p| p as u16).chain([NAT]).filter(|&k| sent.insert((dir.to_path_buf(), k))).collect()
+    };
+    if new.is_empty() {
+        return None;
+    }
+    let (dir, iso, keys) = (dir.to_path_buf(), iso.to_string(), new);
+    Some(std::thread::spawn(move || {
+        let mut cd: Option<crate::iso::Iso> = None;
+        for k in keys {
+            let (folder, name) = if k == NAT { ("NAT", "NAT".to_string()) } else { ("DAY", k.to_string()) };
+            // The order of Sound::archive: the name as given, then lower case; the CD when neither is there.
+            let hd = crate::datacache::file(&dir.join(folder).join(&name))
+                .or_else(|_| crate::datacache::file(&dir.join(folder).join(name.to_ascii_lowercase())));
+            if hd.is_err() {
+                if cd.is_none() {
+                    cd = crate::iso::Iso::open(&iso).ok();
+                }
+                if let Some(c) = cd.as_mut() {
+                    let _ = c.read(&format!("{}\\{}", folder, name));
+                }
+            }
+            if k < NAT {
+                if crate::dgvoice::on() && k < 60 {
+                    let _ = crate::datacache::file(&dir.join("DGALT").join("DAY").join(&name));
+                }
+                if ja1logic::perks::merc_perks_on() && k as u8 == ja1logic::perks::LARRY {
+                    let _ = crate::datacache::file(&dir.join("DGALT").join("PERKS").join(&name));
+                }
+            }
+        }
+    }))
+}
+
+/// The team of the soldier records (slots 0..7 with +0x182 set: profile +0x179; 0xFF = empty slot).
+fn team_of(soldiers: &[u8]) -> [u8; 8] {
+    let mut t = [0xFF; 8];
+    for (k, v) in t.iter_mut().enumerate() {
+        if let Some(r) = soldiers.get(k * 512..k * 512 + 512) {
+            if r[0x182] != 0 {
+                *v = r[0x179];
+            }
+        }
+    }
+    t
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the CD opens of `Sound::with_cd` in this thread.
+    static CD_OPENS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Default)]
 pub struct Sound {
     /// The game's hard-disk folder (beside JA.EXE) and the CD image; None: no sound.
     dir: Option<PathBuf>,
     iso: Option<String>,
     exe: Option<String>,
+    /// Insert #15454 part 2: the CD image, opened on the first use and kept (a quote does not open it again: each open
+    /// read the volume descriptors from disk, past the read cache).
+    cd: std::cell::RefCell<Option<crate::iso::Iso>>,
+    /// Insert #15454 part 1: the team (profile per slot, 0xFF none) whose voices went to the preload last.
+    speech_team: [u8; 8],
     effects: Vec<Option<Sample>>,
     chans: [Option<Chan>; 8],
     cry: Option<Sample>,
     cry_chan: Option<Chan>,
     speech: Option<Chan>,
+    /// `render_add`: the wall time of the voice's first buffer and the output samples given out since then.
+    speech_clock: Option<(std::time::Instant, u64)>,
     /// What the lip clock reads of the voice on the speech channel, when it holds a cry sample part (lip_bytes).
     lip_view: Option<Arc<Vec<u8>>>,
     /// Op 210 cues: (output sample index when due, sample).
@@ -249,6 +404,8 @@ pub struct Sound {
     /// Op 210: the play time (ms) of the try film (phase 0); the outcome film (phase 1) and its cues start after it
     /// (PlayFilm 0x5BFF8 returns when the film ends).
     door_ms: u64,
+    /// Op 210: the output sample of the try film's op 210 (the outcome cues start at the try film's end).
+    door_t0: u64,
     /// Op 254: the channel of the sunset sound (op 258 stops it).
     sunset: Option<usize>,
     /// sound.md "Button sounds": the channel of the last button sound.
@@ -323,10 +480,39 @@ impl Sound {
         Sound { dir: Some(dir), iso: Some(iso.to_string()), exe: Some(exe.to_string()), bank_stale: true, ..Default::default() }
     }
 
-    fn archive(&self, folder: &str, name: &str) -> Option<Vec<u8>> {
+    /// Insert #15454 part 1: a team that changed (game load, a hire, a new sector) sends its voices to the preload.
+    /// An empty record list (a film screen) says nothing of the team.
+    pub fn preload_team(&mut self, soldiers: &[u8]) {
+        if soldiers.len() < 8 * 512 {
+            return;
+        }
+        let t = team_of(soldiers);
+        if t == self.speech_team {
+            return;
+        }
+        self.speech_team = t;
+        if let (Some(d), Some(i)) = (self.dir.as_ref(), self.iso.as_ref()) {
+            preload_speech(d, i, &t.iter().copied().filter(|&p| p != 0xFF).collect::<Vec<_>>());
+        }
+    }
+
+    /// `f` on the kept CD image (opened on the first call; None when it does not open, then the next call tries again).
+    fn with_cd<R>(&self, f: impl FnOnce(&mut crate::iso::Iso) -> R) -> Option<R> {
+        let mut c = self.cd.borrow_mut();
+        if c.is_none() {
+            *c = crate::iso::Iso::open(self.iso.as_ref()?).ok();
+            #[cfg(test)]
+            CD_OPENS.with(|n| n.set(n.get() + 1));
+        }
+        c.as_mut().map(f)
+    }
+
+    fn archive(&self, folder: &str, name: &str) -> Option<Arc<Vec<u8>>> {
         let d = self.dir.as_ref()?;
-        // The hard-disk folders are upper case in the GOG install; try the name as given too.
-        std::fs::read(d.join(folder).join(name)).ok().or_else(|| std::fs::read(d.join(folder).join(name.to_ascii_lowercase())).ok())
+        // The hard-disk folders are upper case in the GOG install; try the name as given too. One read cache for all
+        // reads (Insert #14598: a right click on an item read 14 MB of INV archives).
+        crate::datacache::file(&d.join(folder).join(name)).ok()
+            .or_else(|| crate::datacache::file(&d.join(folder).join(name.to_ascii_lowercase())).ok())
     }
 
     /// ArcSeek 0x534A4 on a voice archive: the member's bytes; a found member sets word 0x337940.
@@ -336,7 +522,7 @@ impl Sound {
         Some(d)
     }
 
-    fn load(&mut self, arc: &Option<Vec<u8>>, member: &str, effect: usize) {
+    fn load(&mut self, arc: &Option<Arc<Vec<u8>>>, member: &str, effect: usize) {
         if self.effects.len() < EFFECTS {
             self.effects.resize(EFFECTS, None);
         }
@@ -353,12 +539,24 @@ impl Sound {
         if self.dir.is_none() {
             return;
         }
-        let mut open: Option<(&str, String, Option<Vec<u8>>)> = None;
+        self.preload_team(soldiers);
+        let mut open: Option<(&str, String, Option<Arc<Vec<u8>>>)> = None;
         for e in tactical_plan(soldiers) {
             if !open.as_ref().is_some_and(|o| o.0 == e.folder && o.1 == e.archive) {
                 open = Some((e.folder, e.archive.clone(), self.archive(e.folder, &e.archive)));
             }
             let arc = open.as_ref().and_then(|o| o.2.clone());
+            // #43 dg_voices: a merc's bark whose pick is DG comes from DGALT/SNDS (c13866 row 3).
+            let dg = (e.folder == "SNDS")
+                .then(|| e.archive.parse::<u8>().ok())
+                .flatten()
+                .and_then(|p| self.dir.as_ref().and_then(|d| crate::dgvoice::snds_member(d, p, &format!("{}.8", e.member))));
+            if let Some(d) = dg {
+                self.last_size.set(d.len());
+                self.effects.resize(self.effects.len().max(EFFECTS), None);
+                self.effects[e.slot] = Some(Sample { name: e.member.clone(), data: Arc::new(d) });
+                continue;
+            }
             self.load(&arc, &e.member, e.slot);
         }
     }
@@ -486,7 +684,7 @@ impl Sound {
             return false;
         }
         let arc = self.archive("FX", "BATTLE");
-        let Some(d) = self.speech_seek(arc.as_deref(), name) else { return false };
+        let Some(d) = self.speech_seek(arc.as_deref().map(|v| &v[..]), name) else { return false };
         // ResolveSectorBattle 0x3E508 runs one SpeechRefill? 0x5CCF8 after each SpeechStream 0x5CC6C, and the next round starts
         // a new stream: a battle sound stops after two buffers (32768 bytes, 2.97 s; all of them are longer).
         self.speech_raw(&format!("battle:{}", name), 0x2B11, 0x58, battle_part(&d));
@@ -595,6 +793,14 @@ impl Sound {
             }
             return Some(format!("{} {} {}", total, mixed, self.speaking() as u8).into_bytes());
         }
+        if kind == 13 {
+            // #43 dg_voices: the voice bytes of DAY quote b of speaker a (cat_voice, no name sample).
+            return self.cat_voice("DAY", a as u8, b).map(|(d, _)| d);
+        }
+        if kind == 14 || kind == 15 {
+            // #43 dg_voices: the same for AIM (14) and PST (15) quotes, A + name + B halves included.
+            return self.cat_voice(if kind == 14 { "AIM" } else { "PST" }, a as u8, b).map(|(d, _)| d);
+        }
         if kind == 3 {
             let mut soldiers = vec![0u8; 512];
             (soldiers[0x179], soldiers[0x182], soldiers[0x138]) = (a as u8, 1, 1);
@@ -655,6 +861,7 @@ impl Sound {
         if self.dir.is_none() {
             return;
         }
+        self.preload_team(soldiers);
         let arg = |i: usize| a.get(i).copied().unwrap_or(0);
         match op {
             60 => self.sfx(arg(0), arg(1), arg(2) as u8 as i8 as i32, arg(3)),
@@ -665,7 +872,16 @@ impl Sound {
                 let c = arg(2);
                 if let Some(n) = CRIES.get(c as usize) {
                     let p = arg(0) as u8;
-                    let v = self.archive("SNDS", &p.to_string()).and_then(|b| self.seek_member(&b, &format!("{}.VOC", n)));
+                    let m = format!("{}.VOC", n);
+                    // #43 dg_voices: the DG cry when its pick is DG (c13866 row 3).
+                    let dg = self.dir.as_ref().and_then(|d| crate::dgvoice::snds_member(d, p, &m));
+                    let v = match dg {
+                        Some(d) => {
+                            self.last_size.set(d.len());
+                            Some(d)
+                        }
+                        None => self.archive("SNDS", &p.to_string()).and_then(|b| self.seek_member(&b, &m)),
+                    };
                     self.cry = v.map(|d| {
                         let end = d.len().saturating_sub(1).max(0x21);
                         Sample { name: format!("voc:{}", n), data: Arc::new(d.get(0x21..end).unwrap_or(&[]).to_vec()) }
@@ -730,8 +946,8 @@ impl Sound {
         }
         let n = sector_dat_number(tileset);
         let member = format!("{}{}.FLC", door_base(big, r, phase)?, n);
-        let mut cd = crate::iso::Iso::open(self.iso.as_ref()?).ok()?;
-        let arc = crate::iso::game_file(self.exe.as_deref(), &mut cd, &sector_dat_name(tileset)).ok()?;
+        let exe = self.exe.clone();
+        let arc = self.with_cd(|cd| crate::iso::game_file(exe.as_deref(), cd, &sector_dat_name(tileset)))?.ok()?;
         let data = archive_member(&arc, &member).ok()?;
         if phase == 0 {
             let f = crate::flc::Flc::new(&data)?;
@@ -745,8 +961,13 @@ impl Sound {
     fn door_cues(&mut self, big: i32, r: i32, phase: i32) {
         let Some(base) = door_base(big, r, phase) else { return };
         let name = format!("{}.BIN", base);
-        let after = if phase == 0 { 0 } else { self.door_ms * RATE as u64 / 1000 };
-        let Some(b) = self.dir.as_ref().and_then(|d| std::fs::read(d.join("FX").join(&name)).ok()) else { return };
+        // The outcome cues start when the try film ends: after its play time from the try film's op 210 (the window
+        // plays the try film in between and mixes its sound, so `made` is there already; #14168).
+        if phase == 0 {
+            self.door_t0 = self.made;
+        }
+        let base = if phase == 0 { self.made } else { self.made.max(self.door_t0 + self.door_ms * RATE as u64 / 1000) };
+        let Some(b) = self.dir.as_ref().and_then(|d| crate::datacache::read(d.join("FX").join(&name)).ok()) else { return };
         for i in 0..50 {
             let Some(e) = b.get(4 * i..4 * i + 4) else { break };
             let f = i16::from_le_bytes([e[0], e[1]]) as i32;
@@ -756,7 +977,7 @@ impl Sound {
             }
             if let Some(smp) = self.effects.get(s as usize).cloned().flatten() {
                 let ms = if name == "I_PDHAN.BIN" { 114 } else { CUE_FRAME_MS } as u64;
-                let due = self.made + after + ((f - 1).max(0) as u64 * ms * RATE as u64) / 1000;
+                let due = base + ((f - 1).max(0) as u64 * ms * RATE as u64) / 1000;
                 self.cues.push((due, smp));
             }
         }
@@ -776,15 +997,20 @@ impl Sound {
     /// strategic.md "Refusal reason" (host op 337 aim_remark): speaker p's sample of merc m's name, archive
     /// `NAMES\<p>` on the CD, member `<m>.VOC` (two digits), becomes the cry sample (the VOC buffer).
     pub fn name_voice(&mut self, p: u8, m: u8) {
-        let Some(iso) = self.iso.clone() else { return };
-        let Ok(mut cd) = crate::iso::Iso::open(&iso) else { return };
-        let Ok(arc) = cd.read(&format!("NAMES\\{}", p)) else { return };
+        if self.with_cd(|_| ()).is_none() {
+            return;
+        }
+        // Mod hook (#43): a NAMES archive in the game folder wins over the CD one (as the voice archives above).
+        let Some(arc) = self.archive("NAMES", &p.to_string())
+            .or_else(|| self.with_cd(|cd| cd.read(&format!("NAMES\\{}", p)).ok().map(Arc::new)).flatten()) else { return };
         // A missing member (speaker 29 has no 40.VOC): ArcSeek does not seek and keeps the size, so LoadVocSample 0x5C960 reads
         // the old size of bytes from the place behind the directory read (OpenFileOrCD? 0x53338: 0x50 records of 0x20 B).
         // Port fix P18 (#71, #2 row 51): a missing member gives no name (silence where it goes); the kept size becomes
         // the VOC header alone (0x22), as the fixed original's LoadVocSample.
+        // #43 dg_mercs: no NAMES archive of the CD has a name of the mod mercs 67..76 (the original never names them), so
+        // their missing member is silence too, not the old-size bytes (mod off: unchanged).
         let d = self.seek_member(&arc, &format!("{:02}.VOC", m)).unwrap_or_else(|| {
-            if ja1logic::fanfix::port_on(18) {
+            if ja1logic::fanfix::port_on(18) || (ja1logic::dg_mercs_on() && (67..77).contains(&m)) {
                 self.last_size.set(0x22);
                 return Vec::new();
             }
@@ -799,11 +1025,21 @@ impl Sound {
     /// buffer: the name of a merc) at volume 0x68 and its B half, one after the other).
     /// Second result: the bytes of the cry sample inside the voice.
     fn cat_voice(&self, cat: &str, p: u8, q: i32) -> Option<(Vec<u8>, std::ops::Range<usize>)> {
-        let iso = self.iso.clone()?;
-        let mut cd = crate::iso::Iso::open(&iso).ok()?;
-        // speech.md: NAT quotes come from one archive NAT\NAT, members without a speaker prefix (`NAT30.8`).
-        let (file, base) = if cat == "NAT" { ("NAT\\NAT".to_string(), format!("NAT{}", q)) } else { (format!("{}\\{}", cat, p), format!("{}{}{}", p, cat, q)) };
-        let arc = cd.read(&file).ok()?;
+        self.with_cd(|_| ())?;
+        let n0 = crate::datacache::disk_calls();
+        let (file, base) = voice_file(cat, p, q);
+        // Mod hook (#43): a voice archive in the game folder wins over the CD one, as OpenCDFile does for EDT files.
+        let (folder, name) = file.split_once('\\').unwrap_or(("", &file));
+        // #43 dg_voices: the Deadly Games voice when this line's pick is DG (the text asks the same pick).
+        let alt = self.dir.as_ref().and_then(|d| crate::dgvoice::voice_archive(d, cat, p, q));
+        let arc = match alt.map(Arc::new).or_else(|| self.archive(folder, name)) {
+            Some(a) => a,
+            None => Arc::new(self.with_cd(|cd| cd.read(&file).ok())??),
+        };
+        if crate::datacache::slow_ms() > 0 {
+            // Insert #15454 test aid (smoke window_slow_read): a voice that the preload read waits on no disk call here.
+            eprintln!("voice {} {} {} disk calls {}", cat, p, q, crate::datacache::disk_calls() - n0);
+        }
         // A before B: the last size stays the one of the last half the speech wait seeks (SpeechSeek? 0x5C16C for B).
         let whole = self.seek_member(&arc, &format!("{}.8", base));
         let (a, b) = if whole.is_some() {
@@ -954,6 +1190,16 @@ impl Sound {
 
     /// Adds the effect channels' next `out.len()` output samples to `out` (the window's audio callback).
     pub fn render_add(&mut self, out: &mut [i32]) {
+        // Tests (JA1_DUMMY_SCREEN_AUDIO): SDL's dummy device sleeps a fixed time per buffer, so under load its clock
+        // falls behind the wall clock and a voice ends late. stderr `speech drift N ms` at a voice end = the wall
+        // time since the voice's first buffer minus the sound time given out since then (smoke window_effects_aim).
+        let now = std::time::Instant::now();
+        let had = self.speech.is_some();
+        if !had {
+            self.speech_clock = None;
+        } else if self.speech_clock.is_none() {
+            self.speech_clock = Some((now, 0));
+        }
         for o in out.iter_mut() {
             for c in self.chans.iter_mut().chain(std::iter::once(&mut self.speech)) {
                 if let Some(ch) = c.as_mut() {
@@ -962,6 +1208,18 @@ impl Sound {
                         None => *c = None,
                     }
                 }
+            }
+        }
+        if let Some((t0, n)) = self.speech_clock.as_mut() {
+            if self.speech.is_none() {
+                static SHOW: OnceLock<bool> = OnceLock::new();
+                if *SHOW.get_or_init(|| std::env::var_os("JA1_DUMMY_SCREEN_AUDIO").is_some() && !crate::dostime::test_clock()) {
+                    let wall = now.duration_since(*t0).as_millis() as i64;
+                    eprintln!("speech drift {} ms", wall - (*n * 1000 / RATE as u64) as i64);
+                }
+                self.speech_clock = None;
+            } else {
+                *n += out.len() as u64;
             }
         }
     }
@@ -1030,9 +1288,22 @@ pub fn effect_slot(soldiers: &mut [u8], k: i32, c: i32) -> Option<(i32, i32, i32
 pub(crate) static SCREEN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn screen<R>(f: impl FnOnce(&mut Sound) -> R) -> R {
+    f(&mut screen_cell().lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn screen_cell() -> &'static Mutex<Sound> {
     static S: OnceLock<Mutex<Sound>> = OnceLock::new();
-    let m = S.get_or_init(|| Mutex::new(Sound::default()));
-    f(&mut m.lock().unwrap_or_else(|e| e.into_inner()))
+    S.get_or_init(|| Mutex::new(Sound::default()))
+}
+
+/// [`screen`], but None when the game holds the screen sound now (the test clock's audio device runs on the game's
+/// own thread: a wait inside a `screen` call must not lock it again).
+pub fn try_screen<R>(f: impl FnOnce(&mut Sound) -> R) -> Option<R> {
+    match screen_cell().try_lock() {
+        Ok(mut g) => Some(f(&mut g)),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(f(&mut e.into_inner())),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
 }
 
 /// A film screen (intro, end show, credits) gives the screen sound the game's files when it has none yet; a sound
@@ -1041,6 +1312,9 @@ pub fn screen_files(iso: &str, exe: &str) {
     screen(|s| {
         if !s.has_files() {
             *s = Sound::with_files(iso, exe);
+            if let Some(d) = std::path::Path::new(exe).parent() {
+                crate::datacache::preload_inv(d);
+            }
         }
     });
 }
@@ -1050,6 +1324,9 @@ pub fn screen_main(iso: &str, exe: &str) {
     screen(|s| {
         if !s.has_files() {
             *s = Sound::with_files(iso, exe);
+            if let Some(d) = std::path::Path::new(exe).parent() {
+                crate::datacache::preload_inv(d);
+            }
         }
         s.load_main();
     });
@@ -1292,6 +1569,57 @@ mod stall_tests {
         assert!(ok);
         assert_eq!(n, 2 * STREAM_BUFFER, "DIE0.8 holds 54174 bytes");
     }
+
+    /// Insert #14673 bug 1: PlayQuote 0x250C9 opens JAC\\64B for Jack's quotes 80 and up; 79 stays in JAC\\64.
+    /// Insert #15454 part 4: after the preload of a team, a quote of a team merc (the first one of that merc) reads
+    /// nothing from disk in the main thread (JA1_READ_LOG), and a second quote opens no new CD handle.
+    #[test]
+    fn preloaded_quote_reads_nothing() {
+        let (iso, exe) = ("../../rom/JA1.gog", "../../build/game113b/JA.EXE");
+        if !std::path::Path::new(iso).exists() || !std::path::Path::new(exe).exists() {
+            return;
+        }
+        // Profile 37 and NAT: no other test reads them, so the cache holds them only by the preload.
+        let dir = std::path::Path::new(exe).parent().unwrap();
+        preload_speech(dir, iso, &[37]).expect("a new team goes to the preload").join().unwrap();
+        assert!(preload_speech(dir, iso, &[37]).is_none(), "a team already sent is not read again");
+        let mut s = Sound::with_files(iso, exe);
+        s.with_cd(|_| ()).expect("the CD opens");
+        let log = std::env::temp_dir().join(format!("ja1_preload_log_{}.log", std::process::id()));
+        std::fs::remove_file(&log).ok();
+        crate::datacache::test_log(Some(log.clone()));
+        let day = s.cat_voice("DAY", 37, 0).map(|v| v.0.len());
+        let nat = s.cat_voice("NAT", 0, 30).map(|v| v.0.len());
+        crate::datacache::test_log(None);
+        let reads = std::fs::read_to_string(&log).unwrap_or_default();
+        std::fs::remove_file(&log).ok();
+        assert!(day.is_some_and(|n| n > 0) && nat.is_some_and(|n| n > 0), "quotes {day:?} {nat:?}");
+        assert!(reads.is_empty(), "disk reads after the preload: {reads}");
+        let opens = CD_OPENS.with(|n| n.get());
+        s.quote(37, 1);
+        s.name_voice(37, 5);
+        assert_eq!(CD_OPENS.with(|n| n.get()), opens, "the CD handle stays");
+    }
+
+    #[test]
+    fn jack_quotes_80_up_read_the_b_archive() {
+        let (iso, exe) = ("../../rom/JA1.gog", "../../build/game113b/JA.EXE");
+        if !std::path::Path::new(iso).exists() || !std::path::Path::new(exe).exists() {
+            return;
+        }
+        assert_eq!(voice_file("JAC", 64, 145).0, "JAC\\64B");
+        assert_eq!(voice_file("JAC", 64, 79).0, "JAC\\64");
+        assert_eq!(voice_file("DAY", 12, 145).0, "DAY\\12");
+        let s = Sound::with_files(iso, exe);
+        let mut cd = crate::iso::Iso::open(iso).unwrap();
+        let (b, a) = (cd.read("JAC\\64B").unwrap(), cd.read("JAC\\64").unwrap());
+        let m145 = s.seek_member(&b, "64JAC145.8").expect("64JAC145.8 in JAC\\64B");
+        let m79 = s.seek_member(&a, "64JAC79.8").expect("64JAC79.8 in JAC\\64");
+        assert_eq!(s.cat_voice("JAC", 64, 145).map(|v| v.0), Some(m145));
+        assert_eq!(s.cat_voice("JAC", 64, 79).map(|v| v.0), Some(m79));
+        let m80 = s.seek_member(&b, "64JAC80.8").expect("64JAC80.8 in JAC\\64B");
+        assert_eq!(s.cat_voice("JAC", 64, 80).map(|v| v.0), Some(m80));
+    }
 }
 
 /// The channel plays one sample at QUOTE_VOL: a part with its own volume `vol` (the name cry) is scaled to it around
@@ -1302,6 +1630,31 @@ pub fn to_quote_volume(raw: &[u8], vol: i32) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::VirtualQueue;
+
+    #[test]
+    fn virtual_queue_drains_in_game_time() {
+        let mut q = VirtualQueue::default();
+        assert_eq!(q.size(0), 0);
+        // 100 ms of sound at t 0: 50 ms later half is left, 100 ms later none, never below 0
+        q.push(4410, 0);
+        assert_eq!(q.size(0), 4410);
+        assert_eq!(q.size(50_000_000), 2205);
+        assert_eq!(q.size(100_000_000), 0);
+        assert_eq!(q.size(900_000_000), 0);
+        // a part on a part: the rest + the new part
+        q.push(4410, 50_000_000);
+        assert_eq!(q.size(50_000_000), 6615);
+        assert!(!super::queue_stale(q.size(50_000_000)));
+        q.push(2, 50_000_000);
+        assert!(super::queue_stale(q.size(50_000_000)));
+        q.clear(60_000_000);
+        assert_eq!(q.size(60_000_000), 0);
+        // an empty queue does not count played time as credit
+        q.push(441, 2_000_000_000);
+        assert_eq!(q.size(2_000_000_000), 441);
+    }
+
     /// Ledger row c2aea50:ja1front:2385: the intro gives a screen sound without files the game's files; a sound with
     /// files keeps them.
     #[test]
@@ -1320,6 +1673,7 @@ mod tests {
     /// handle: with no sound device the volume keys still change the numbers and set the masters, and nothing fails.
     #[test]
     fn volume_keys_work_without_a_sound_device() {
+        let _lock = super::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let old = super::volumes();
         super::set_volumes(super::Volumes { music: 50, sound: 50 });
         assert!(super::press_volume_key(b'.').is_some());
@@ -1331,7 +1685,6 @@ mod tests {
         assert_eq!((super::volumes().music, super::volumes().sound), (50, 50));
         // #71 P09 (#2 row 41), in this test because both share the volume statics: Quick Restore's numbers reach the
         // masters only with the fix.
-        let _lock = super::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let mask = ja1logic::fanfix::port_mask();
         ja1logic::fanfix::port_set(0);
         super::restore_volumes(super::Volumes { music: 40, sound: 30 });
@@ -1667,8 +2020,21 @@ mod tests {
         assert_eq!(clears, [51]);
     }
 
+    /// Puts the digital master back when a test ends (also on a failed assert).
+    struct Restore(i32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            super::set_digital_master(self.0);
+        }
+    }
+
     #[test]
     fn channel_steps_and_loops() {
+        // the volume tests change the shared digital master: hold their lock and read at the start value 127
+        let _lock = super::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let master = super::digital_master();
+        super::set_digital_master(127);
+        let _back = Restore(master);
         let s = Sample { name: "T".into(), data: Arc::new(vec![128 + 64, 128 - 64]) };
         // 11025 Hz into 22050: each byte twice; volume 127 = full.
         let mut c = Chan::new(s.clone(), 11025, 127, 2);
@@ -1845,5 +2211,28 @@ mod gap_minor_tests {
         std::fs::remove_dir_all(&dir).ok();
         let due: Vec<u64> = s.cues.iter().map(|c| c.0).collect();
         assert_eq!(due, vec![2 * 114 * RATE as u64 / 1000, 2 * 71 * RATE as u64 / 1000]);
+    }
+
+    /// #14168: the outcome film's cues start at the end of the try film. Script mode mixes nothing between the two op
+    /// 210 calls (start = try film's op 210 + its play time); the window plays and mixes the try film in between,
+    /// so the start is the sound clock of that moment, not one play time later.
+    #[test]
+    fn outcome_cues_start_at_the_try_film_end() {
+        let dir = std::env::temp_dir().join(format!("ja1_doorcues2_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("FX")).unwrap();
+        let cue = [1i16.to_le_bytes(), 0i16.to_le_bytes()].concat();
+        std::fs::write(dir.join("FX").join("I_DRHAN.BIN"), &cue).unwrap();
+        std::fs::write(dir.join("FX").join("F_DRHAN.BIN"), &cue).unwrap();
+        let film = 500 * RATE as u64 / 1000;
+        for mixed in [0, film, 2 * film] {
+            let mut s = Sound { dir: Some(dir.clone()), effects: vec![Some(smp(4))], made: 1000, ..Default::default() };
+            s.door_cues(0, 8, 0);
+            s.door_ms = 500;
+            s.made += mixed;
+            s.door_cues(0, 8, 1);
+            let due: Vec<u64> = s.cues.iter().map(|c| c.0).collect();
+            assert_eq!(due, vec![1000, 1000 + film.max(mixed)], "mixed {}", mixed);
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

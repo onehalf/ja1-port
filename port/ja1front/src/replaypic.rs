@@ -56,7 +56,7 @@ const XP: usize = 384;
 
 fn main_file(exe: &str, name: &str) -> Result<Vec<u8>, i32> {
     let dir = std::path::Path::new(exe).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let main = std::fs::read(dir.join("DAT").join("MAIN.DAT")).map_err(|_| crate::E_FILE)?;
+    let main = crate::datacache::read(dir.join("DAT").join("MAIN.DAT")).map_err(|_| crate::E_FILE)?;
     panel::archive_member(&main, name).map_err(|_| crate::E_FILE)
 }
 
@@ -410,7 +410,7 @@ impl ReplayPic {
     /// The merc's death picture: the morph strip of picture c (10 frames of 28 x 25) at the box of s.
     fn death(&mut self, c: i32, s: usize, slot: i32) -> Result<(), i32> {
         let dir = std::path::Path::new(&self.exe).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let arc = std::fs::read(dir.join("DAT").join(if c < 30 { "MF1.DAT" } else { "MF2.DAT" })).map_err(|_| crate::E_FILE)?;
+        let arc = crate::datacache::read(dir.join("DAT").join(if c < 30 { "MF1.DAT" } else { "MF2.DAT" })).map_err(|_| crate::E_FILE)?;
         let m = panel::archive_member(&arc, &format!("MORF{}.PCC", c)).map_err(|_| crate::E_FILE)?;
         let (sw, sh, strip) = panel::pcx(&m).map_err(|_| crate::E_FILE)?;
         if sw < 280 || sh < 25 {

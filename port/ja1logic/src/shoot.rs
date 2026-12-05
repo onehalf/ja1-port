@@ -7,7 +7,6 @@ use super::search::{px, py, s16, step};
 use super::{op, run, Ai, Ja1Host, Ja1World, KIND_THROW, NONE, NO_SLOT};
 
 const NONE_I: i32 = NONE as i32;
-const ITEM_TYPES_LEN: usize = 136 * 12;
 const WEAPONS_LEN: usize = 256 * 6;
 const SILENCER_LEN: usize = 17;
 const SHOT_SOUND_LEN: usize = 34;
@@ -29,7 +28,7 @@ fn tbl(p: *const u8, len: usize, i: i64) -> u8 {
 
 impl Ai {
     fn sh_item_type(&self, item: u8, b: usize) -> u8 {
-        tbl(unsafe { (*self.w).item_types }, ITEM_TYPES_LEN, item as i64 * 12 + b as i64)
+        tbl(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), item as i64 * 12 + b as i64)
     }
     fn sh_weapon(&self, item: u8, b: usize) -> u8 {
         tbl(unsafe { (*self.w).weapons }, WEAPONS_LEN, item as i64 * 6 + b as i64)
@@ -45,8 +44,26 @@ impl Ai {
         if p.is_null() { 0 } else { unsafe { p.add(i).read() } }
     }
 
+    /// The thrown rock lands (op 176 LAND_ITEM, item 0x5D, condition 100). Mod merc_perks (Insert #14316 slice 8b,
+    /// c14294 "rocks never run out"): Wink's rock comes back to his empty main hand (count 1, condition 100) and does
+    /// not land.
+    fn rock_lands(&self, slot: i32, t: i32, x: i32, y: i32) {
+        // Insert #14788: the baseball (mod item 0x88) lands and comes back as the baseball.
+        let item = crate::perks::landed_rock(self.rd8(0x1F5));
+        if crate::perks::pitcher(slot as usize, self.rd8(0x179)) && self.rd8(0) == 0 {
+            self.wr8(0, item);
+            self.wr8(1, 1);
+            self.wr8(2, 100);
+            if unsafe { (*self.w).selected } as i32 == slot {
+                self.call(op::ITEM_COND, &[0, slot, 0, 1]);
+            }
+            return;
+        }
+        self.call(op::LAND_ITEM, &[slot, t, item as i32, 100, x, y]);
+    }
+
     // ---- Throw one (the entry at record offset e) ----
-    fn throw_one(&self, e: usize) {
+    pub(super) fn throw_one(&self, e: usize) {
         let c = self.s8(e + 1);
         if c <= 0 {
             return;
@@ -120,7 +137,10 @@ impl Ai {
             self.wr8(0x1CB, 2);
             if slot < 8 {
                 self.call(op::STAT_PRACTICE, &[slot, 3, 2, 0]);
-                self.call(op::STAT_PRACTICE, &[slot, 6, 2, 0]);
+                // Mod merc_perks (Insert #14915): a thrown rock or ball trains dexterity (3), not explosives (6).
+                // Mod off and every other thrown item (grenades) = retail stat 6.
+                let second = if crate::perks::merc_perks_on() && crate::perks::is_rock(it) { 3 } else { 6 };
+                self.call(op::STAT_PRACTICE, &[slot, second, 2, 0]);
             }
         } else {
             self.wr16(0xCA, 0);
@@ -411,7 +431,8 @@ impl Ai {
     fn explosive(&self, t: i32, x: i32, y: i32, hit: i32, it: u8, c: i32) -> i32 {
         let slot = self.slot();
         // SPEC GAP: Roll is evaluated where it is used (not when hit = −1; again for "then if Roll").
-        if hit == -1 || self.roll_explode(c) {
+        // Mod merc_perks, Smoke's Never dud (Insert #15515 part 5): his throw goes off with no roll.
+        if hit == -1 || crate::perks::never_dud(self.rd8(0x179)) || self.roll_explode(c) {
             self.call(op::EXPLODE, &[slot, t, self.s8(0x1C9), hit]);
             return t;
         }
@@ -435,12 +456,16 @@ impl Ai {
         unsafe { (*self.w).active_slot = slot as u8 };
         let it = self.rd8(0x1F5);
         let mut vol = 0x58;
-        let loud = if it < 33 {
-            tbl(unsafe { (*self.w).impact_noise }, IMPACT_NOISE_LEN, it as i64) as i32
-        } else {
-            self.random(3)
-        };
-        self.call(op::MAKE_NOISE, &[slot, t, self.sh_t0_class(t) as i32, loud as u8 as i32, 4]);
+        // Extra X04 IMPACT (#70 row 29; 1.15m 0x57159 -> cave 0x48AF7, switch bit 0x20): no hit noise (and no
+        // Random(3) for it).
+        if !crate::fanfix::extra_on(4) {
+            let loud = if it < 33 {
+                tbl(unsafe { (*self.w).impact_noise }, IMPACT_NOISE_LEN, it as i64) as i32
+            } else {
+                self.random(3)
+            };
+            self.call(op::MAKE_NOISE, &[slot, t, self.sh_t0_class(t) as i32, loud as u8 as i32, 4]);
+        }
         // 2. / 3.
         let o = self.occupant(t as u16);
         let c = self.s8(0x1E4);
@@ -468,9 +493,18 @@ impl Ai {
                 if self.s8(0x1C9) > 1 {
                     let _ = self.explosive(t, x, y, hit, it, c);
                 } else {
-                    let d = self.random(4) + 1;
-                    self.call(op::TAKE_DAMAGE, &[o as i32, 2500, d, 1, slot, NONE_I]);
-                    self.call(op::LAND_ITEM, &[slot, t, 0x5D, 100, x, y]);
+                    let mut d = self.random(4) + 1;
+                    // Mod merc_perks (Insert #14316 slice 8b): Wink's Pitcher adds dexterity / 10 (c14451).
+                    // Insert #14744: his rock hits the head (PITCH_HEIGHT) and cuts breath PITCH_BREATH times (arg 6
+                    // of op 110; other throwers pass 6 args as the original).
+                    if crate::perks::pitcher(slot as usize, self.rd8(0x179)) {
+                        d += crate::perks::pitch_damage_of(it, self.rd8(0x18C) as i32);
+                        let (ph, pb) = (crate::perks::PITCH_HEIGHT, crate::perks::PITCH_BREATH);
+                        self.call(op::TAKE_DAMAGE, &[o as i32, ph, d, 1, slot, NONE_I, pb]);
+                    } else {
+                        self.call(op::TAKE_DAMAGE, &[o as i32, 2500, d, 1, slot, NONE_I]);
+                    }
+                    self.rock_lands(slot, t, x, y);
                 }
                 return;
             }
@@ -493,7 +527,7 @@ impl Ai {
                     self.set_tile_effect(t);
                 }
             } else {
-                self.call(op::LAND_ITEM, &[slot, t, 0x5D, 100, x, y]);
+                self.rock_lands(slot, t, x, y);
             }
             return;
         }
@@ -552,6 +586,14 @@ impl Ai {
 }
 
 // ---- entry points (shooting.md) ----
+/// UseThrow? 0x535E8 on the item entry at record offset `entry` (0..0x84) of record `slot`.
+/// SPEC GAP: a slot outside 0..47, an entry offset past 0x84 or a null world / host does nothing.
+#[no_mangle]
+pub extern "C" fn ja1_use_throw(w: *mut Ja1World, h: *const Ja1Host, slot: i32, entry: i32) {
+    if (0..=0x84).contains(&entry) {
+        run(w, h, slot, (), |a| a.throw_one(entry as usize))
+    }
+}
 // SPEC GAP: a slot outside 0..47 (or a null world / host / soldier buffer) does nothing.
 #[no_mangle]
 pub extern "C" fn ja1_launch(w: *mut Ja1World, h: *const Ja1Host, slot: i32) {
@@ -607,5 +649,237 @@ mod guard_tests {
         assert_eq!(tbl(p, 4, 4), 0);
         assert_eq!(tbl(std::ptr::null(), 4, 4), 0);
         assert_eq!(tbl(p, 4, -1), 0);
+    }
+
+    unsafe extern "C" fn log_ops(ctx: *mut std::os::raw::c_void, op: i32, a: *const i32, n: i32, _o: *mut u8,
+                                 _os: i32) -> u32 {
+        let args = std::slice::from_raw_parts(a, n.max(0) as usize).to_vec();
+        (*(ctx as *mut Vec<(i32, Vec<i32>)>)).push((op, args));
+        0
+    }
+
+    /// Rock lands of slot 2 (profile `p`, main hand `hand`, selected slot `sel`) at tile 300, x 5, y 6: the host ops
+    /// and the main hand entry (item, count, condition) after it.
+    fn land(p: u8, hand: u8, sel: u8) -> (Vec<(i32, Vec<i32>)>, [u8; 3]) {
+        let mut sol = vec![0u8; 48 * 0x200];
+        let b = 2 * 0x200;
+        sol[b + 0x179] = p;
+        sol[b] = hand;
+        sol[b + 1] = 7;
+        sol[b + 2] = 9;
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        w.selected = sel as _;
+        let mut log: Vec<(i32, Vec<i32>)> = vec![];
+        let h = Ja1Host { ctx: &mut log as *mut _ as *mut std::os::raw::c_void, random: None, call: Some(log_ops),
+                          host_ops: !0 };
+        let ai = Ai { w: &mut *w, h: &h, s: 2 };
+        ai.rock_lands(2, 300, 5, 6);
+        drop(ai);
+        (log, [sol[b], sol[b + 1], sol[b + 2]])
+    }
+
+    /// Mod merc_perks (Insert #14316 slice 8b): Wink's rock comes back to his empty main hand (count 1, condition 100)
+    /// and does not land; the hand picture redraws (ITEM_COND) only when he is the selected merc. A full hand, another
+    /// merc or mod off = retail op 176 LAND_ITEM (slot, tile, 0x5D, 100, x, y) with the hand untouched.
+    #[test]
+    fn rock_comes_back_to_wink() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let wink = crate::perks::WINK;
+        let retail = vec![(op::LAND_ITEM, vec![2, 300, 0x5D, 100, 5, 6])];
+        crate::perks::merc_perks_set(true);
+        let back_sel = land(wink, 0, 2);
+        let back = land(wink, 0, 3);
+        let full = land(wink, 4, 2);
+        let other = land(50, 0, 2);
+        crate::perks::merc_perks_set(false);
+        let off = land(wink, 0, 2);
+        assert_eq!(back_sel, (vec![(op::ITEM_COND, vec![0, 2, 0, 1])], [crate::perks::ROCK, 1, 100]));
+        assert_eq!(back, (vec![], [crate::perks::ROCK, 1, 100]));
+        assert_eq!(full, (retail.clone(), [4, 7, 9]));
+        assert_eq!(other, (retail.clone(), [0, 7, 9]));
+        assert_eq!(off, (retail, [0, 7, 9]));
+    }
+
+    unsafe extern "C" fn r0(_ctx: *mut std::os::raw::c_void, _n: i32) -> i32 {
+        0
+    }
+
+    /// The damage (op TAKE_DAMAGE argument 3) of a thrown rock (+0x1C9 = 1) from slot 0 (profile `p`, dexterity
+    /// `dex`) that hits slot 1 on tile 100, with Random = 0 (base damage 1).
+    fn rock_damage(p: u8, dex: u8) -> Option<i32> {
+        rock_args(p, dex).map(|a| a[2])
+    }
+
+    /// The op TAKE_DAMAGE arguments of the rock of `rock_damage`.
+    fn rock_args(p: u8, dex: u8) -> Option<Vec<i32>> {
+        let mut sol = vec![0u8; 48 * 0x200];
+        sol[0x179] = p;
+        sol[0x18C] = dex;
+        sol[0x1C9] = 1;
+        sol[0x1F5] = crate::perks::ROCK;
+        sol[0x200 + 0x17A] = 1;
+        let mut tiles = vec![0u8; 3136 * 8];
+        tiles[100 * 8 + 5] = 1;
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        w.tiles = tiles.as_mut_ptr();
+        let mut log: Vec<(i32, Vec<i32>)> = vec![];
+        let h = Ja1Host { ctx: &mut log as *mut _ as *mut std::os::raw::c_void, random: Some(r0), call: Some(log_ops),
+                          host_ops: !0 };
+        ja1_projectile_impact(&mut *w, &h, 0, 100, 5, 6, 1);
+        ROCK_HIT_PRACTICE.with(|v| {
+            *v.borrow_mut() = log.iter().filter(|(x, _)| *x == op::STAT_PRACTICE).map(|(_, a)| a[1]).collect()
+        });
+        log.iter().find(|(x, _)| *x == op::TAKE_DAMAGE).map(|(_, a)| a.clone())
+    }
+    thread_local!(static ROCK_HIT_PRACTICE: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(vec![]) });
+
+    /// Insert #14914 (cause checked 2026-11-29): a rock or ball HIT gives the thrower no stat practice at all (Impact
+    /// step d calls TAKE_DAMAGE only; blast kinds 8 / 9 are mustard gas, not a rock), so the launch (#14915) is the
+    /// only explosives source of a rock; mod on or off, Wink or another merc.
+    #[test]
+    fn rock_hit_trains_nothing() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for on in [true, false] {
+            crate::perks::merc_perks_set(on);
+            for p in [crate::perks::WINK, 50] {
+                assert!(rock_args(p, 75).is_some());
+                assert_eq!(ROCK_HIT_PRACTICE.with(|v| v.borrow().clone()), Vec::<i32>::new(), "mod {on}, profile {p}");
+            }
+        }
+        crate::perks::merc_perks_set(false);
+    }
+
+    /// The STAT_PRACTICE stats of Launch (slot 0) of thrown item `it` (its type row kind 0x95 = KIND_THROW).
+    fn launch_practice(it: u8) -> Vec<i32> {
+        let mut sol = vec![0u8; 48 * 0x200];
+        sol[0] = it;
+        sol[0x116] = 100; // x: launch from (102, 4) to (0, 0) = distance 102
+        let mut types = vec![0u8; 0x8B * 12]; // room for the mod balls; the rules read item_types_len() bytes
+        for t in [crate::perks::ROCK, 0x88, 0x89, 0x8A, 0x1A] {
+            types[t as usize * 12 + 2] = KIND_THROW;
+        }
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        w.item_types = types.as_mut_ptr();
+        let mut log: Vec<(i32, Vec<i32>)> = vec![];
+        let h = Ja1Host { ctx: &mut log as *mut _ as *mut std::os::raw::c_void, random: Some(r0), call: Some(log_ops),
+                          host_ops: !0 };
+        ja1_launch(&mut *w, &h, 0);
+        log.iter().filter(|(x, _)| *x == op::STAT_PRACTICE).map(|(_, a)| a[1]).collect()
+    }
+
+    /// Insert #14915: with merc_perks on, the launch of a rock or ball trains dexterity twice (3, 3); mod off and a
+    /// thrown grenade (0x1A) keep retail dexterity then explosives (3, 6).
+    #[test]
+    fn rock_launch_trains_dexterity() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::perks::merc_perks_set(true);
+        let (rock, ball, grenade) = (launch_practice(crate::perks::ROCK), launch_practice(0x88), launch_practice(0x1A));
+        crate::perks::merc_perks_set(false);
+        let off = launch_practice(crate::perks::ROCK);
+        assert_eq!(rock, vec![3, 3], "rock, mod on");
+        assert_eq!(ball, vec![3, 3], "baseball, mod on");
+        assert_eq!(grenade, vec![3, 6], "grenade, mod on");
+        assert_eq!(off, vec![3, 6], "rock, mod off");
+    }
+
+    /// Mod merc_perks Pitcher (Insert #14316 slice 8b, c14451): Wink's thrown rock does Random(4) + 1 + dexterity / 10;
+    /// another merc or mod off = retail Random(4) + 1.
+    #[test]
+    fn pitcher_rock_damage() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let wink = crate::perks::WINK;
+        crate::perks::merc_perks_set(true);
+        let (on, low, other) = (rock_damage(wink, 75), rock_damage(wink, 9), rock_damage(50, 75));
+        crate::perks::merc_perks_set(false);
+        let off = rock_damage(wink, 75);
+        assert_eq!(on, Some(8), "Wink, dexterity 75");
+        assert_eq!(low, Some(1), "Wink, dexterity 9");
+        assert_eq!(other, Some(1), "another merc");
+        assert_eq!(off, Some(1), "mod off");
+    }
+
+    /// The rock_damage of a thrown item `thrown` (+0x1F5).
+    fn thrown_damage(p: u8, dex: u8, thrown: u8) -> Option<i32> {
+        thrown_damage_lv(p, dex, thrown, 0)
+    }
+
+    /// thrown_damage with the thrower's level +0x192 = `level`.
+    fn thrown_damage_lv(p: u8, dex: u8, thrown: u8, level: u8) -> Option<i32> {
+        let mut sol = vec![0u8; 48 * 0x200];
+        sol[0x179] = p;
+        sol[0x192] = level;
+        sol[0x18C] = dex;
+        sol[0x1C9] = 1;
+        sol[0x1F5] = thrown;
+        sol[0x200 + 0x17A] = 1;
+        let mut tiles = vec![0u8; 3136 * 8];
+        tiles[100 * 8 + 5] = 1;
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        w.tiles = tiles.as_mut_ptr();
+        let mut log: Vec<(i32, Vec<i32>)> = vec![];
+        let h = Ja1Host { ctx: &mut log as *mut _ as *mut std::os::raw::c_void, random: Some(r0), call: Some(log_ops),
+                          host_ops: !0 };
+        ja1_projectile_impact(&mut *w, &h, 0, 100, 5, 6, 1);
+        let d = log.iter().find(|(x, _)| *x == op::TAKE_DAMAGE).map(|(_, a)| a[2]);
+        let landed = log.iter().find(|(x, _)| *x == op::LAND_ITEM).map(|(_, a)| a[2]);
+        d.map(|d| d * 1000 + landed.unwrap_or(-1))
+    }
+
+    /// Insert #14788: Wink's baseball = his rock damage + BALL_DMG and it comes back as the ball (his hand is empty:
+    /// no LAND_ITEM); another merc's ball = rock damage 1 and lands as the ball 0x88; mod off = rock 0x5D lands.
+    #[test]
+    fn baseball_damage_and_landing() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (wink, ball) = (crate::perks::WINK, crate::perks::BALL);
+        crate::perks::merc_perks_set(true);
+        let (w_ball, w_rock, other) = (thrown_damage(wink, 75, ball), thrown_damage(wink, 75, 0x5D), thrown_damage(50, 75, ball));
+        crate::perks::merc_perks_set(false);
+        let off = thrown_damage(50, 75, ball);
+        assert_eq!(w_ball, Some((8 + crate::perks::BALL_DMG) * 1000 - 1), "Wink: ball back in hand");
+        assert_eq!(w_rock, Some(8000 - 1));
+        assert_eq!(other, Some(1000 + ball as i32), "another merc: the ball lands");
+        assert_eq!(off, Some(1000 + 0x5D), "mod off: retail rock lands");
+    }
+
+    /// Insert #14744 Pitcher round 2: Wink's rock hits at PITCH_HEIGHT (head) with breath x PITCH_BREATH (arg 6);
+    /// another merc or mod off = the retail 6 args (height 2500, torso).
+    #[test]
+    fn pitcher_rock_head_breath() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let wink = crate::perks::WINK;
+        crate::perks::merc_perks_set(true);
+        let (on, other) = (rock_args(wink, 75), rock_args(50, 75));
+        crate::perks::merc_perks_set(false);
+        let off = rock_args(wink, 75);
+        assert_eq!(on, Some(vec![1, crate::perks::PITCH_HEIGHT, 8, 1, 0, NONE_I, crate::perks::PITCH_BREATH]));
+        assert_eq!(other, Some(vec![1, 2500, 1, 1, 0, NONE_I]));
+        assert_eq!(off, Some(vec![1, 2500, 1, 1, 0, NONE_I]));
+        assert_eq!((crate::perks::PITCH_HEIGHT, crate::perks::PITCH_BREATH), (5000, 2));
+    }
+
+    /// Insert #14893 part 2: Wink's ball damage follows the ball (+ 2 baseball / + 2 worn / + 4 spiked over his rock
+    /// damage), not his rank: level 3 over start level 3 / 1 = Rank I / III give the same numbers.
+    #[test]
+    fn baseball_damage_by_rank() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let wink = crate::perks::WINK;
+        crate::perks::merc_perks_set(true);
+        let mut got = vec![];
+        for start in [3u8, 1] {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[wink as usize * 0x5A + 0x44] = start;
+            crate::perks::start_levels_set(&edt);
+            got.push(crate::perks::BALLS.map(|b| thrown_damage_lv(wink, 75, b, 3).map(|d| (d + 1) / 1000)));
+        }
+        let rock3 = thrown_damage_lv(wink, 75, 0x5D, 3).map(|d| (d + 1) / 1000);
+        crate::perks::start_levels_set(&[]);
+        crate::perks::merc_perks_set(false);
+        let s = Some;
+        assert_eq!(got, vec![[s(10), s(10), s(12)]; 2], "ball / worn / spiked: rock 8 + 2 / 2 / 4 at Rank I and III");
+        assert_eq!(rock3, Some(8), "rock: no rank step");
     }
 }

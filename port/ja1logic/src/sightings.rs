@@ -8,6 +8,9 @@ use super::{op, run, Ai, Ja1Host, Ja1World, NO_SLOT};
 
 const CALLS_LEN: usize = 8;
 
+/// Extra X10 (Insert #15215): count of `perk_sees_now` calls (the cost line of the merged note; tests read it).
+pub static PERK_SIGHT_LINES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Sight range table (JA.EXE 0x92FC3), index 8 × facing + d.
 const RANGE: [u8; 73] = [
     0x00, 0x37, 0x00, 0xFF, 0xFF, 0xC7, 0xFF, 0xC7, 0xFF, //
@@ -51,22 +54,24 @@ impl Ai {
     }
 
     // ---- Sight check (op 115) ----
-    pub(super) fn sight_check(&self, i: usize) -> u8 {
+    /// Steps 1-4 of the Sight check of record `i`: None = step 1 returns 0, else (seen, old flag, flag index j).
+    /// `rooms` = step 3 makes its Clear rooms call (false: no host op and no write, for `perk_sees_now`).
+    fn sight_seen(&self, i: usize, rooms: bool) -> Option<(bool, i32, usize)> {
         let slot = self.rd8(0x17A) as usize;
         let b = self.rd8_of(i, 0x17A) as usize;
         // 1.
         if slot >= 0x30 || b >= 0x30 {
-            return 0;
+            return None;
         }
         if !(self.sg_in_play(self.s) && self.sg_opp_in_play(i) && (slot < 0x28) != (b < 0x28) && self.s8(0xBA) != 2) {
-            return 0;
+            return None;
         }
         let anim = 0x1E8 + 2 * self.rd8(0x1F3) as usize;
         if self.rd16(anim) < 4 {
-            return 0;
+            return None;
         }
         if self.s8(0xBA) == 4 && self.s8(0x9C) <= 0 {
-            return 0;
+            return None;
         }
         // 2.
         let j = if i < 0x28 { i } else { i - 0x28 };
@@ -75,7 +80,9 @@ impl Ai {
         if self.s8(0xBA) == 4 {
             // 3.
             if self.rd8_of(i, 0x13A) as i8 == 1 {
-                self.call(op::CLEAR_ROOMS, &[]);
+                if rooms {
+                    self.call(op::CLEAR_ROOMS, &[]);
+                }
                 seen = true;
             }
         } else {
@@ -103,6 +110,20 @@ impl Ai {
                 seen = self.call(op::SIGHT_LINE, &args) != 0;
             }
         }
+        Some((seen, old, j))
+    }
+
+    /// Extra X10 fixed_perks (Insert #15215): does this soldier see record `i` with his own eyes now? The Sight check
+    /// steps 1-4 (`sight_seen`: the same range table, flag, distance and Sight line arguments as the game's own merc
+    /// sighting), with no Clear rooms call and no write. The relentless lock (ai::relentless_lock_mod) reads it.
+    pub(super) fn perk_sees_now(&self, i: usize) -> bool {
+        PERK_SIGHT_LINES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        i < 0x30 && self.sight_seen(i, false).is_some_and(|(seen, _, _)| seen)
+    }
+
+    pub(super) fn sight_check(&self, i: usize) -> u8 {
+        let slot = self.rd8(0x17A) as usize;
+        let Some((seen, old, j)) = self.sight_seen(i, true) else { return 0 };
         if seen {
             // 5.
             self.mark_seen(i);

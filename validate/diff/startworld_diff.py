@@ -11,7 +11,9 @@ nothing, so the tests stay repeatable. Exits 1 on any mismatch.
 """
 import ctypes
 import os
+import tempfile
 import random
+import shutil
 import subprocess
 import sys
 import time
@@ -121,12 +123,15 @@ env["DISPLAY"] = ":0.bad"                    # never a real display: the program
 env["SDL_VIDEODRIVER"] = "offscreen"
 env["SDL_AUDIODRIVER"] = "dummy"
 save = os.path.join(ROOT, "rom", "__support", "save", "QICKSTRT.SAV")
-runs = {"--play": [FRONT, ISO, EXE, "--play", save], "--menu": [FRONT, ISO, EXE, "--menu", os.path.join(ROOT, "build")]}
+# #93 slice 2: a game folder takes one port at a time (games::lock); parallel check jobs each get their own folder.
+menu_dir = tempfile.mkdtemp(prefix="startworld_menu_", dir=os.path.join(ROOT, "build"))
+runs = {"--play": [FRONT, ISO, EXE, "--play", save], "--menu": [FRONT, ISO, EXE, "--menu", menu_dir]}
 for name, cmd in runs.items():
     got = printed_seed(cmd, env)
     if got is None or abs(got - time.time()) > 3:
         bad(f"{name} seed at the clock {int(time.time())}", "clock", got)
     if printed_seed(cmd, {**env, "JA1_SEED": "7"}) is not None:
         bad(f"{name} JA1_SEED=7 prints a clock seed", None, "line")
+shutil.rmtree(menu_dir, ignore_errors=True)
 print(f"startworld_diff: {ncases} cases + 2 program starts; {fails} mismatches")
 sys.exit(1 if fails else 0)

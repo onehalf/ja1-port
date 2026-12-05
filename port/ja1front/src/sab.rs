@@ -47,7 +47,7 @@ pub trait SabIo {
     /// Film member `name` of the graphics archive at (x, y) (ending.md "Films").
     fn film(&mut self, s: &mut Sab, name: &str, x: i32, y: i32, flag: i32, loops: i32);
     /// `Sab::play_film`: wait until `after_ms` from `start` (the film timer of FlcPlay 0x5BC58).
-    fn film_wait(&mut self, _start: std::time::Instant, _after_ms: u64) {}
+    fn film_wait(&mut self, _start: crate::dostime::Instant, _after_ms: u64) {}
     /// `Sab::play_film`: the key of FilmCallback 0x5BE18 after frame counter `j` was read.
     fn film_key(&mut self, _s: &Sab, _j: i32) -> Option<i8> {
         None
@@ -850,7 +850,7 @@ impl Sab {
         let Some(f) = crate::flc::Flc::new(data) else { return };
         let ms = f.speed_ms.max(1) as u64;
         let mut steps = crate::flc::FilmSteps::new(f, loops);
-        let start = std::time::Instant::now();
+        let start = crate::dostime::Instant::now();
         let mut shown = 0u64;
         while let Some(step) = steps.next(&mut self.screen, x, y, &mut || io.film_wait(start, ms * shown)) {
             let j = match step {
@@ -1037,14 +1037,14 @@ impl SabIo for LogIo {
     fn file(&mut self, name: &str) -> Option<Vec<u8>> {
         self.lines.push(format!("open {}", name));
         let rel = name.replace('\\', "/");
-        std::fs::read(self.dir.join(&rel)).ok().or_else(|| {
+        crate::datacache::read(self.dir.join(&rel)).ok().or_else(|| {
             crate::iso::Iso::open(&self.iso).ok().and_then(|mut i| i.read(&rel).ok())
         })
     }
     fn cd_file(&mut self, name: &str) -> Option<Vec<u8>> {
         self.lines.push(format!("open_cd {}", name));
         let rel = name.replace('\\', "/");
-        std::fs::read(self.dir.join(&rel)).ok().or_else(|| {
+        crate::datacache::read(self.dir.join(&rel)).ok().or_else(|| {
             crate::iso::Iso::open(&self.iso).ok().and_then(|mut i| i.read(&rel).ok())
         })
     }

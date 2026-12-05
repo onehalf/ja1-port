@@ -10,7 +10,9 @@ use super::{op, Ai, Ja1Host, Ja1World, REC};
 
 const SOLDIERS_LEN: usize = 48 * REC;
 const PROFILE: i64 = 0x5A;
-const PROFILES_LEN: usize = 64 * 0x5A;
+fn profiles_len() -> usize {
+    crate::profile_table() * 0x5A
+}
 const ACCOUNTS_LEN: usize = 0xA8;
 const DAY: i64 = 0x04;
 const TERMINATIONS: i64 = 0x9C;
@@ -40,10 +42,10 @@ impl Fm {
         get8(unsafe { (*self.w).soldiers }, SOLDIERS_LEN, k as i64 * REC as i64 + off as i64)
     }
     fn pb(&self, p: i32, off: usize) -> u8 {
-        get8(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * PROFILE + off as i64)
+        get8(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * PROFILE + off as i64)
     }
     fn pb_put(&self, p: i32, off: usize, v: u8) {
-        put8(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * PROFILE + off as i64, v)
+        put8(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * PROFILE + off as i64, v)
     }
     fn acc_inc(&self, off: i64) {
         let p = unsafe { (*self.w).accounts };
@@ -63,7 +65,7 @@ impl Fm {
         if self.days_on_team(k) == 0 {
             let s2 = get16(unsafe { (*self.w).soldiers }, SOLDIERS_LEN, k as i64 * REC as i64 + SALARY2 as i64);
             let p = self.sb(k, PROFILE_ID) as i64;
-            put16(unsafe { (*self.w).profiles }, PROFILES_LEN, p * PROFILE + P_B3E as i64, s2);
+            put16(unsafe { (*self.w).profiles }, profiles_len(), p * PROFILE + P_B3E as i64, s2);
             self.acc_inc(NON_PAYMENTS);
         }
         self.fire(self.sb(k, SLOT) as i32, x, 0x14);
@@ -72,7 +74,9 @@ impl Fm {
     /// Fire the merc (soldier k, balloon place (x, y)).
     fn fire(&self, k: i32, x: i32, y: i32) {
         let p = self.sb(k, PROFILE_ID) as i32;
-        if p >= 60 {
+        crate::perks::concussion_clear(p as u8);
+        crate::perks::lazarus_end(p as u8);
+        if !crate::is_aim_merc(p) {
             store_all(self.w, self.h, k, false);
             native_leaves(self.w, self.h, k);
             return;

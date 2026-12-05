@@ -58,6 +58,8 @@ OPEN_CD, FILE_EXISTS, FOPEN, FP = 0x38304, 0x4707C, 0x75EA0, 0x7F00
 DRIVE = chr(e.r8(rt(0x92F8C)))     # the CD letter that InitCDROM found
 FILES = ["DAT\\QUESTS.DAT", "DAT\\XRA.DAT", "DAT\\TILES0.DAT", "EDT\\BIOQUOTE.EDT", "MAIN.DAT", "NO\\SUCH.FIL"]
 CD = {}
+FIX113B = {nm: open(os.path.join(ROOT, "build", "game113b", *nm.split("\\")), "rb").read()
+           for nm in ("DAT\\QUESTS.DAT", "DAT\\XRA.DAT")}   # the 1.13b bytes of the two patch files
 for nm in FILES:
     # Some names are not on the CD (the EDT folder, MAIN.DAT): those come from the game folder only.
     q = subprocess.run(["bsdtar", "-xOf", os.path.join(ROOT, "rom", "JA1.gog"), nm.replace("\\", "/")],
@@ -110,6 +112,9 @@ with tempfile.TemporaryDirectory() as tmp:
             if st["paths"] != [want] or st["modes"] != [b"rb"]:
                 fail("opencd", case, f"{nm}: original path {st['paths']} mode {st['modes']}, wanted {want}")
             data = folder.get(nm, CD[nm])
+            # Insert #14729 part 1: the port reads the CD's 1.13 QUESTS.DAT / XRA.DAT as their 1.13b bytes (fix113b;
+            # the original opens the same file, only the bytes read differ).
+            pdata = FIX113B.get(nm, data) if nm not in folder else data
             if (got == 0) != (data is not None) or (got != 0 and got != 0xFFFFFFFF):
                 fail("opencd", case, f"{nm}: original result {got:#x}")
             cap = 1 << 22
@@ -121,7 +126,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     fail("opencd", case, f"{nm}: port found {n} bytes, the original finds nothing")
             else:
                 seen["folder" if nm in folder else "cd"] += 1
-                if n != len(data) or out.raw[:min(n, cap)] != data[:cap]:
+                if n != len(pdata) or out.raw[:min(n, cap)] != pdata[:cap]:
                     fail("opencd", case, f"{nm}: port {n} bytes, original {len(data)}")
 if 0 in seen.values():
     fail("opencd", -1, f"cases {seen}")

@@ -5,9 +5,12 @@ use super::{Ai, Ja1Host, Ja1World, REC};
 
 const SOLDIERS_LEN: usize = 48 * REC;
 const PROFILE: i64 = 0x5A;
-const PROFILES_LEN: usize = 64 * 0x5A;
+use crate::perks::{BALL_PLACES, BALL_VEST_NEED};
+
+fn profiles_len() -> usize {
+    crate::profile_table() * 0x5A
+}
 const PROGRESS_LEN: usize = 8 * 0x12;
-const ITEM_TYPES_LEN: usize = 136 * 12;
 
 const IN_CUR_SECTOR: usize = 0x182;
 const HP_MAX: usize = 0x184;
@@ -43,7 +46,7 @@ impl Join {
         put16(unsafe { (*self.w).stat_progress }, PROGRESS_LEN, self.k * 0x12 + 2 * i, v)
     }
     fn item_type(&self, t: u8, off: i64) -> u8 {
-        get8(unsafe { (*self.w).item_types }, ITEM_TYPES_LEN, t as i64 * 12 + off)
+        get8(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), t as i64 * 12 + off)
     }
 
     fn practice_start(&self) {
@@ -81,7 +84,7 @@ impl Join {
 
     fn join(&self, p: i32) {
         let pr = unsafe { (*self.w).profiles };
-        let pb = |off: usize| get8(pr, PROFILES_LEN, p as i64 * PROFILE + off as i64);
+        let pb = |off: usize| get8(pr, profiles_len(), p as i64 * PROFILE + off as i64);
         for j in 0..0x5A {
             let c = pb(j);
             self.sb_put(0x16E + j, c);
@@ -95,7 +98,7 @@ impl Join {
             self.sb_put(o, 0);
         }
         self.sb_put(IN_CUR_SECTOR, 1);
-        let salary = get16(pr, PROFILES_LEN, p as i64 * PROFILE + 0x28);
+        let salary = get16(pr, profiles_len(), p as i64 * PROFILE + 0x28);
         let s = unsafe { (*self.w).soldiers };
         put16(s, SOLDIERS_LEN, self.k * REC as i64 + 0x112, salary);
         put16(s, SOLDIERS_LEN, self.k * REC as i64 + 0x110, salary);
@@ -132,15 +135,32 @@ impl Join {
                 self.sb_put(12 + o, 0);
             }
         }
+        self.give_ball(p);
+    }
+
+    /// Mod merc_perks baseball (Insert #14788): Wink joins with one baseball (count 1, condition 100) in the first
+    /// empty place of BALL_PLACES (a vest pocket only when his vest has it, inventory.md "missing"); no empty place =
+    /// no ball. Mod off or another merc: nothing (the retail join).
+    fn give_ball(&self, p: i32) {
+        if !crate::perks::merc_perks_on() || p != crate::perks::WINK as i32 {
+            return;
+        }
+        let free = |e: usize| self.sb(12 * e) == 0 && (e < 7 || self.sb(0x48) >= BALL_VEST_NEED[e - 7]);
+        if let Some(e) = BALL_PLACES.iter().copied().find(|&e| free(e)) {
+            self.sb_put(12 * e, crate::perks::BALL);
+            self.sb_put(12 * e + 1, 1);
+            self.sb_put(12 * e + 2, 100);
+        }
     }
 }
 
-/// The entry point: returns the team slot k of the new merc, or −1 (a full team, a profile outside 0..63, missing
+/// The entry point: returns the team slot k of the new merc, or −1 (a full team, a profile with no record (0..63, mod
+/// `dg_mercs`: also 67..76; lib.rs has_profile), missing
 /// buffers: nothing changes).
 #[no_mangle]
 pub extern "C" fn ja1_merc_join(w: *mut Ja1World, h: *const Ja1Host, profile: i32) -> i32 {
     // SPEC GAP: a null world or a null soldier, profile, stat progress or item type buffer does nothing.
-    if w.is_null() || !(0..64).contains(&profile) {
+    if w.is_null() || !crate::has_profile(profile) {
         return -1;
     }
     unsafe {
@@ -155,9 +175,93 @@ pub extern "C" fn ja1_merc_join(w: *mut Ja1World, h: *const Ja1Host, profile: i3
         return -1;
     }
     let Some(a) = Ai::new(w, h, 0) else { return -1 };
+    crate::perks::slot_join(k as usize); // mod merc_perks: clean per-slot port state for the new merc
     let j = Join { w, h, a, k };
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.join(profile))) {
         Ok(()) => k as i32,
         Err(_) => -1,
+    }
+}
+
+#[cfg(test)]
+mod ball_tests {
+    use super::*;
+
+    unsafe extern "C" fn no_ops(_c: *mut std::os::raw::c_void, _op: i32, _a: *const i32, _n: i32, _o: *mut u8,
+                                _os: i32) -> u32 {
+        0
+    }
+
+    /// The 12 entry types of the merc that joins as profile `p` with kit `kit` (places 0..9) and vest `vest`.
+    fn joined(p: usize, kit: [u8; 10]) -> [u8; 12] {
+        let sol = joined_sol(p, kit);
+        std::array::from_fn(|e| sol[12 * e])
+    }
+
+    fn joined_sol(p: usize, kit: [u8; 10]) -> Vec<u8> {
+        let mut sol = vec![0u8; SOLDIERS_LEN];
+        let mut prof = vec![0u8; 77 * PROFILE as usize];
+        prof[p * PROFILE as usize] = b'W';
+        prof[p * PROFILE as usize + 0x50..p * PROFILE as usize + 0x5A].copy_from_slice(&kit);
+        let mut prog = vec![0u8; 0x400];
+        let mut it = vec![0u8; 137 * 12];
+        it[12 * 0x88..12 * 0x88 + 12].copy_from_slice(&[0, 0, 0x95, 1, 0x88, 4, 4, 0, 0, 0, 0, 8]);
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        w.profiles = prof.as_mut_ptr();
+        w.stat_progress = prog.as_mut_ptr() as _;
+        w.item_types = it.as_ptr();
+        let h = Ja1Host { ctx: std::ptr::null_mut(), random: None, call: Some(no_ops), host_ops: !0 };
+        assert_eq!(ja1_merc_join(&mut *w, &h, p as i32), 0);
+        sol
+    }
+
+    /// Insert #14910 Part B edge "hired mid-day": the merc who joins slot 0 starts with alone count 0 and Dug In
+    /// "stepped", not the state of the merc who held slot 0 before; mod off: no change.
+    #[test]
+    fn join_starts_clean_perk_slot_state() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut got = vec![];
+        for on in [true, false] {
+            crate::perks::merc_perks_set(true);
+            crate::perks::alone_set(&[2, 1]);
+            crate::perks::dug_set(&[0, 0]);
+            crate::perks::merc_perks_set(on);
+            joined(crate::perks::TURTLE as usize, [0; 10]);
+            got.push((crate::perks::alone_bytes()[..2].to_vec(), crate::perks::dug_bytes()[..2].to_vec()));
+        }
+        crate::perks::merc_perks_set(true);
+        crate::perks::alone_set(&[]);
+        crate::perks::dug_set(&[]);
+        crate::perks::merc_perks_set(false);
+        assert_eq!(got, vec![(vec![0, 1], vec![3, 0]), (vec![2, 1], vec![0, 0])]);
+    }
+
+    /// Insert #14788 + #14895: Wink (kit of 1.13b: gun in place 1, ear item 0x2A in place 4, vest 0x32) joins with the
+    /// baseball in the second hand (place 1, empty after the gun moves to hand 0); with both hands full it goes to vest
+    /// pocket 7; another merc or mod off gets none. Never the eyes place 3 or the ear place 4.
+    #[test]
+    fn wink_joins_with_a_baseball() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let wink = crate::perks::WINK as usize;
+        let kit = [0, 1, 0, 0, 42, 0, 0x32, 0, 0, 0];
+        crate::perks::merc_perks_set(true);
+        let (on, hands, other) = (joined(wink, kit), joined(wink, [5, 1, 0, 0, 42, 0, 0x32, 0, 0, 0]), joined(8, kit));
+        crate::perks::merc_perks_set(false);
+        let off = joined(wink, kit);
+        assert_eq!(on, [1, 0x88, 0, 0, 42, 0, 0x32, 0, 0, 0, 0, 0]);
+        assert_eq!(hands, [5, 1, 0, 0, 42, 0, 0x32, 0x88, 0, 0, 0, 0]);
+        assert_eq!(other, [1, 0, 0, 0, 42, 0, 0x32, 0, 0, 0, 0, 0]);
+        assert_eq!(off, other);
+        // count 1, condition 100; hands full + no vest = no pocket = no ball; vest 0x32 has pockets 7 + 8 only
+        // (place 9 needs 0x33)
+        crate::perks::merc_perks_set(true);
+        let s = joined_sol(wink, kit);
+        let bare = joined(wink, [5, 1, 0, 0, 42, 0, 0, 0, 0, 0]);
+        let small = joined(wink, [5, 1, 0, 0, 42, 0, 0x32, 9, 9, 0]);
+        crate::perks::merc_perks_set(false);
+        assert_eq!(s[12..15], [0x88, 1, 100]);
+        assert!(bare.iter().chain(&small).all(|&i| i != 0x88), "no free place: no ball {bare:?} {small:?}");
+        assert!(!BALL_PLACES.iter().any(|&e| (2..7).contains(&e)), "head/eyes/ear/body/vest places take no ball");
     }
 }

@@ -160,9 +160,18 @@ def port(bufs, scalars, events, dr, escq, aescq):
     q, eq, aq = list(dr), list(escq), list(aescq)
     got, plog = [], []
 
+    over = [0]
+
     def random_(n):
-        v = q.pop(0)[1] if q else (len(got) % n if n > 0 else 0)
-        got.append((n, v))
+        # past the original's draws (a mismatch already): count up so that a port loop that draws until a value
+        # fits ends, and keep `got` small (clock_diff grew past 6 GB this way under a planted fault)
+        if q:
+            v = q.pop(0)[1]
+        else:
+            over[0] += 1
+            v = over[0] % n if n > 0 else 0
+        if len(got) < len(dr) + 64:
+            got.append((n, v))
         return v
 
     def call(op, a):

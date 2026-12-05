@@ -881,6 +881,28 @@ bytes (inventory.md): byte 4 = picture, 5 = clip, 6 = stack class, 7 and 9 = rep
    With Item Info on: wait until the left and the right button are up, and (not a picture item) put the saved
    rectangle back on the screen.
 
+Port mod `short_text` (#85, Insert #14300; not in 1.13b): an item with a row in docs/help/item_lines.tsv (not FULL)
+gets a box 50 rows high: the top 28 rows as above, then bare leather rows, then the frame's bottom 10 rows; the line at
+row 30 (font 0, colour 0x28, shadow 8). The box moves down by 15 rows (y 52..101), inside the saved rectangle; step 6
+tests that box and moves the mouse to (237, 87). Picture items and items with no line keep the box above.
+
+Port mod `item_stats` (#85, Insert #14300; not in 1.13b): a band of n rows (8 rows each) + 4 after box row 28, the
+rest of the box n x 8 + 4 rows lower, bare leather rows in the band; a separator line 0x07 over 0x29 (x 8..207) 3 rows
+above the band's end. Label at x 10 / 110 (0xB5), values 40 pixels after it (0xFF, an ON state 0xED), font 0, shadow 8.
+The box (H = 80 or 50 with a short line, + the band) moves by (80 - H) / 2; step 6 tests that box and moves the mouse
+the same rows from its bottom edge. Rows (iteminfo.rs band_rows): guns 1..14, knives 15/16, helmets 0x23..0x26 and
+body armour 0x2D..0x31, Silencer 0x5B, Sniper Scope 0x42, ammo 0x36..0x3D, thrown (0x95) and placed (0x9D) items
+0x16..0x20 by blast kind (combat.md Blast tile, Effect hit, Gas start; THROW reach = soldier_update.md step 7, the
+item range with no merc), the mine 0x11 (BURY NEXT TILE, AP 10, kind 2: 25-50 radius 2; under condition 10 a red
+"NOT ARMED" row, combat.md Burying a mine step 2). The rock 0x5D: THROW reach, DAMAGE 1-4 ON A HIT, BLAST NONE (shooting.md Projectile impact 3d / 4a). The smoke items 0x14/0x15 have no band yet. Thrown items (0x95) show DUD n% right of THROW = the percent of the 5000
+random(100) / random(50) pairs that fail the Roll of shooting.md Projectile impact 2 (100 below condition 10; a
+direct hit on a soldier goes off anyway); +0x1E4 = the hand item's condition, written only at LaunchProjectile 0x5927A.
+The attachment rows (SILENCER ON, NOISE) read entry 0's +3/+5 for a right click on place 0, and the cursor entry's own
++3/+5 for the cursor item's box (inventory.md The loop step 1, info = 0). On the A.I.M. screen the AP rows do not show. On the
+assignment screen the selected merc gives the AP rows (also for store items; the records are the live state there: the
+screen moves items in them), and the attachment = entry 0's +3/+5 when the mouse is on place 0's right-click rect
+(x..x+41, y..y+15 of strategic.md assign_right) and entry 0 holds the item; place 12 and the store: none.
+
 ### The item's voice
 
 Inputs as above: t (after the native swap of step 1), n, v, the voice flag b. Item table bytes of t: byte 3 =
@@ -1542,10 +1564,14 @@ WaitLeftUp, Unlock: 0x119B8 / 0x119C2; also 0x11B63 / 0x11D29), TacticalKeyHandl
   (the team closed up), the same rule fills it again. Remap table 0 starts as loaded and keeps the state the
   drawing leaves.
 - Each drawn frame: the slots are drawn first, then the map view goes on top at (48, 14). A merc whose face
-  buffer holds an alive face and whose hp is now 0 or less gets the death-morph face (its last frame). A loud death
+  buffer holds an alive face gets the death-morph face (its last frame) at its op 186 death_show (MercDies?
+  0x3A4A4 loads the morph there, quiet or loud), not when hp reaches 0: the fall runs with the alive face (Insert
+  #14823 A; the strip's dark shade of a merc at hp 0 goes over it). A loud death
   (op 186 death_show with quiet 0) first plays the 10 frames in the merc's strip face: frame i into the face
   buffer, the screen drawn, then a wait of 10 ms (MercDies? 0x3A4A4: BlitCopy per frame, the slot redraw
-  0x331A4 / 0x320A0, busy delay 0x67250(10)); the "is dead!" box follows (MsgMercText 0x3A65C, 800 ms), before
+  0x331A4 / 0x320A0, busy delay 0x67250(10)); the "is dead!" box follows (MsgMercText 0x3A65C, 800 ms); the
+  window mixes the sound by wall time in the frames and in every tactical box wait (the original's sound runs on
+  the timer interrupt; Insert #14823 B: the death sound went quiet in the box), before
   the next death: two loud deaths in one batch of ticks show morph, box, morph, box (the port keeps a queue). Speaker slot = 0xFF (no speech balloons yet); AP warned = the world's
   per-slot flags. A slot whose +0x17F is 1 shows the switch view ("The switch view"; right button on a slot).
   Then the interface strips ("The interface strips", top = 1, keep = 0) with opt = opt_onscreen, combat, the

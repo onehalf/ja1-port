@@ -64,7 +64,7 @@ pub fn texts(day: i32, balance: i32, arrivals: i16) -> [Vec<u8>; 3] {
 /// A MAIN.DAT member of the game files.
 fn member(exe: &str, name: &str) -> Option<Vec<u8>> {
     let main = std::path::Path::new(exe).parent()?.join("DAT").join("MAIN.DAT");
-    panel::archive_member(&std::fs::read(main).ok()?, name).ok()
+    panel::archive_member(&crate::datacache::read(main).ok()?, name).ok()
 }
 
 /// HELIN6.PCX: 1280 x 40 pixels and its 6-bit palette (None when missing or of another size).
@@ -185,7 +185,7 @@ impl Sunrise {
         // Step 4: the colour cycle.
         let mut polls = 0;
         let mut skip = false;
-        let mut span: Option<(std::time::Instant, std::time::Instant)> = None;
+        let mut span: Option<(crate::dostime::Instant, crate::dostime::Instant)> = None;
         for f in 0..90 {
             // strategic.md "The sunrise screen" step 4: a clock wait of 1 ms first (one game clock step)
             if let Some(k) = self.sink.as_mut() {
@@ -195,7 +195,7 @@ impl Sunrise {
             self.show(&s, &w, true);
             rep.frames += 1;
             if self.sink.is_some() {
-                let now = std::time::Instant::now();
+                let now = crate::dostime::Instant::now();
                 span = Some((span.map_or(now, |(a, _)| a), now));
             }
             match f {

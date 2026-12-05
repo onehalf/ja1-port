@@ -13,6 +13,10 @@ same file byte for byte (bytes 2..27, the save name, included). Exits 1 on any m
 --fan 31 (with --port; #70 row 21): a new game after another game. The notes' found flags (and 0x92E2D) hold noise
 from the game before; the original runs the 1.15m NewGameInit call 0x37B5A + cave 0x18FE9 (Emu.put_115m), the port
 `JA1_FAN_FIXES=F31 JA1_NEW_GAME_OLD=<the plain port save with those flags> ja1front --new-game`.
+--extra goahead (with --port; #70 rows 54 + 50, extra X09): the original runs the 1.15m Go Ahead bytes of NewGameInit
+(0x37A41 -> cave 0x39B07, 0x37BE9 + helper 0x54A70, 0x37F93, 0x37FC1 -> 0x594C8, address helper dword 0x10E71) and
+the cases add difficulty 3 = GO AHEAD (difficulty 2 + save byte 21286 bit 2, 8 enemies everywhere, funds 7777); the port
+runs `JA1_EXTRAS=X09 ja1front --new-game`. Levels 0..2 must stay as before.
 --dump-facts prints the non-zero bytes of the 0x229FA0 block per difficulty (for the spec).
 """
 import os, random, subprocess, sys, tempfile
@@ -32,6 +36,14 @@ if "--fan" in argv:
     if "--port" not in argv or FAN != [31]:
         raise SystemExit("newgame_diff: --fan needs --port and only knows 31")
 FAN_RUNS = {31: [(0x37B5A, 0x37B5F), (0x18FE9, 0x19008)]}   # NewGameInit call + cave (notes flags, 0x92E2D = 99)
+EXTRA = None
+if "--extra" in argv:
+    EXTRA = argv[argv.index("--extra") + 1]
+    del argv[argv.index("--extra"):argv.index("--extra") + 2]
+    if "--port" not in argv or EXTRA != "goahead" or FAN:
+        raise SystemExit("newgame_diff: --extra needs --port, no --fan, and only knows goahead")
+EXTRA_RUNS = [(0x37A41, 0x37A46), (0x39B07, 0x39B2E), (0x37BE9, 0x37C06), (0x54A70, 0x54A82), (0x37F93, 0x37F99),
+              (0x37FC1, 0x37FC6), (0x594C8, 0x594D7), (0x10E71, 0x10E75)]
 args = [a for a in argv if not a.startswith("--")]
 ncases = int(args[0]) if args else 12
 dump = args[1] if len(args) > 1 else os.path.join(ROOT, "build", "mem_tac60.bin")
@@ -133,6 +145,8 @@ def clear_block(em, *_):
 e.stub(rt(0x37A1A), clear_block)
 if FAN:
     e.put_115m(only=[r_ for f_ in FAN for r_ in FAN_RUNS[f_]])
+if EXTRA:
+    e.put_115m(only=EXTRA_RUNS)
 
 # Program start: FUN_000377b0's settings (options), then the EXE's sector order and notes, no save name.
 e.stub(rt(0x53564), lambda em, *_: 0)              # srand(time)
@@ -172,7 +186,8 @@ def original(diff, qs):
     return bytes(out)
 
 
-CASES = [(d, q) for d in (0, 1, 2) for q in (0, 1)]
+LEVELS = (0, 1, 2, 3) if EXTRA else (0, 1, 2)
+CASES = [(d, q) for d in LEVELS for q in (0, 1)]
 if "--dump-facts" in argv:
     for d in (0, 1, 2):
         s = original(d, 0)
@@ -187,7 +202,7 @@ if "--dump-facts" in argv:
 bad = 0
 tmp = tempfile.mkdtemp(prefix="newgame_")
 for i in range(ncases):
-    d, q = CASES[i] if i < len(CASES) else (r.choice([0, 1, 2]),
+    d, q = CASES[i] if i < len(CASES) else (r.choice(LEVELS),
                                            r.choice([0, 1, 2, 0xFF, r.randrange(256)]))
     want = original(d, q)
     if len(want) != 21649 + 136 + 3 * len(store):
@@ -207,6 +222,12 @@ for i in range(ncases):
             env = dict(os.environ, JA1_FAN_FIXES=",".join(f"F{x_}" for x_ in FAN), JA1_NEW_GAME_OLD=old)
             if e.r8(rt(0x92E2D)) != 99:
                 print(f"MISMATCH case {i}: the original's 0x92E2D is {e.r8(rt(0x92E2D))}, not 99")
+                bad += 1
+        if EXTRA:
+            env = dict(os.environ, JA1_EXTRAS="X09")
+            if d == 3 and (want[21286] & 2 == 0 or want[20684 + 0x12C] != 2):
+                print(f"MISMATCH case {i}: the original's level 3 gave byte 21286 = {want[21286]}, difficulty "
+                      f"{want[20684 + 0x12C]}")
                 bad += 1
         rc = subprocess.run([FRONT, ISO, EXE, "--new-game", str(d), str(q), p], capture_output=True, text=True, env=env)
         got = open(p, "rb").read() if rc.returncode == 0 and os.path.exists(p) else b""
@@ -231,5 +252,5 @@ if PORT:
     if rc != 360 or tail.raw != want:
         print(f"MISMATCH profile records 60..63: rc {rc}, original {want[:16].hex()}, port {tail.raw[:16].hex()}")
         bad += 1
-print(f"newgame_diff{' --fan ' + str(FAN) if FAN else ''}: {ncases} cases, {bad} mismatches" + ("" if PORT else " (original only)"))
+print(f"newgame_diff{' --fan ' + str(FAN) if FAN else ''}{' --extra ' + EXTRA if EXTRA else ''}: {ncases} cases, {bad} mismatches" + ("" if PORT else " (original only)"))
 sys.exit(1 if bad else 0)

@@ -84,7 +84,7 @@ when view_tile ≠ 0xC41; then 3. the **tile
 marker** (below) when marker_tile ≠ 0xC41, then the path marks of the selected soldiers (not described here), then
 the clock (panel.md "Pause (key P) and the clock").
 
-**Soldier and tile marks** (a bouncing arrow over the soldier the view went to, over the enemy that was spotted,
+**Soldier and tile marks** (a ring that pulses, TILES*n*.DAT sprites 413 + 0xBB + phase, 4 x 4 to 12 x 12 px, over the soldier the view went to, over the enemy that was spotted,
 and over the tile the view went to; state: mark_timer, mark_phase). The game's timer lowers mark_timer by 10 per
 tick while round_lock2 = 0, with blink_timer (soldier_update.md "Timer tick" gates). One mark:
 1. Soldier mark of slot k (S = soldier record k): if s16 S +0x114 (its tile) = the mouse tile `tile`: stop here
@@ -240,6 +240,9 @@ Steps (tile = the cursor state's tile, which step 3 sets to T and Hide marks can
       Else (mode ≠ 1): if value = 0xB5: Mode cursor.
    2. If wobble = −1000: wobble = 550 when t3 of T ≤ 0x50, or (d = −2 and t3 of T − 112 ≤ 0x50), or (d ≠ −2 and
       t3 of T − 1 ≤ 0x50). Else if mode ≠ 1: wobble −= 10.
+      The count does not stop at 0: after 155 steps it holds −1000 again and the start test above sets 550 once
+      more, so with a still mouse on a door the cursor swaps between the door picture and the mode picture (#2
+      row 68; ~78 ms per cycle at ~20 hover steps per tick). Port fix P24 (`fixes = all`) stops the count at 0.
    If d ≥ 1: if mode = 2, t0_class[t0 of T] ≠ 3, t3 of T = 0, or (gv_t3[t3] ≠ 0 and t3 is not 0x54, 0x5F or
    0x6A): if value is 0xB5 or 0xA4: Mode cursor. Else: value = 0xB5.
 6. If mode = 3: value = 0x77 if T has a ground item, else 0x94. Else: value 0x74 → 0x92, 0x75 → 0x95,
@@ -356,6 +359,12 @@ of steps 1..3: see "Debug keys (level 4)"):
          - a right click: ap += 1; if ap > aim_max: ap = aim_cost. ap_fg = 0xC2 when ap = aim_max, else 0xFF;
            ap_shadow = 0xFE;
          - Escape: no_blink = 0, tile = 0xC41; Weapon cursor; ap = 0. Done (no shot).
+         (Port mod, not 1.13b: with `aim_chance` on, a label under the reticule shows `ja1_aim_preview` at each start
+         and right click: a gun = Chance to hit x Line of fire (#74); a knife = MeleeHit?'s chance at the seen soldier
+         on T (99 for a sure blow); a thrown item = ThrowAim's ThrowChance (path 0 = `--` with F58 when T is past
+         reach + 16) (#78). The empty hand never reaches the aim step and 1.13b has no rocket. Insert #14408: a label
+         whose bottom outline row would leave the view goes above the reticule (bottom outline 2 rows over the sprite
+         place), and it moves sideways only as far as the view edges need: cursor.rs `aim_label_place`.)
    **Fire**: r = `ja1_click` (selected, T, hand type). If r ≠ 0: Target memory (S, T), S +0x197 = 0. Then ap =
    0. (The original also plays the merc's "yes" sound; the front-end has no sound.)
 3. **Mode 0 or 1**:
@@ -382,7 +391,7 @@ of steps 1..3: see "Debug keys (level 4)"):
    polled). Each poll (the button state and the mouse y of this poll):
    1. With the left button held and S hp ≥ 15 (signed byte): **turn**: value = 0x0E, cursor tile = T, turn = 1.
       Then the **wait for the left button**: the following polls only read the mouse until a poll has the left
-      button up (that poll's state is the state of this poll from here on). Then d = Direction (x(S), y(S), x(T),
+      button up (that poll's state is the state of this poll from here on). The wait reads only the left button (WaitLeftUp 0x67C54), so a right release made in it ends the hold at the left release (Insert #14562). Then d = Direction (x(S), y(S), x(T),
       y(T)) with x(t) = (t % 56) × 16 + 5, y(t) = (t / 56) × 14 + 5 on S's signed 16-bit tile +0x114. If d = S's
       facing (signed byte +0x1A1): +0x9D = 1. Else, if Not enough AP (S, 1) is false: Turn (S, d, 30)
       (soldier_update.md, library `ja1_turn`); when it gives 1: +0x1D6 = 1 and +0x1D1 = 1. So one left press
@@ -394,7 +403,8 @@ of steps 1..3: see "Debug keys (level 4)"):
       the confirm (as left step 3.3: cursor tile = T; a left click on T = yes; Escape: cursor tile = 0xC41; any
       other answer: cursor tile = 0xC41 and item_timer = 2000). Yes: if the anim word = 5: Set anim (S, 7, keep 1,
       reset 0); else if Not enough AP (S, 2) is false: Set anim (S, 6, 1, 0); posture = 1 (also when the AP were
-      not enough). No: Mode cursor (posture stays 0).
+      not enough). No: Mode cursor (posture stays 0). It is the same wait as left step 3.3 (WaitConfirmClick?
+      0x1C514): it also ends as a no as soon as the mouse leaves T, with no click (Insert #14188).
    4. The hold ends when the right button is up in this poll's state (after a posture: the state when the confirm
       ended); else the next poll.
 4. After the hold: if turn, look and posture are all 0, mode ≠ 0, the hand type ≠ 0 and S hp ≥ 15: mode += 1; if
@@ -404,6 +414,20 @@ of steps 1..3: see "Debug keys (level 4)"):
 
 A right click (press and release with no left button and no drag) is a hold of one poll with both buttons up: on
 the selected merc's own tile (anim word ≥ 4, not in water) it opens the posture confirm, else it runs step 4.
+
+Port mods (not 1.13b, #80, Insert #14193 + #14198; default off): `hold_hint` draws a hint box (Down = overview, Left
+click = turn, Release = walk / weapon) next to the press point after 250 ms of real time, inside the current view
+(holdhint.rs; draw only). `hold_actions`: at the release with no turn, look or posture, dx / dy = the mouse
+motion since the press (the sum of the relative motion, so a press at a view edge still moves): Up when −dy > 10 and
+−dy ≥ |dx|, Right when dx > 10 and dx > −dy (the posture yes path with no question, `Hover::hold_right`), else step 4
+as above. Down keeps the 1.13b look and wins. Up (`Hover::up_action` / `hold_up`) runs the first match on T through
+the 1.13b click that does it, with no step 4: a ground item (left 3 with 0x94, the hold is the confirm), a door with
+item 0x4C / 0x76 / 0x57 / 0x58 in hand (the mode 2 click), a door (tile_standable < 0: left 3 with 0xA4), an object
+(tile_standable = 0: left 3 with 0x94), an enemy (slot 0x28+) with a gun (kind 0x92) in hand (the mode 2 click; the
+aim wait of a fight stays), another merc (left 5), else Walk with Shift (the walk confirm stays). Items, doors and
+objects need T free of a living soldier (or the selected merc's own tile). T off the map: no action.
+
+Port mod (not 1.13b, #81, Insert #14210; default off): `item_ping`, key R in the normal view (no item on the cursor, round_lock = 0; pause and compress take the key first). TacticalKeyHandler has no arm for plain R (jump table 0x13328 entry 0x1346C = the tail 0x1409B), so the mod adds the key. A press starts a 2000 ms real-time ping; while R is down it stays. In the cursor pass, after the soldier and tile marks and before the tile marker, each window tile with a seen ground item (byte 6 = g < 200, s8 entry +6 > 0, the ground pass rule) gets the tile mark ring at the tile mark's place (the same −3, −3 object shift and window test, base 0xBB). The phase is mark_phase while a game mark is up, else a front-end copy of the 100 ms clock; mark_timer / mark_phase are only read (cursor.rs `ping_tiles` / `ping_phase`).
 
 Evidence: UseItemAt? 0x1D9B8 (right hold turn: WaitLeftUp 0x67C54 at 0x1E1D6 before the direction; left 0x1DACE: mode 3 0x1E0C1, mode 2 0x1DDEF..0x1E0BC, mode 0/1 0x1DB69, Alt posture 0x1DCD7..0x1DD6A (g_altHeld 0x284F20, InWater 0x23A34, MsgNotEnoughAP 0x15960 (S, 2, 0)); right
 0x1E108..0x1E431), AimLoop 0x1D744 (+1 per right click, cap min(cost + 4, apLeft), wraps to cost; Escape 0x1B;

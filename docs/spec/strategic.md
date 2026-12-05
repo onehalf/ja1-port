@@ -1296,6 +1296,12 @@ into the 640-wide buffer *0x93E5C, then per sector 0x41640 (cell) and 0x419BC (m
 BlitKey from g_panelSheet with the rectangle table 0x93732: x, y, w − 1, h − 1 as i16); marks = 0x229D8C, used by
 GuardAssignScreen?). The map palette: 0x53300 MAP.PCC into 0xFA608.
 
+**Double count (#2 row 72).** The guard screen's Close adds each sent guard to `b5` of its target, but the marks
+stay: every later map picture, and the first picture of the next guard screen, draws guards + `b5` + mark, so each
+guard still on the way shows twice (up to 16 markers; past 9 the row runs over the next cell, or off the map in
+column 9). Port fix P27 (`fixes = all`): Close clears the marks, and the next guard screen's first picture draws
+none.
+
 ### Water on the island map
 
 While the island map waits for input, its water moves: on each round of the screen's input loop, when more than
@@ -2906,6 +2912,13 @@ and opens only when that point is on the screen, y ≤ 199: so `cur_sector` 60..
 **Exit test** (`ja1_guard_exit`): `pick_n` = 0: result 0 = the screen closes (**Close**) at the end of this pass;
 the rest of the pass still runs (so a right click in the same pass can take a guard into the hand, and that guard
 is lost: keep it). Else message 20, the screen stays.
+
+**Mouse limit** (SetMouseLimit? 0x682AC, front-end): each pass that crosses row 141 sets it: 0x429E2 the full screen
+when the mouse goes below the map, 0x42A51 (3, 3)..(312, 199) when it comes over the map (the first pass counts as
+from below). No exit resets it, so Enter with the mouse over the map keeps (3, 3)..(312, 199) on the tactical screen:
+no edge scroll left, right or up until another screen sets a limit (#2 row 70; live tac60 2026-11-02: columns 3 / 312,
+row 3 after the close). The start button lies below row 141, so its exit always gives the full screen. Port fix P25
+(`fixes = all`): every exit gives the full screen (smoke `window_guard_edge`).
 
 **Hover** (`ja1_guard_hover`, s = 0..59, or 60 = the mouse below the map):
 - s = 60: when `hover` < 60: the frame of `last` gets colour 0x6E, the sector number is cleared ("  " drawn at

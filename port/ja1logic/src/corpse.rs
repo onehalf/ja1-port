@@ -7,7 +7,9 @@ use super::pay::{merc_leaves, stash_copy, team_compact};
 use super::{op, Ai, Ja1Host, Ja1World, REC};
 
 const SOLDIERS_LEN: usize = 48 * REC;
-const PROFILES_LEN: usize = 64 * 0x5A;
+fn profiles_len() -> usize {
+    crate::profile_table() * 0x5A
+}
 const ITEM: usize = 12;
 const NICKNAME: usize = 0x16E;
 const PROFILE_ID: usize = 0x179;
@@ -31,10 +33,10 @@ impl Ctx {
         put8(unsafe { (*self.w).soldiers }, SOLDIERS_LEN, k as i64 * REC as i64 + off as i64, v)
     }
     fn prof(&self, p: i32, off: usize) -> u8 {
-        get8(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * 0x5A + off as i64)
+        get8(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * 0x5A + off as i64)
     }
     fn prof_put(&self, p: i32, off: usize, v: u8) {
-        put8(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * 0x5A + off as i64, v)
+        put8(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * 0x5A + off as i64, v)
     }
     /// Dead = signed hp < 1.
     fn dead(&self, k: i32) -> bool {
@@ -100,7 +102,7 @@ impl Ctx {
             if self.s(k, IN_CUR_SECTOR) == 0 {
                 break;
             }
-            if self.dead(k) && self.s(k, PROFILE_ID) < 60 {
+            if self.dead(k) && crate::is_aim_merc(self.s(k, PROFILE_ID) as i32) {
                 found = true;
                 break;
             }
@@ -121,7 +123,7 @@ impl Ctx {
                 self.ai.call(op::CORPSE_PAID, &[]);
             } else {
                 for k in 0..8 {
-                    if self.dead(k) && self.s(k, IN_CUR_SECTOR) != 0 && self.s(k, PROFILE_ID) < 60 {
+                    if self.dead(k) && self.s(k, IN_CUR_SECTOR) != 0 && crate::is_aim_merc(self.s(k, PROFILE_ID) as i32) {
                         self.grudge(k);
                     }
                 }
@@ -131,7 +133,7 @@ impl Ctx {
         let mut k = 0;
         while k < 8 {
             if self.dead(k) && self.s(k, IN_CUR_SECTOR) != 0 {
-                if self.s(k, PROFILE_ID) < 60 {
+                if crate::is_aim_merc(self.s(k, PROFILE_ID) as i32) {
                     merc_leaves(self.w, self.h, k, 0);
                 } else {
                     self.native_leaves(k);

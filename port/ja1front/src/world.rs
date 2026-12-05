@@ -620,6 +620,11 @@ pub struct World {
     pub loss_part: [u8; 16],
     /// g_lossStat 0xFA918 (quick save only): "wisdom" / "dexterity" / "agility".
     pub loss_stat: [u8; 16],
+    /// #73 mod `stat_tips` (port only, not in any save): name (+0x16E, 9 bytes) + agility, dexterity, wisdom
+    /// (+0x18B..0x18D) of slots 0..7 at the start of the day. A critical hit (HitLocationDamage) lowers one of the
+    /// three for good; the quick card shows the stat in red with its cause row. Set at each world load and after the
+    /// morning; QUICK.SAV carries it in the side file QUICK.STS (dayloop.rs).
+    pub day_stats: [[u8; 12]; 8],
     /// The "sees enemies" line of host op 197 (panel.md "Tactical messages"); drawn while sees_slot < 0x40.
     pub sees_text: Vec<u8>,
     /// tactical_map.md "Animated tiles": the frame of each tile animation 0..9 (None = count 0), set by play.
@@ -640,9 +645,23 @@ fn u8_at(b: &[u8], off: usize, what: &str) -> io::Result<u8> {
     Ok(slice(b, off, 1, what)?[0])
 }
 
+/// #73: World::day_stats of the soldier records `soldiers` now.
+pub fn day_stats_of(soldiers: &[u8]) -> [[u8; 12]; 8] {
+    let mut d = [[0u8; 12]; 8];
+    for (k, e) in d.iter_mut().enumerate() {
+        if let Some(r) = soldiers.get(k * 512..(k + 1) * 512) {
+            e[..9].copy_from_slice(&r[0x16E..0x16E + 9]);
+            e[9..].copy_from_slice(&r[0x18B..0x18E]);
+        }
+    }
+    d
+}
+
 impl World {
     /// Sections 1-3 from the bytes of JA.EXE, DAT/JAGGED.DAT and a day save. No sector entry.
     pub fn from_files(exe: &[u8], jagged: &[u8], save: &[u8]) -> io::Result<World> {
+        // X09: the Go Ahead rules follow the save byte 21286 (1.15m helper 0x54A70: Go Ahead when it is >= 2).
+        ja1logic::fanfix::go_ahead_set(save.get(21286).is_some_and(|&b| b >= 2));
         let e = |off: usize, n: usize, size: usize| table(exe, off, n, size, "JA.EXE");
         let j = |off: usize, n: usize, size: usize| table(jagged, off, n, size, "JAGGED.DAT");
         let mut entry_tiles = [0i32; SECTOR_COUNT];
@@ -731,7 +750,7 @@ impl World {
             plants: vec![0; 48],
             accounts: vec![0; 0xA8],
             sector_order: vec![0; 61],
-            profiles: vec![0; 64 * 0x5A],
+            profiles: vec![0; ja1logic::profile_table() * 0x5A],
             stash_counts: vec![0; 136],
             stash_records: Vec::new(),
             stat_progress: vec![0; 144],
@@ -740,7 +759,7 @@ impl World {
                 g[..64].copy_from_slice(slice(exe, 902801, 64, "JA.EXE")?);
                 g
             },
-            stat_changed: vec![0; 640],
+            stat_changed: vec![0; ja1logic::stat_changed_len()],
             duty7_merc: u8_at(exe, 892542, "JA.EXE")?,
             prev_balance: 0,
             sector_replay: vec![0; 540],
@@ -856,8 +875,13 @@ impl World {
             sees_text: Vec::new(),
             tile_frames: [None; 10],
             tile_anim_block: [0; 110],
+            day_stats: [[0; 12]; 8],
         };
+        crate::invdraw::add_ball_row(&mut w.item_types); // Insert #14788: row 136 = the baseball (mod)
         w.load_save(jagged, save)?;
+        w.day_stats = day_stats_of(&w.soldiers);
+        // Insert #15143 part 2c: a day save holds the start of a day.
+        crate::progview::set_day_rows(crate::progview::day_rows_of(&w.soldiers, &w.stat_progress));
         Ok(w)
     }
 
@@ -1119,10 +1143,16 @@ impl World {
 
     /// Loads JA.EXE from `exe_path`, DAT/JAGGED.DAT from the CD image and the day save from `save_path`.
     pub fn load(iso_path: &str, exe_path: &str, save_path: &str) -> io::Result<World> {
-        let exe = std::fs::read(exe_path)?;
+        let exe = crate::datacache::read(exe_path)?;
         let jagged = Iso::open(iso_path)?.read("DAT/JAGGED.DAT")?;
         let save = std::fs::read(save_path)?;
-        World::from_parts(exe_path, &exe, &jagged, &save)
+        let mut w = World::from_parts(exe_path, &exe, &jagged, &save)?;
+        // #43 mod `dg_mercs`: the records 67..76 from the save's side file (dgsave.rs).
+        crate::dgsave::after_load(std::path::Path::new(save_path), &save, &w.soldiers, &mut w.profiles)
+            .map_err(io::Error::other)?;
+        // Insert #14895: an old save may hold Wink's baseball in the eyes place; move it to a hand or vest pocket.
+        ja1logic::perks::ball_place_fix(&mut w.soldiers);
+        Ok(w)
     }
 
     /// `load` from the bytes of JA.EXE, DAT/JAGGED.DAT and the day save (the diff tests feed the save in
@@ -1134,12 +1164,23 @@ impl World {
         // upper / lower case (the GOG install keeps the DOS names).
         let dir = std::path::Path::new(exe_path).parent().unwrap_or(std::path::Path::new("."));
         let names = ["EDT/NEWPROF.EDT", "edt/newprof.edt", "EDT/newprof.edt", "edt/NEWPROF.EDT"];
-        if let Some(edt) = names.iter().find_map(|n| std::fs::read(dir.join(n)).ok()) {
-            if edt.len() >= 5760 {
-                w.profiles[5400..5760].copy_from_slice(&edt[5400..5760]);
+        if let Some(edt) = names.iter().find_map(|n| crate::datacache::read(dir.join(n)).ok()) {
+            w.edt_records(&edt);
+        }
+        // #43 mod `dg_mercs`: g_greed (0x955ED) holds 64 bytes; the greed of 67..76 comes from DAT/DGGREED.DAT of
+        // the converted folder (tools/dgconvert.py). Without it they read 0 (the original's read past the table in
+        // this port), and such a merc runs off with his pay every morning.
+        w.dg_greed(dir);
+        Ok(w)
+    }
+
+    /// #43 mod `dg_mercs` (from_parts and new_game): greed[67..77] = DAT/DGGREED.DAT of the game folder `dir`.
+    fn dg_greed(&mut self, dir: &std::path::Path) {
+        if ja1logic::dg_mercs_on() {
+            if let Some(g) = crate::iso::read_any_case(dir, "DAT\\DGGREED.DAT").filter(|g| g.len() == 10) {
+                self.greed[67..77].copy_from_slice(&g);
             }
         }
-        Ok(w)
     }
 
     /// Section 11: the new-game save for difficulty `d` and quick-save mode `q` (JA.EXE, JAGGED.DAT and
@@ -1180,6 +1221,9 @@ impl World {
             let hi = if off + 1 >= 0 { exe.get(off as usize + 1).copied().unwrap_or(0) } else { 0 };
             i16::from_le_bytes([lo, hi]) as i32
         };
+        // X09 Go Ahead (1.15m NewGameInit cave 0x39B07): level 3 = difficulty 2 (Hard) + bit 2 of byte 0x25A.
+        let go = d == 3 && ja1logic::fanfix::extra_on(9);
+        let d = if go { 2 } else { d };
         let ds = d as i8 as i64;
         o[b + 0x10..b + 0x14].copy_from_slice(&500i32.to_le_bytes());
         o[b + 0x24..b + 0x28].copy_from_slice(&s16(904392 + 2 * ds).to_le_bytes());
@@ -1198,6 +1242,11 @@ impl World {
         }
         o[b + 0x11D] = 60;
         o[b + 0x123..b + 0x12B].copy_from_slice(&[90, 70, 40, 20, 65, 60, 10, 60]);
+        if go {
+            // 0x37F93 `or` keeps bit 2; 0x37FC1 -> 0x594C8: the funds are 7777 (0x1E61).
+            o[b + 0x25A] = 3;
+            o[b + 0x24..b + 0x28].copy_from_slice(&7777i32.to_le_bytes());
+        }
         o[b + 0x12C] = d;
         copy(&mut o, b + 0x18A, exe, 904264, 48);
         o[b + 0x259] = q;
@@ -1230,7 +1279,18 @@ impl World {
     /// Section 11 for a new game after another game of the same run (`old`): the original keeps the save name
     /// (save bytes 2..27), the options, `sector_order` and `notes` (save bytes 21538..21648) of the game before.
     pub fn new_game_after(iso_path: &str, exe_path: &str, d: u8, q: u8, old: Option<&World>) -> io::Result<World> {
-        let exe = std::fs::read(exe_path)?;
+        // #76 perk_display discover: a new game starts with no trait seen. (A load keeps them: what the player saw
+        // stays seen, and the save's side file perksave.rs brings them back after a program start.)
+        ja1logic::perks::found_clear();
+        crate::daylog::clear(); // #103 map desk rule 10: a new game starts with an empty DAY LOG
+        ja1logic::perks::dug_set(&[]); // Insert #14879: Dug In starts as "stepped"
+        ja1logic::perks::murder_set(&[]); // Insert #15349: no kill, no pick
+        ja1logic::perks::lazarus_set(&[]); // Insert #15515: no save used, no dying merc
+        ja1logic::perks::prank_set(&[]); // Insert #15515 part 5: no Prankster mark
+        ja1logic::perks::in_out_set(&[]); // Insert #15515 part 6: no In and Out buff, no door used
+        ja1logic::perks::follow_clear(); // Insert #15515 part 8: no Follow My Lead mark
+        ja1logic::perks::mentor_clear(); // Insert #15515 part 3: no carried Mentor half point
+        let exe = crate::datacache::read(exe_path)?;
         let jagged = Iso::open(iso_path)?.read("DAT/JAGGED.DAT")?;
         let edt = Self::newprof(exe_path).unwrap_or_default();
         let mut save = Self::new_game_save(&exe, &jagged, &edt, d, q);
@@ -1255,9 +1315,8 @@ impl World {
                 w.walter_sector = old.walter_sector;
             }
         }
-        if edt.len() >= 5760 {
-            w.profiles[5400..5760].copy_from_slice(&edt[5400..5760]);
-        }
+        w.edt_records(&edt);
+        w.dg_greed(std::path::Path::new(exe_path).parent().unwrap_or(std::path::Path::new(".")));
         crate::mapui::new_game_finish(&mut w);
         // world_load.md section 11: InitSound 0x5CED4 runs once per program, so its driver bytes stay for each later
         // new game (a SOUND.CFG with no driver keeps the sound and music switches off).
@@ -1310,10 +1369,25 @@ impl World {
     }
 
     /// EDT\NEWPROF.EDT beside JA.EXE (the name as given and in upper / lower case: the GOG install keeps the DOS names).
+    /// The profile records that no day save holds, from EDT\NEWPROF.EDT: 60..63 (the natives, bytes 5400..5759;
+    /// SPEC GAP: a shorter file leaves them 0) and, with the mod `dg_mercs` on, 64..76 (bytes 5760..6929 of a
+    /// tools/dgconvert.py folder; a shorter file leaves them 0, so no mod merc can be hired).
+    fn edt_records(&mut self, edt: &[u8]) {
+        // #76 Insert #14891: the trait ranks count levels over the NEWPROF start level (profile +0x44).
+        ja1logic::perks::start_levels_set(edt);
+        if edt.len() >= 5760 {
+            self.profiles[5400..5760].copy_from_slice(&edt[5400..5760]);
+        }
+        let end = ja1logic::PROFILE_TABLE_DG * 0x5A;
+        if self.profiles.len() >= end && edt.len() >= end {
+            self.profiles[5760..end].copy_from_slice(&edt[5760..end]);
+        }
+    }
+
     fn newprof(exe_path: &str) -> Option<Vec<u8>> {
         let dir = std::path::Path::new(exe_path).parent().unwrap_or(std::path::Path::new("."));
         let names = ["EDT/NEWPROF.EDT", "edt/newprof.edt", "EDT/newprof.edt", "edt/NEWPROF.EDT"];
-        names.iter().find_map(|n| std::fs::read(dir.join(n)).ok())
+        names.iter().find_map(|n| crate::datacache::read(dir.join(n)).ok())
     }
 
     /// Section 6: every buffer raw at its full size, then every scalar as a 4-byte little-endian signed value.
@@ -1324,7 +1398,7 @@ impl World {
         let bufs: [&[u8]; 64] = [
             &self.soldiers,
             &self.tiles,
-            &self.item_types,
+            &self.item_types[..self.item_types.len().min(1632)], // the image keeps the retail 136 rows (Insert #14788)
             &self.anim_table,
             &self.sector_state,
             &self.mission_done,
@@ -1613,6 +1687,20 @@ pub fn clear_stash(counts: &mut [u8], records: &mut Vec<[u8; 3]>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// #76 Insert #14891: the trait ranks count from the start levels (profile +0x44) of the 1.13b EDT\NEWPROF.EDT:
+    /// the Insert's table (16 trait mercs) as the port reads it.
+    #[test]
+    fn trait_start_levels_from_newprof() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let Ok(edt) = std::fs::read(root.join("build/game113b/EDT/NEWPROF.EDT")) else { return };
+        // (no reset after: a world load in another test sets the same table)
+        ja1logic::perks::start_levels_set(&edt);
+        // Raffi Tex Biff Kaboom Wink Larry It Speck Reuban Skitz | Turtle Wolf Fidel Leech | Lynx Screw
+        let ids = [28u8, 23, 26, 50, 7, 12, 57, 35, 20, 45, 48, 44, 24, 37, 9, 15];
+        let got: Vec<u8> = ids.iter().map(|&p| ja1logic::perks::start_level(p)).collect();
+        assert_eq!(got, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3]);
+    }
 
     /// Synthetic files: every byte = a function of its offset, so each copy can be checked by position.
     fn pat(len: usize, salt: u32) -> Vec<u8> {

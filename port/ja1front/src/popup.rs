@@ -1,6 +1,6 @@
 //! The drown and injection popups (host op 71, LoadPopups? 0x288DC): a picture that grows over a
-//! merc's slot when he falls in deep water (flag 1, anim word 0x1D5) or a collapsed merc revives
-//! with a medical item (flag 0 "stab", anim word 0x1D6).
+//! merc's slot when he falls in deep water (flag 1, anim word 0x1D5) or a merc beats the water snake
+//! with a knife (combat.md "Getting up after a collapse"; was "medical item" until 2026-12-01) (flag 0 "stab", anim word 0x1D6).
 //!
 //! The original: POPUPS.DAT record = 50 frame bytes at flag x 50 (0xFF ends); FRAME.PCC (FRAMEG.PCC
 //! when the slot is the selected slot) into a 120 x 60 buffer (pitch 120); DAT\STAB.DAT /
@@ -45,7 +45,7 @@ fn frame_arc(flag: i32) -> (&'static str, &'static str) {
 
 /// The POPUPS.DAT frame list of flag 0 / 1 (50 bytes at flag x 50; the list stops at the first 0xFF).
 pub fn frame_list(exe: &str, flag: i32) -> io::Result<Vec<u8>> {
-    let data = std::fs::read(game_dir(exe).join("DAT").join("POPUPS.DAT"))?;
+    let data = crate::datacache::read(game_dir(exe).join("DAT").join("POPUPS.DAT"))?;
     let off = flag.max(0) as usize * 50;
     let rec = data.get(off..off + 50).unwrap_or(&[]);
     Ok(rec.iter().take_while(|&&b| b != 0xFF).copied().collect())
@@ -67,13 +67,13 @@ pub struct Frame {
 /// play order.
 pub fn frames(exe: &str, slot: u8, selected: u8, flag: i32) -> io::Result<Vec<Frame>> {
     let dir = game_dir(exe);
-    let main = std::fs::read(dir.join("DAT").join("MAIN.DAT"))?;
+    let main = crate::datacache::read(dir.join("DAT").join("MAIN.DAT"))?;
     let (bw, bh, mut buf) = pcx(&archive_member(&main, base_name(slot, selected))?)?;
     if bw != W as usize || bh != H as usize {
         return Err(err(format!("{} is {} x {}, want {} x {}", base_name(slot, selected), bw, bh, W, H)));
     }
     let (arc_name, prefix) = frame_arc(flag);
-    let arc = std::fs::read(dir.join("DAT").join(arc_name))?;
+    let arc = crate::datacache::read(dir.join("DAT").join(arc_name))?;
     let list = frame_list(exe, flag)?;
     let (sx, sy) = slot_origin(slot);
     let (cx, cy) = (sx + 24, sy + 23);

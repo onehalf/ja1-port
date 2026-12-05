@@ -66,3 +66,24 @@ pub fn draw_tactical(iso: &str, exe: &str, tileset: u8, s: i32, counts: (u8, u8,
     draw(&mut p, &t.table28, s, counts.0, counts.1, counts.2, kind);
     Ok(())
 }
+
+/// Plan D part 2 (#98 Insert #15658): the battle box as a dark card for the wide canvas: the SHOWN rect, its pixels
+/// (rows of SHOWN.2; 0 = a pixel that the box only darkens) and the darkening table (the tileset's table 28). The
+/// box is drawn on a zero screen with a zero table, so the darkened area stays 0 and the canvas darkens its own map.
+pub fn tactical_card(iso: &str, exe: &str, tileset: u8, s: i32, counts: (u8, u8, u8), kind: i32)
+                     -> Result<((i32, i32, i32, i32), Vec<u8>, [u8; 256]), i32> {
+    let c = crate::common(iso)?;
+    let d = crate::panel::panel_data(iso, exe)?;
+    let t = crate::tileset_data(iso, tileset)?;
+    let mut buf = vec![0u8; (PW * 200) as usize];
+    let mut table0 = c.remap[0];
+    let mut p = Painter { d: &d, buf: &mut buf, table0: &mut table0, table29: crate::panel::table29(&c) };
+    draw(&mut p, &[0u8; 256], s, counts.0, counts.1, counts.2, kind);
+    let r = SHOWN;
+    let mut px = Vec::with_capacity((r.2 * r.3) as usize);
+    for y in r.1..r.1 + r.3 {
+        let a = (y * PW + r.0) as usize;
+        px.extend_from_slice(&buf[a..a + r.2 as usize]);
+    }
+    Ok((r, px, t.table28))
+}

@@ -95,6 +95,7 @@ class W:
     """the mirror's world: emulator memory; Random replays the original's draws"""
     def __init__(self, dr):
         self.q, self.got = list(dr), []
+        self.over, self.dr_n = [0], len(dr)
 
     def g8(self, a):
         return e.r8(rt(a))
@@ -113,8 +114,15 @@ class W:
 
     def random(self, k):
         k = ai.s16(k)
-        v = self.q.pop(0)[1] if self.q else 0
-        self.got.append((k, v))
+        # past the original's draws (a mismatch already): count up so that a port loop that draws until a value
+        # fits ends, and keep `got` small (clock_diff grew past 6 GB this way under a planted fault)
+        if self.q:
+            v = self.q.pop(0)[1]
+        else:
+            self.over[0] += 1
+            v = self.over[0] % k if k > 0 else 0
+        if len(self.got) < self.dr_n + 64:
+            self.got.append((k, v))
         return v
 
     def ext(self, name, *a):
@@ -267,9 +275,18 @@ def port(kind, src, bufs, scalars, dr, walks):
     q, wq = list(dr), list(walks)
     got, plog = [], []
 
+    over = [0]
+
     def random_(n):
-        v = q.pop(0)[1] if q else 0
-        got.append((n, v))
+        # past the original's draws (a mismatch already): count up so that a port loop that draws until a value
+        # fits ends, and keep `got` small (clock_diff grew past 6 GB this way under a planted fault)
+        if q:
+            v = q.pop(0)[1]
+        else:
+            over[0] += 1
+            v = over[0] % n if n > 0 else 0
+        if len(got) < len(dr) + 64:
+            got.append((n, v))
         return v
 
     def call(op, a):

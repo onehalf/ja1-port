@@ -212,6 +212,19 @@ pub fn draw_on(iso: &str, exe: &str, page: &Page, screen: &mut [u8]) -> Result<(
     Ok(())
 }
 
+/// Plan D part 2 (#98 Insert #15658): `page` as a card for the wide canvas: the 320 x 200 rect round its text and
+/// the pixels of that rect (rows of rect.2; 0 = clear, the canvas shows). None: the page has no pixel.
+pub fn card(iso: &str, exe: &str, page: &Page) -> Result<Option<((i32, i32, i32, i32), Vec<u8>)>, i32> {
+    let mut buf = vec![0u8; 320 * 200];
+    draw_on(iso, exe, page, &mut buf)?;
+    let on: Vec<(i32, i32)> = (0..200).flat_map(|y| (0..320).map(move |x| (x, y))).filter(|&(x, y)| buf[(y * 320 + x) as usize] != 0).collect();
+    let (Some(x0), Some(x1)) = (on.iter().map(|p| p.0).min(), on.iter().map(|p| p.0).max()) else { return Ok(None) };
+    let (y0, y1) = (on.iter().map(|p| p.1).min().unwrap(), on.iter().map(|p| p.1).max().unwrap());
+    let r = (x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    let px = (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y))).map(|(x, y)| buf[(y * 320 + x) as usize]).collect();
+    Ok(Some((r, px)))
+}
+
 /// The opponent lists of soldier `slot` in world `w`.
 pub fn opp_lists_of(w: &crate::world::World, slot: usize) -> Vec<String> {
     opp_lists(&w.soldiers[slot * 512..(slot + 1) * 512], &w.knowledge, &w.remember_m, &w.remember_e)

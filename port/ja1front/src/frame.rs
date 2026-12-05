@@ -39,6 +39,16 @@ pub fn shape_fix(w: u32, h: u32, sw: u32, sh: u32) -> Option<(u32, u32)> {
 
 /// The part of a `w` x `h` window that shows a `sw` x `sh` picture (x, y, w, h).
 pub fn frame_rect(w: u32, h: u32, sw: u32, sh: u32) -> (i32, i32, u32, u32) {
+    // #98 ui_revamp rule 2: with the stone frame the screen picture keeps an integer scale in the middle.
+    if stone_on() {
+        // Insert #15518 rule 2: a retail screen = a window at the UI scale in the card frame.
+        if let Some(r) = screen_window_rect(w, h, sw, sh) {
+            return r;
+        }
+        if let Some(r) = ja1front::uirevamp::stone_rect(w, h, sw, sh) {
+            return r;
+        }
+    }
     let (rw, rh) = reduced(sw, sh);
     if near_shape(w, h, rw, rh) {
         (0, 0, w, h)
@@ -57,12 +67,55 @@ pub fn pixel_of(w: u32, h: u32, x: i32, y: i32) -> (i32, i32) {
     if x < 0 || y < 0 || w == 0 || h == 0 {
         return (-1, -1);
     }
+    if let Some(ds) = DESK.with(|c| c.get()) {
+        // #103 map desk (Insert #15075): desk pixel -> the 1.13b strategic screen pixel; the rest = out.
+        let (ox, oy) = desk_origin((w, h), ds);
+        let s = ds.0 as i32;
+        return ja1front::mapdesk::frame_pixel((x - ox).div_euclid(s), (y - oy).div_euclid(s)).unwrap_or((-1, -1));
+    }
+    if let Some(wd) = WIDE.with(|c| c.get()) {
+        // #98 ui_revamp: canvas pixel -> 1.13b frame pixel; band, stone and the map outside the 1.13b view = out.
+        // Insert #15468 rule 7: the UI at the UI scale, the map at its zoom.
+        return wd.frame_pixel_at((w, h), x, y).unwrap_or((-1, -1));
+    }
+    // Insert #15518 rule 3: outside the retail screen window the game has no pixel (as the band of the canvas).
+    if outside_screen_window(w, h, x, y) {
+        return (-1, -1);
+    }
     let (fx, fy, fw, fh) = frame_rect(w, h, SW, SH);
     let px = (x - fx) as i64 * SW as i64 / fw.max(1) as i64;
     let py = (y - fy) as i64 * SH as i64 / fh.max(1) as i64;
     let px = if x < w as i32 { px.clamp(0, SW as i64 - 1) } else { px };
     let py = if y < h as i32 { py.clamp(0, SH as i64 - 1) } else { py };
     (px as i32, py as i32)
+}
+
+/// Insert #15647 B1 (#98 ui_revamp): the 1.13b edge pixel of window pixel (x, y) in the canvas edge band (None =
+/// no canvas, or not in the band). The edge scroll reads it over every surface; a click keeps `pixel_of`.
+pub fn edge_band_pixel(w: u32, h: u32, x: i32, y: i32) -> Option<(i32, i32)> {
+    if DESK.with(|c| c.get()).is_some() {
+        return None;
+    }
+    WIDE.with(|c| c.get())?.edge_pixel_at((w, h), x, y)
+}
+
+/// Plan D part 4 (a): `limited_pixel` as a game point; with ui_revamp a map pixel of the canvas outside the 1.13b
+/// view is `GamePx::Map` (no 1.13b limit), else the limited frame pixel.
+pub fn game_pixel(w: u32, h: u32, x: i32, y: i32) -> ja1front::uirevamp::GamePx {
+    if DESK.with(|c| c.get()).is_none() && x >= 0 && y >= 0 && w > 0 && h > 0 {
+        if let Some(p @ ja1front::uirevamp::GamePx::Map(..)) = WIDE.with(|c| c.get()).and_then(|wd| wd.game_pixel_at((w, h), x, y)) {
+            return p;
+        }
+    }
+    limited_pixel(w, h, x, y).into()
+}
+
+/// `window_of` of a game point (None = no window pixel).
+pub fn window_of_px(w: u32, h: u32, p: ja1front::uirevamp::GamePx) -> Option<(i32, i32)> {
+    match p {
+        ja1front::uirevamp::GamePx::Frame(x, y) => window_at(w, h, x, y),
+        ja1front::uirevamp::GamePx::Map(..) => WIDE.with(|c| c.get())?.window_pixel_of((w, h), p),
+    }
 }
 
 /// `pixel_of` under the mouse limit: what the game reads as the mouse position.
@@ -74,14 +127,708 @@ pub fn limited_pixel(w: u32, h: u32, x: i32, y: i32) -> (i32, i32) {
     clamp(LIMIT.with(|c| c.get()), px, py)
 }
 
+/// `window_of` for a warp: None = the frame pixel has no place in the window (#98 ui_revamp: band, stone, a part
+/// that the layout does not show), so the pointer must not move.
+pub fn window_at(w: u32, h: u32, x: i32, y: i32) -> Option<(i32, i32)> {
+    let (wx, wy) = window_of(w, h, x, y);
+    (WIDE.with(|c| c.get()).is_none() || (wx, wy) != (-1, -1)).then_some((wx, wy))
+}
+
+/// The window pixel that the mouse limit `l` moves the pointer at window pixel (x, y) to (None = it stays).
+/// Insert #15513 part 1 (a): with ui_revamp a pointer on a part with no 1.13b pixel (band, stone, the map outside
+/// the 1.13b view) has no 1.13b limit; a 1.13b pixel keeps the limit, moved to the canvas place of its element.
+/// #103 map desk, the same rule: a desk pixel with no 1.13b element (the woods, the plates, the ground: the map code
+/// reads `mapdesk::OFF_PIXEL` there) has no 1.13b limit, so a tool limit (TAPPERS, GUARDS) does not pull the pointer
+/// off the GUARDS wood to the desk's middle (Insert #15423 part 3 found it by frame; real X hid it because SDL read
+/// the press before the warp).
+pub fn limit_warp(w: u32, h: u32, x: i32, y: i32, l: Limit) -> Option<(i32, i32)> {
+    let (px, py) = pixel_of(w, h, x, y);
+    if DESK.with(|c| c.get()).is_some() && (px < 0 || (px, py) == ja1front::mapdesk::OFF_PIXEL) {
+        return None;
+    }
+    if WIDE.with(|c| c.get()).is_some() && px < 0 {
+        return None;
+    }
+    // Insert #15732 B25: outside the retail screen window (Insert #15518 rule 3: no game pixel) the pointer took the
+    // limit's corner (a jump to the top-left of the 1.13b guard screen). It counts as the nearest screen pixel, as
+    // the black bars do: a limit stops it at the window edge beside it, and a full limit leaves it alone.
+    let (px, py) = match screen_window_rect(w, h, SW, SH) {
+        Some((fx, fy, fw, fh)) if px < 0 && fw > 0 && fh > 0 => {
+            let (nx, ny) = (x.clamp(fx, fx + fw as i32 - 1), y.clamp(fy, fy + fh as i32 - 1));
+            let near = pixel_of(w, h, nx, ny);
+            if clamp(l, near.0, near.1) == near {
+                return None;
+            }
+            near
+        }
+        _ => (px, py),
+    };
+    let (cx, cy) = clamp(l, px, py);
+    if (cx, cy) == (px, py) {
+        return None;
+    }
+    window_at(w, h, cx, cy)
+}
+
+/// Moves the desktop pointer to a window pixel, with one stderr line `warp SRC from X,Y to X,Y` (Insert #15513 part 1).
+pub fn warp_window(win: *mut sys::SDL_Window, wx: i32, wy: i32, src: &str) {
+    let (mut x, mut y) = (0, 0);
+    unsafe {
+        get_mouse_state(&mut x, &mut y);
+        sys::SDL_WarpMouseInWindow(win, wx, wy);
+    }
+    // Insert #15423 part 3: with JA1_INPUT the scripted mouse is the pointer, so a warp moves it as it moves a real one.
+    if let Some(i) = INJ.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        (i.x, i.y) = (wx, wy);
+    }
+    eprintln!("warp {} from {},{} to {},{}", src, x, y, wx, wy);
+}
+
 /// Game screen pixel -> the window pixel at its middle, so that `pixel_of` gives the same pixel back at any size.
 pub fn window_of(w: u32, h: u32, x: i32, y: i32) -> (i32, i32) {
+    if let Some(ds) = DESK.with(|c| c.get()) {
+        let (ox, oy) = desk_origin((w, h), ds);
+        let (cx, cy) = ja1front::mapdesk::canvas_pixel(x, y);
+        let s = ds.0 as i32;
+        return (ox + cx * s + s / 2, oy + cy * s + s / 2);
+    }
+    if let Some(wd) = WIDE.with(|c| c.get()) {
+        // Insert #15513 part 1 (b): a frame pixel with no canvas place has no window pixel (was: the window centre).
+        return wd.window_pixel((w, h), x, y).unwrap_or((-1, -1));
+    }
     let (fx, fy, fw, fh) = frame_rect(w, h, SW, SH);
     (fx + ((x as i64 * 2 + 1) * fw as i64 / (2 * SW as i64)) as i32,
      fy + ((y as i64 * 2 + 1) * fh as i64 / (2 * SH as i64)) as i32)
 }
 
 thread_local! { static LIMIT: std::cell::Cell<Limit> = const { std::cell::Cell::new(FULL) }; }
+
+// #98 ui_revamp rule 2 (Insert #15017 slice 1d): the stone patch in RGB (`panel::stone_rgb`) that fills the window
+// round a 320 x 200 screen, and its texture (made at the first fill). None = the 1.13b black bars.
+struct Stone {
+    rgb: Vec<u8>,
+    tex: *mut sys::SDL_Texture,
+}
+thread_local! { static STONE: std::cell::RefCell<Option<Stone>> = const { std::cell::RefCell::new(None) }; }
+
+/// Turns the stone frame on (the mod is on and the patch loaded) for the rest of the run.
+pub fn set_stone(rgb: Vec<u8>) {
+    if rgb.len() == 3 * (ja1front::panel::STONE_W * ja1front::panel::STONE_H) as usize {
+        STONE.with(|c| *c.borrow_mut() = Some(Stone { rgb, tex: std::ptr::null_mut() }));
+        eprintln!("stone frame on");
+    }
+}
+
+fn stone_on() -> bool {
+    STONE.with(|c| c.borrow().is_some())
+}
+
+// Insert #15518: the card frame round a retail screen window (RGB, (SW + 6) x (SH + 6), `panel::card_frame_rgb`) and
+// its texture; the UI scale pick of the run; true while a film or an end show (SAB scene) draws (today's fill).
+struct ScreenCard {
+    rgb: Vec<u8>,
+    tex: *mut sys::SDL_Texture,
+}
+thread_local! {
+    static CARD: std::cell::RefCell<Option<ScreenCard>> = const { std::cell::RefCell::new(None) };
+    static UI_PICK: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static FILM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Insert #15518 rule 2: the card frame art round the retail screens (with `set_stone`).
+pub fn set_screen_card(rgb: Vec<u8>) {
+    if rgb.len() == 3 * ((SW + 6) * (SH + 6)) as usize {
+        CARD.with(|c| *c.borrow_mut() = Some(ScreenCard { rgb, tex: std::ptr::null_mut() }));
+        UI_PICK.with(|c| c.set(ja1front::uirevamp::picked_scale()));
+        eprintln!("screen window on");
+    }
+}
+
+/// Insert #15518 rule 1: films and the end shows keep today's fill (the integer scale on stone) while `on`.
+pub fn set_film(on: bool) {
+    FILM.with(|c| c.set(on));
+}
+
+/// Insert #15518 rule 2: the retail screen window rect in a `w` x `h` window (None: no card frame, a film, the wide
+/// canvas, the map desk, or no room; then the old fill).
+fn screen_window_rect(w: u32, h: u32, sw: u32, sh: u32) -> Option<(i32, i32, u32, u32)> {
+    if (sw, sh) != (SW, SH) || FILM.with(|c| c.get()) || WIDE.with(|c| c.get()).is_some()
+        || DESK.with(|c| c.get()).is_some() || CARD.with(|c| c.borrow().is_none()) {
+        return None;
+    }
+    ja1front::uirevamp::screen_window_rect(w, h, sw, sh, UI_PICK.with(|c| c.get()))
+}
+
+/// Insert #15518 rule 3: true when window pixel (x, y) of a `w` x `h` window is outside the retail screen window.
+fn outside_screen_window(w: u32, h: u32, x: i32, y: i32) -> bool {
+    screen_window_rect(w, h, SW, SH).is_some_and(|r| ja1front::uirevamp::outside_screen_window(r, x, y))
+}
+
+/// Draws the card frame round the screen window `(fx, fy, fw, fh)` at scale `s`.
+unsafe fn draw_screen_card(r: *mut sys::SDL_Renderer, (fx, fy, fw, fh): (i32, i32, u32, u32), s: i32) {
+    CARD.with(|c| {
+        let mut c = c.borrow_mut();
+        let Some(cd) = c.as_mut() else { return };
+        let (cw, ch) = (SW as i32 + 6, SH as i32 + 6);
+        if cd.tex.is_null() {
+            cd.tex = sys::SDL_CreateTexture(r, sys::SDL_PixelFormatEnum::SDL_PIXELFORMAT_RGB24 as u32,
+                                            sys::SDL_TextureAccess::SDL_TEXTUREACCESS_STATIC as i32, cw, ch);
+            if cd.tex.is_null() {
+                return;
+            }
+            sys::SDL_UpdateTexture(cd.tex, std::ptr::null(), cd.rgb.as_ptr() as *const std::ffi::c_void, 3 * cw);
+        }
+        let e = 3 * s.max(1);
+        let dst = sys::SDL_Rect { x: fx - e, y: fy - e, w: fw as i32 + 2 * e, h: fh as i32 + 2 * e };
+        sys::SDL_RenderCopy(r, cd.tex, std::ptr::null(), &dst);
+    });
+}
+
+/// The window round the picture place `rect` (`fx, fy, fw, fh`, scale `s`): black, then (stone frame on) the stone
+/// patch tiled at scale `s` from the picture's top-left corner, every second tile mirrored as `panel::stone_at`.
+unsafe fn fill_round(r: *mut sys::SDL_Renderer, w: i32, h: i32, (fx, fy, fw, fh): (i32, i32, u32, u32), s: i32) {
+    sys::SDL_RenderClear(r);
+    if (fx, fy, fw as i32, fh as i32) == (0, 0, w, h) {
+        return;
+    }
+    STONE.with(|c| {
+        let mut c = c.borrow_mut();
+        let Some(st) = c.as_mut() else { return };
+        let (pw, ph) = (ja1front::panel::STONE_W, ja1front::panel::STONE_H);
+        if st.tex.is_null() {
+            st.tex = sys::SDL_CreateTexture(r, sys::SDL_PixelFormatEnum::SDL_PIXELFORMAT_RGB24 as u32,
+                                            sys::SDL_TextureAccess::SDL_TEXTUREACCESS_STATIC as i32, pw, ph);
+            if st.tex.is_null() {
+                return;
+            }
+            sys::SDL_UpdateTexture(st.tex, std::ptr::null(), st.rgb.as_ptr() as *const std::ffi::c_void, 3 * pw);
+        }
+        let (tw, th) = (pw * s.max(1), ph * s.max(1));
+        let (kx0, ky0) = (-(fx + tw - 1) / tw, -(fy + th - 1) / th);
+        for ky in ky0..=(h - fy) / th {
+            for kx in kx0..=(w - fx) / tw {
+                let dst = sys::SDL_Rect { x: fx + kx * tw, y: fy + ky * th, w: tw, h: th };
+                let mut flip = 0u32;
+                if kx.rem_euclid(2) == 1 {
+                    flip |= sys::SDL_RendererFlip::SDL_FLIP_HORIZONTAL as u32;
+                }
+                if ky.rem_euclid(2) == 1 {
+                    flip |= sys::SDL_RendererFlip::SDL_FLIP_VERTICAL as u32;
+                }
+                sys::SDL_RenderCopyEx(r, st.tex, std::ptr::null(), &dst, 0.0, std::ptr::null(),
+                                      std::mem::transmute::<u32, sys::SDL_RendererFlip>(flip));
+            }
+        }
+    });
+    if screen_window_rect(w as u32, h as u32, SW, SH) == Some((fx, fy, fw, fh)) {
+        draw_screen_card(r, (fx, fy, fw, fh), s);
+    }
+}
+
+// #98 ui_revamp (Insert #15017 slice 1a): the wide canvas that the last picture showed, None = the 320 x 200 frame.
+thread_local! { static WIDE: std::cell::Cell<Option<ja1front::uirevamp::Wide>> = const { std::cell::Cell::new(None) }; }
+
+/// Plan D part 1 (#98 Insert #15658): forget the shown canvas now (before the next picture shows), so the mouse maps
+/// to the floating window of a retail screen that opens over the tactical screen (its first picture comes later).
+pub fn clear_wide() {
+    WIDE.with(|c| c.set(None));
+}
+
+// #103 map desk (Insert #15075): the scale of the desk that the last picture showed (None = no desk).
+// The scale and the canvas (game pixels) round the desk.
+thread_local! { static DESK: std::cell::Cell<Option<(u32, (i32, i32))>> = const { std::cell::Cell::new(None) }; }
+
+/// The desk's top-left window pixel at scale `s` on canvas `cv` (the canvas centred in window `win`, the desk
+/// centred on the canvas as `mapdesk::on_ground` puts it).
+fn desk_origin(win: (u32, u32), (s, cv): (u32, (i32, i32))) -> (i32, i32) {
+    let (dw, dh) = ja1front::mapdesk::SCREEN;
+    let si = s as i32;
+    ((win.0 as i32 - cv.0 * si) / 2 + (cv.0.max(dw) - dw) / 2 * si, (win.1 as i32 - cv.1 * si) / 2 + (cv.1.max(dh) - dh) / 2 * si)
+}
+
+/// The scale of the desk that the last picture showed (None: the last picture was not the desk).
+pub fn desk_scale() -> Option<u32> {
+    DESK.with(|c| c.get()).map(|d| d.0)
+}
+
+/// The desk pixel under window pixel (x, y) when the last picture was the desk (None: no desk, or outside it).
+pub fn desk_at(win: (u32, u32), x: i32, y: i32) -> Option<(i32, i32)> {
+    let ds = DESK.with(|c| c.get())?;
+    let (ox, oy) = desk_origin(win, ds);
+    let (dw, dh) = ja1front::mapdesk::SCREEN;
+    let (cx, cy) = ((x - ox).div_euclid(ds.0 as i32), (y - oy).div_euclid(ds.0 as i32));
+    ((0..dw).contains(&cx) && (0..dh).contains(&cy)).then_some((cx, cy))
+}
+
+/// The wide canvas of the last picture (None = the 320 x 200 frame).
+pub fn wide() -> Option<ja1front::uirevamp::Wide> {
+    WIDE.with(|c| c.get())
+}
+
+/// #98 ui_revamp: window pixel (x, y) of a window of size `win` -> canvas pixel of the wide canvas (None: no wide
+/// canvas, or the pixel lies outside it).
+pub fn canvas_of(win: (u32, u32), x: i32, y: i32) -> Option<(i32, i32)> {
+    let wd = wide()?;
+    let (ox, oy) = wd.origin(win);
+    let s = wd.s as i32;
+    let (cx, cy) = ((x - ox).div_euclid(s), (y - oy).div_euclid(s));
+    ((0..wd.l.w).contains(&cx) && (0..wd.l.h).contains(&cy)).then_some((cx, cy))
+}
+
+/// #98 ui_revamp rule 7: the canvas pixel of window pixel (x, y) when it lies on the map (the sector part, not the
+/// band, the stone, the strip, the slots or the hand box).
+pub fn wide_map_at(win: (u32, u32), x: i32, y: i32) -> Option<(i32, i32)> {
+    let wd = wide()?;
+    let c = canvas_of(win, x, y)?;
+    matches!(wd.hit_at(win, x, y), ja1front::uirevamp::Hit::Map { .. }).then_some(c)
+}
+
+/// The tactical screen's source of the wide canvas: the canvas, the shown view with its band, the stone patch, and
+/// the canvas RGB of the last 320 x 200 frame that `wide_blit` got (`copy` shows it once).
+struct WideSrc {
+    wide: ja1front::uirevamp::Wide,
+    view: Vec<u8>,
+    stone: Vec<u8>,
+    /// The canvas RGB (one layer), or with a map zoom apart from the UI scale (Insert #15468 part 2) the map layer RGB
+    /// and the UI layer RGBA (alpha 0 where the map shows).
+    rgb: Option<(Vec<u8>, Option<Vec<u8>>)>,
+    /// #107 event_log: the log window pixels at their canvas rect, pasted after `compose` (Insert #15261).
+    log: Option<((i32, i32, i32, i32), Vec<u8>)>,
+    /// Insert #15263 part 2b: the mod cards (mark card, ...) at their canvas rects, pasted after the log window.
+    /// The last tuple field: index 0 is clear (an overlay over the map, e.g. the F10 control panel text, Insert #15513
+    /// part 3); false = an opaque card.
+    cards: Vec<(Option<ja1front::uirevamp::SurfaceId>, (i32, i32, i32, i32), Vec<u8>, CardMode)>,
+    /// Plan D part 2 (B3, Insert #15647): a shade table over the whole canvas (map, surfaces, band) and the number of
+    /// cards under it (the cards added later, e.g. the control panel text, stay bright). None = no shade.
+    shade: Option<([u8; 256], usize)>,
+}
+/// How a card's pixels go on the canvas.
+#[derive(Clone, Copy)]
+enum CardMode {
+    /// Every pixel of the card.
+    Opaque,
+    /// Pixel index 0 is clear (the canvas under it shows).
+    Clear,
+    /// Plan D part 2: pixel index 0 darkens the canvas pixel under it with the table (the message box).
+    Dark([u8; 256]),
+}
+
+thread_local! { static WIDE_SRC: std::cell::RefCell<Option<WideSrc>> = const { std::cell::RefCell::new(None) }; }
+
+// Insert #15732 B20: the last 320 x 200 picture in the texture was a tactical picture (`Show::Canvas`).
+thread_local! { static CANVAS_PIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// Insert #15732 B20: the texture now holds a tactical picture (`on`) or a retail screen's picture.
+pub fn set_canvas_pic(on: bool) {
+    CANVAS_PIC.with(|c| c.set(on));
+}
+
+/// Insert #15732 B20: a wide source is set (the next tactical picture shows on the canvas).
+pub fn has_wide_src() -> bool {
+    WIDE_SRC.with(|c| c.borrow().is_some())
+}
+thread_local! {
+    /// Insert #15513 part 2 (fault a): the held item picture (`pointer::HELD_W` x `HELD_H`, 0 = clear) that the wide
+    /// canvas draws at the pointer's canvas pixel (None: no held item, or it is gone in a hold).
+    static WIDE_HELD: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Insert #15513 part 2: the held item picture for the wide canvas (see `WIDE_HELD`). The tactical frame then leaves
+/// it out of the 320 x 200 frame, where its place is the 1.13b mouse pixel (none on the far map, cut apart over the
+/// slot row).
+pub fn set_wide_held(px: Option<Vec<u8>>) {
+    WIDE_HELD.with(|c| *c.borrow_mut() = px);
+}
+
+/// The canvas rect of the held item picture on canvas `wd` now (pointer canvas pixel - the 1.13b hot spot), with its
+/// pixels; None: no held item picture or no window.
+fn wide_held_at(wd: &ja1front::uirevamp::Wide) -> Option<((i32, i32, i32, i32), Vec<u8>)> {
+    let px = WIDE_HELD.with(|c| c.borrow().clone())?;
+    let (_, win, _, _) = SHOWN.with(|s| s.get())?;
+    let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
+    unsafe {
+        sys::SDL_GetWindowSize(win, &mut w, &mut h);
+        get_mouse_state(&mut x, &mut y);
+    }
+    let (ox, oy) = wd.origin((w as u32, h as u32));
+    let s = wd.s as i32;
+    Some((ja1front::pointer::held_rect((x - ox).div_euclid(s), (y - oy).div_euclid(s)), px))
+}
+
+/// #98 ui_revamp: the tactical screen sets the canvas and its shown view at each frame (None: the 320 x 200 frame,
+/// e.g. another screen or the mod off). Each 320 x 200 frame after it (also of the popups and holds inside the
+/// tactical screen) shows on this canvas until the next call.
+pub fn set_wide_src(src: Option<(ja1front::uirevamp::Wide, Vec<u8>, Vec<u8>)>) {
+    WIDE_SRC.with(|c| *c.borrow_mut() = src.map(|(wide, view, stone)| WideSrc { wide, view, stone, rgb: None, log: None, cards: Vec::new(), shade: None }));
+}
+
+/// Plan D part 3 (#98 Insert #15658): the shown view of the wide source as a 320 x 200 window at frame pixel `org`
+/// (window pixel (x, y) = frame pixel org + (x, y) = shown view pixel org + (x + dx, y + dy), `Wide::frame_in_view`;
+/// 0 outside the view). None = no wide source. A frame pixel may lie outside 320 x 200: the wide view shows more than
+/// the old 1.13b view.
+/// A map picture that 1.13b draws over its view (the door films) draws on this window and goes back with
+/// `set_wide_view_window`, so it shows on the wide map at the map zoom without the old view patch.
+pub fn wide_view_window(org: (i32, i32)) -> Option<Vec<u8>> {
+    WIDE_SRC.with(|c| {
+        let b = c.borrow();
+        let src = b.as_ref()?;
+        let (pw, ph) = (16 * src.wide.sv.2, 14 * src.wide.sv.3);
+        let (dx, dy) = src.wide.frame_in_view();
+        let (dx, dy) = (dx + org.0, dy + org.1);
+        let mut out = vec![0u8; 320 * 200];
+        for y in 0..200 {
+            for x in 0..320 {
+                let (vx, vy) = (x + dx, y + dy);
+                if (0..pw).contains(&vx) && (0..ph).contains(&vy) {
+                    out[(y * 320 + x) as usize] = src.view.get((vy * pw + vx) as usize).copied().unwrap_or(0);
+                }
+            }
+        }
+        Some(out)
+    })
+}
+
+/// Plan D part 3 (B14): the wide source's canvas terms and its whole shown view picture (16 sv.2 x 14 sv.3 pixels).
+pub fn wide_view_pic() -> Option<(ja1front::uirevamp::Wide, Vec<u8>)> {
+    WIDE_SRC.with(|c| c.borrow().as_ref().map(|src| (src.wide, src.view.clone())))
+}
+
+/// Plan D part 3 (B14): `px` (as `wide_view_pic`) becomes the shown view picture of the wide source.
+pub fn set_wide_view_pic(px: &[u8]) {
+    WIDE_SRC.with(|c| {
+        if let Some(src) = c.borrow_mut().as_mut() {
+            if src.view.len() == px.len() {
+                src.view.copy_from_slice(px);
+            }
+        }
+    });
+}
+
+/// Plan D part 3 (view slide): the wide source shows `view` (window_view of `wide`) at the canvas terms `wide` (a
+/// moved shown view); the cards, the shade and the stone stay.
+pub fn move_wide_view(wide: ja1front::uirevamp::Wide, view: Vec<u8>) {
+    WIDE_SRC.with(|c| {
+        if let Some(src) = c.borrow_mut().as_mut() {
+            src.wide = wide;
+            src.view = view;
+        }
+    });
+}
+
+/// Plan D part 3: window `px` at frame pixel `org` (see `wide_view_window`) goes back into the shown view of the wide
+/// source (the pixels that lie in the view).
+pub fn set_wide_view_window(org: (i32, i32), px: &[u8]) {
+    WIDE_SRC.with(|c| {
+        let mut b = c.borrow_mut();
+        let Some(src) = b.as_mut() else { return };
+        let (pw, ph) = (16 * src.wide.sv.2, 14 * src.wide.sv.3);
+        let (dx, dy) = src.wide.frame_in_view();
+        let (dx, dy) = (dx + org.0, dy + org.1);
+        for y in 0..200 {
+            for x in 0..320 {
+                let (vx, vy) = (x + dx, y + dy);
+                if (0..pw).contains(&vx) && (0..ph).contains(&vy) && px.len() >= 320 * 200 {
+                    if let Some(v) = src.view.get_mut((vy * pw + vx) as usize) {
+                        *v = px[(y * 320 + x) as usize];
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Plan D part 2 (B3, Insert #15647 "OPT dim shade in the top left"): shade table `t` over the whole canvas of the
+/// wide source (map, surfaces, band) until the next `set_wide_src`; the cards added after this call stay bright.
+pub fn set_wide_shade(t: [u8; 256]) {
+    WIDE_SRC.with(|c| {
+        if let Some(src) = c.borrow_mut().as_mut() {
+            src.shade = Some((t, src.cards.len()));
+            eprintln!("wide shade on, {} card(s) under it", src.cards.len());
+        }
+    });
+}
+
+/// #107 event_log (Insert #15261): the log window pixels (rect, rows of rect.2) that each canvas of the wide source
+/// shows over `compose` (None: no window). Set after `set_wide_src`.
+pub fn set_wide_log(log: Option<((i32, i32, i32, i32), Vec<u8>)>) {
+    WIDE_SRC.with(|c| {
+        if let Some(src) = c.borrow_mut().as_mut() {
+            src.log = log;
+        }
+    });
+}
+
+/// Insert #15263 part 2b: a mod card (pixels `px`, rows of rect.2) on the canvas of the wide source at canvas rect
+/// `r`, a card surface `id` of the router (a hole in the map). Set after `set_wide_src`.
+/// `id` None: pixels only, a map overlay (input goes on to the map under it).
+pub fn add_wide_card(id: Option<ja1front::uirevamp::SurfaceId>, r: (i32, i32, i32, i32), px: Vec<u8>) {
+    add_wide_surface(id, ja1front::uirevamp::SurfaceKind::Card, r, px);
+}
+
+/// Insert #15263 part 2c: as `add_wide_card`, a surface of kind `kind` (a tab of the tab bar is a `Bar`).
+pub fn add_wide_surface(id: Option<ja1front::uirevamp::SurfaceId>, kind: ja1front::uirevamp::SurfaceKind,
+                        r: (i32, i32, i32, i32), px: Vec<u8>) {
+    add_surface_px(id, kind, r, px, CardMode::Opaque);
+}
+
+/// Insert #15513 part 3: as `add_wide_card`, but pixel index 0 of `px` is clear (the canvas under it shows): a
+/// popup drawn straight over the 1.13b map view (the F10 control panel text) on its card rect.
+pub fn add_wide_clear_card(id: Option<ja1front::uirevamp::SurfaceId>, r: (i32, i32, i32, i32), px: Vec<u8>) {
+    add_surface_px(id, ja1front::uirevamp::SurfaceKind::Card, r, px, CardMode::Clear);
+}
+
+/// Plan D part 2 (#98 Insert #15658): the card and surface `id` leave the canvas of the wide source (a modal loop
+/// ended; the next tactical frame sets a new source anyway). Returns whether it was there.
+pub fn remove_wide_card(id: ja1front::uirevamp::SurfaceId) -> bool {
+    WIDE_SRC.with(|c| {
+        let mut b = c.borrow_mut();
+        let Some(src) = b.as_mut() else { return false };
+        for o in src.wide.l.surfaces.iter_mut() {
+            if o.is_some_and(|s| s.id == id) {
+                *o = None;
+            }
+        }
+        let n = src.cards.len();
+        src.cards.retain(|c| c.0 != Some(id));
+        src.cards.len() != n
+    })
+}
+
+/// Plan D part 2 (#98 Insert #15658): as `add_wide_card`, but pixel index 0 of `px` darkens the canvas pixel under it
+/// with table `t` (the tactical message box: the box darkens the screen under it, msgbox.rs `draw`).
+pub fn add_wide_dark_card(id: Option<ja1front::uirevamp::SurfaceId>, r: (i32, i32, i32, i32), px: Vec<u8>, t: [u8; 256]) {
+    add_surface_px(id, ja1front::uirevamp::SurfaceKind::Card, r, px, CardMode::Dark(t));
+}
+
+fn add_surface_px(id: Option<ja1front::uirevamp::SurfaceId>, kind: ja1front::uirevamp::SurfaceKind,
+                  r: (i32, i32, i32, i32), px: Vec<u8>, clear: CardMode) {
+    WIDE_SRC.with(|c| {
+        if let Some(src) = c.borrow_mut().as_mut() {
+            if let Some(id) = id {
+                src.wide.l.add_surface(ja1front::uirevamp::Surface { id, kind, rect: r });
+                src.cards.retain(|c| c.0 != Some(id));
+            }
+            src.cards.push((id, r, px, clear));
+        }
+    });
+}
+
+/// Insert #15513 part 2 (measure): with `JA1_HOVER_LOG` set, one stderr line per shown canvas frame whose hover
+/// state changed: `hover WX,WY hit HIT ptr ON SHAPE cards ID@x,y,w,h ...` (pointer window pixel, its `Hit`, the arrow
+/// on / off and its shape index, every card / surface
+/// and map overlay on the canvas; overlay id `-`).
+fn hover_log(wd: &ja1front::uirevamp::Wide, win: (u32, u32)) {
+    thread_local! { static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("JA1_HOVER_LOG").is_some()) {
+        return;
+    }
+    let (mut x, mut y) = (0, 0);
+    unsafe { get_mouse_state(&mut x, &mut y) };
+    let mut cards: Vec<String> = wd.l.surfaces.iter().flatten()
+        .map(|s| format!("{:?}@{},{},{},{}", s.id, s.rect.0, s.rect.1, s.rect.2, s.rect.3)).collect();
+    WIDE_SRC.with(|c| {
+        if let Some(src) = c.borrow().as_ref() {
+            for (id, r, _, _) in &src.cards {
+                if id.is_none() {
+                    cards.push(format!("-@{},{},{},{}", r.0, r.1, r.2, r.3));
+                }
+            }
+        }
+    });
+    if let Some((r, _)) = wide_held_at(wd) {
+        cards.push(format!("held@{},{},{},{}", r.0, r.1, r.2, r.3));
+    }
+    let (shape, on) = (PTR_SHAPE.with(|c| c.get()), PTR_ON.with(|c| c.get()));
+    let line = format!("hover {},{} hit {:?} ptr {} {} cards {}", x, y, wd.hit_at(win, x, y), on as u8, shape, cards.join(" "));
+    if LAST.with(|l| l.replace(line.clone())) != line {
+        eprintln!("{}", line);
+    }
+}
+
+/// Insert #15263 part 2b: the canvas layout of the wide source (None: no canvas, the 320 x 200 frame shows).
+pub fn wide_src_layout() -> Option<ja1front::uirevamp::Layout> {
+    WIDE_SRC.with(|c| c.borrow().as_ref().map(|s| s.wide.l))
+}
+
+fn src_canvas(src: &WideSrc, idx: &[u8]) -> Vec<u8> {
+    let mut cv = ja1front::uirevamp::window_canvas(&src.wide, idx, &src.view, &src.stone);
+    if let Some((r, px)) = &src.log {
+        ja1front::uirevamp::paste(&mut cv, src.wide.l.w, *r, px);
+    }
+    for (k, (_, r, px, mode)) in src.cards.iter().enumerate() {
+        if src.shade.is_some_and(|(_, n)| n == k) {
+            shade(&mut cv, src.shade);
+        }
+        match mode {
+            CardMode::Clear => ja1front::uirevamp::paste_clear(&mut cv, None, src.wide.l.w, *r, px),
+            CardMode::Opaque => ja1front::uirevamp::paste(&mut cv, src.wide.l.w, *r, px),
+            CardMode::Dark(t) => ja1front::uirevamp::paste_dark(&mut cv, src.wide.l.w, *r, px, t),
+        }
+    }
+    if src.shade.is_some_and(|(_, n)| n >= src.cards.len()) {
+        shade(&mut cv, src.shade);
+    }
+    if let Some((r, px)) = wide_held_at(&src.wide) {
+        ja1front::uirevamp::paste_clear(&mut cv, None, src.wide.l.w, r, &px);
+    }
+    cv
+}
+
+/// Plan D part 2 (B3): the shade table over canvas pixels `px` (None: no shade).
+fn shade(px: &mut [u8], sh: Option<([u8; 256], usize)>) {
+    if let Some((t, _)) = sh {
+        for v in px.iter_mut() {
+            *v = t[*v as usize];
+        }
+    }
+}
+
+/// Insert #15468 part 2: the map layer at z and the UI layer at s (with its mask) of 320 x 200 frame `idx`, with the
+/// log window, the cards, the shade (B3: map and UI under the cards that came after it) and the held item.
+fn src_layers(src: &WideSrc, idx: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<bool>) {
+    let (mut map, mut ui, mut mask) = ja1front::uirevamp::window_layers(&src.wide, idx, &src.view, &src.stone);
+    let win = SHOWN.with(|s| s.get()).map(|(_, win, _, _)| {
+        let (mut w, mut h) = (0, 0);
+        unsafe { sys::SDL_GetWindowSize(win, &mut w, &mut h) };
+        (w.max(0) as u32, h.max(0) as u32)
+    });
+    let w = src.wide.l.w;
+    if let Some((r, px)) = &src.log {
+        ja1front::uirevamp::paste_masked(&mut ui, &mut mask, w, *r, px);
+    }
+    for (k, (_, r, px, mode)) in src.cards.iter().enumerate() {
+        if src.shade.is_some_and(|(_, n)| n == k) {
+            shade(&mut map, src.shade);
+            shade(&mut ui, src.shade);
+        }
+        match mode {
+            CardMode::Clear => ja1front::uirevamp::paste_clear(&mut ui, Some(&mut mask), w, *r, px),
+            CardMode::Opaque => ja1front::uirevamp::paste_masked(&mut ui, &mut mask, w, *r, px),
+            // The UI layer gets the darkened pixel that the window shows there (a UI pixel, else the zoomed map).
+            CardMode::Dark(t) => {
+                if let Some(win) = win {
+                    let flat = ja1front::uirevamp::flat_canvas(&src.wide, win, &map, &ui, &mask);
+                    ja1front::uirevamp::paste_dark_on(&mut ui, &mut mask, &flat, w, *r, px, t);
+                }
+            }
+        }
+    }
+    if src.shade.is_some_and(|(_, n)| n >= src.cards.len()) {
+        shade(&mut map, src.shade);
+        shade(&mut ui, src.shade);
+    }
+    if let Some((r, px)) = wide_held_at(&src.wide) {
+        ja1front::uirevamp::paste_clear(&mut ui, Some(&mut mask), w, r, &px);
+    }
+    (map, ui, mask)
+}
+
+/// #107 event_log: whether window pixel (x, y) of a `w` x `h` window lies over the log window, or (Insert #15263
+/// part 2a) over any hole surface of the router (canvas `Hit::Log` / `Hit::Surface` with ui_revamp), else the base
+/// hole of `eventlog::in_hole`.
+pub fn over_log(w: u32, h: u32, x: i32, y: i32) -> bool {
+    if let Some(wd) = WIDE.with(|c| c.get()) {
+        let (ox, oy) = wd.origin((w, h));
+        let s = wd.s as i32;
+        let (cx, cy) = ((x - ox).div_euclid(s), (y - oy).div_euclid(s));
+        return matches!(ja1front::uirevamp::hit(&wd.l, wd.sv, cx, cy), ja1front::uirevamp::Hit::Log | ja1front::uirevamp::Hit::Surface(_));
+    }
+    let (px, py) = pixel_of(w, h, x, y);
+    ja1front::eventlog::in_hole(px, py)
+}
+
+/// Insert #15332 part 5: a press at window pixel (x, y) over the log window's scroll bar column (its right 7 px):
+/// (y inside the window, window height); None = not on the bar.
+pub fn log_bar_at(w: u32, h: u32, x: i32, y: i32) -> Option<(i32, i32)> {
+    log_point(w, h, x, y).and_then(|(dx, dy, rw, rh)| (dx >= rw - 7).then_some((dy, rh)))
+}
+
+/// A window pixel (x, y) over the log window: (dx, dy) inside it and its (w, h); None = not over it.
+pub fn log_point(w: u32, h: u32, x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    let ((px, py), (rx, ry, rw, rh)) = if let Some(wd) = WIDE.with(|c| c.get()) {
+        let (ox, oy) = wd.origin((w, h));
+        let s = wd.s as i32;
+        let c = ((x - ox).div_euclid(s), (y - oy).div_euclid(s));
+        if ja1front::uirevamp::hit(&wd.l, wd.sv, c.0, c.1) != ja1front::uirevamp::Hit::Log {
+            return None;
+        }
+        (c, ja1front::uirevamp::log_rect(&wd.l))
+    } else {
+        (pixel_of(w, h, x, y), ja1front::eventlog::hole()?)
+    };
+    ((rx..rx + rw).contains(&px) && (ry..ry + rh).contains(&py)).then_some((px - rx, py - ry, rw, rh))
+}
+
+/// Insert #15263 part 2c: the hole surface (`uirevamp::surface_at`) under window pixel (x, y) of a `w` x `h` window on
+/// the shown canvas (None: no canvas or no hole there).
+pub fn hole_at(w: u32, h: u32, x: i32, y: i32) -> Option<ja1front::uirevamp::SurfaceId> {
+    let wd = WIDE.with(|c| c.get())?;
+    let (ox, oy) = wd.origin((w, h));
+    let s = wd.s as i32;
+    ja1front::uirevamp::surface_at(&wd.l, (x - ox).div_euclid(s), (y - oy).div_euclid(s)).map(|s| s.id)
+}
+
+/// Insert #15263 part 2c (a): the minimap tile under window pixel (x, y) of a `w` x `h` window (None: no canvas, or
+/// not on the minimap's map part).
+pub fn mini_tile_at(w: u32, h: u32, x: i32, y: i32) -> Option<(i32, i32)> {
+    let wd = WIDE.with(|c| c.get())?;
+    if !wd.l.map_open {
+        return None;
+    }
+    let (ox, oy) = wd.origin((w, h));
+    let s = wd.s as i32;
+    ja1front::uirevamp::mini_tile(&wd.l, (x - ox).div_euclid(s), (y - oy).div_euclid(s))
+}
+
+/// Insert #15263 part 2c: whether the shown canvas has a hole surface (a tab, a card, the log window).
+pub fn wide_has_hole() -> bool {
+    WIDE.with(|c| c.get()).is_some_and(|wd| wd.l.surfaces.iter().flatten().any(|s| s.kind.hole()))
+}
+
+/// The canvas RGB of a 320 x 200 frame `idx` with palette `pal` (8-bit), when a wide source is set.
+pub fn wide_blit(idx: &[u8], pal: &[u8; 768]) {
+    WIDE_SRC.with(|c| {
+        if let Some(src) = c.borrow_mut().as_mut() {
+            let rgb_of = |cv: &[u8]| {
+                let mut rgb = Vec::with_capacity(cv.len() * 3);
+                for &v in cv {
+                    rgb.extend_from_slice(&pal[3 * v as usize..3 * v as usize + 3]);
+                }
+                rgb
+            };
+            if src.wide.zoomed() {
+                // Insert #15468 part 2: the map layer at z, the UI layer at s with alpha holes over the map.
+                let (map, ui, mask) = src_layers(src, idx);
+                let mut rgba = Vec::with_capacity(ui.len() * 4);
+                for (&v, &m) in ui.iter().zip(&mask) {
+                    rgba.extend_from_slice(&pal[3 * v as usize..3 * v as usize + 3]);
+                    rgba.push(if m { 255 } else { 0 });
+                }
+                src.rgb = Some((rgb_of(&map), Some(rgba)));
+            } else {
+                src.rgb = Some((rgb_of(&src_canvas(src, idx)), None));
+            }
+        }
+    });
+}
+
+/// #103 guard window (Insert #15093 rule 2): the canvas RGB of 320 x 200 frame `idx` (palette `pal`) on the wide source
+/// that the tactical screen set last, and its canvas (None: no wide source). The source stays as it is. With a map
+/// zoom apart from the UI scale (Insert #15468) the canvas shows the zoomed map of window `win` under the UI parts.
+pub fn wide_canvas_rgb(idx: &[u8], pal: &[u8; 768], win: (u32, u32)) -> Option<(ja1front::uirevamp::Wide, Vec<u8>)> {
+    WIDE_SRC.with(|c| {
+        c.borrow().as_ref().map(|src| {
+            let cv = if src.wide.zoomed() {
+                let (map, ui, mask) = src_layers(src, idx);
+                ja1front::uirevamp::flat_canvas(&src.wide, win, &map, &ui, &mask)
+            } else {
+                src_canvas(src, idx)
+            };
+            (src.wide, cv.iter().flat_map(|&v| pal[3 * v as usize..3 * v as usize + 3].to_vec()).collect())
+        })
+    })
+}
 
 /// The mouse limit of the original, 0x682AC. It stays until the next call, as in the mouse driver.
 pub fn set_limit(l: Limit) {
@@ -96,6 +843,10 @@ pub struct Frame {
     /// The last picture (a render target of the picture size), or null if the renderer has none. Some wait loops
     /// draw only on a change: the event watch below shows this picture again after a resize.
     last: *mut sys::SDL_Texture,
+    /// #98 ui_revamp: the canvas texture and its size (null = none yet).
+    wide_tex: (*mut sys::SDL_Texture, (u32, u32)),
+    /// Insert #15468 part 2: the UI layer texture (RGBA) over a zoomed map.
+    ui_tex: (*mut sys::SDL_Texture, (u32, u32)),
 }
 
 impl std::ops::Deref for Frame {
@@ -117,7 +868,7 @@ unsafe fn show_last(r: *mut sys::SDL_Renderer, win: *mut sys::SDL_Window, last: 
     sys::SDL_GetWindowSize(win, &mut w, &mut h);
     let (fx, fy, fw, fh) = frame_rect(w as u32, h as u32, shape.0, shape.1);
     if (fw, fh) != (w as u32, h as u32) {
-        sys::SDL_RenderClear(r);
+        fill_round(r, w, h, (fx, fy, fw, fh), (fw / shape.0.max(1)) as i32);
     }
     let dst = sys::SDL_Rect { x: fx, y: fy, w: fw.max(1) as i32, h: fh.max(1) as i32 };
     sys::SDL_RenderCopy(r, last, std::ptr::null(), &dst);
@@ -180,7 +931,8 @@ pub fn scanline_rects(fx: i32, fy: i32, fw: u32, fh: u32, rows: u32) -> Vec<sys:
 /// game window's default; JA1_MOUSE=desktop gives the desktop pointer (the window tests, which move it with XTEST).
 pub fn dos_mode() -> bool {
     static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *M.get_or_init(|| ja1front::config::read::capture_mouse(std::env::var("JA1_MOUSE").ok().as_deref())) || DOS_TEST.load(std::sync::atomic::Ordering::Relaxed)
+    // #98 ui_revamp rule 8: the mod uses the absolute mouse (no DOS mickey pin).
+    *M.get_or_init(|| ja1front::config::read::capture_mouse(std::env::var("JA1_MOUSE").ok().as_deref()) && !ja1front::uirevamp::on()) || DOS_TEST.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The game window starts the DOS mouse mode (after its pointer shapes): the mouse is captured.
@@ -212,6 +964,9 @@ thread_local! {
     static DOS_PTRS: std::cell::RefCell<Vec<DosPtr>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The shape index and the pointer on or off, as the game asks.
     static DOS_CUR: std::cell::Cell<(usize, bool)> = const { std::cell::Cell::new((0, true)) };
+    /// The pointer on / off and shape index of every mouse mode (the hover log reads them).
+    static PTR_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static PTR_SHAPE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DOS_DRAWN: std::cell::Cell<Option<dosmouse::Drawn>> = const { std::cell::Cell::new(None) };
     static DOS_CAPTURED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A capture change that an event asked for; `Frame::present` does it, outside the event pump.
@@ -273,6 +1028,12 @@ unsafe fn pointer_colours() {
 
 /// The game sets the pointer shape (`shape`) or turns it on or off (`on`); the picture shows it at once.
 pub fn dos_pointer(shape: Option<usize>, on: Option<bool>) {
+    if let Some(on) = on {
+        PTR_ON.with(|c| c.set(on));
+    }
+    if let Some(k) = shape {
+        PTR_SHAPE.with(|c| c.set(k));
+    }
     if !dos_mode() {
         return;
     }
@@ -287,7 +1048,7 @@ pub fn dos_pointer(shape: Option<usize>, on: Option<bool>) {
 unsafe fn pointer_now(win: *mut sys::SDL_Window) -> dosmouse::Drawn {
     let (mut w, mut h, mut x, mut y) = (0, 0, 0, 0);
     sys::SDL_GetWindowSize(win, &mut w, &mut h);
-    sys::SDL_GetMouseState(&mut x, &mut y);
+    get_mouse_state(&mut x, &mut y);
     let (gx, gy) = pixel_of(w as u32, h as u32, x, y);
     let (k, on) = DOS_CUR.with(|c| c.get());
     (gx, gy, k, on && dos_captured())
@@ -412,8 +1173,8 @@ unsafe extern "C" fn watch(_: *mut std::ffi::c_void, ev: *mut sys::SDL_Event) ->
 
 /// The clock of the `JA1_FRAMES` record: the frames and the input lines count their ms from the same start.
 pub fn record_ms() -> u32 {
-    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as u32
+    static T0: std::sync::OnceLock<ja1front::dostime::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(ja1front::dostime::Instant::now).elapsed().as_millis() as u32
 }
 
 /// One input line of the `JA1_FRAMES` record (#64 step 2): ms on the frame clock, the game pixel x y (-1 = off the
@@ -440,7 +1201,7 @@ unsafe extern "C" fn input_watch(_: *mut std::ffi::c_void, ev: *mut sys::SDL_Eve
         let b = (*ev).button;
         // The state after the event: the other buttons from SDL, this button from the event itself.
         let bit = 1u32 << (b.button as u32).saturating_sub(1).min(31);
-        let mut st = sys::SDL_GetMouseState(std::ptr::null_mut(), std::ptr::null_mut()) & !bit;
+        let mut st = get_mouse_state(std::ptr::null_mut(), std::ptr::null_mut()) & !bit;
         if t == T::SDL_MOUSEBUTTONDOWN as u32 {
             st |= bit;
         }
@@ -469,6 +1230,8 @@ impl Frame {
     /// A resizable window of a `sw` x `sh` picture. The X11 hint comes after the renderer, because SDL can make the
     /// X window again for its renderer.
     pub fn new(b: &mut WindowBuilder, sw: u32, sh: u32) -> Frame {
+        static INPUT: std::sync::Once = std::sync::Once::new();
+        INPUT.call_once(input_start);
         b.resizable();
         let window = b.build().expect("window");
         let size = window.size();
@@ -494,12 +1257,98 @@ impl Frame {
         if std::env::var_os("JA1_FRAMES").is_some() {
             unsafe { sys::SDL_AddEventWatch(Some(input_watch), std::ptr::null_mut()) };
         }
-        Frame { cv, shape: (sw, sh), seen: size, last }
+        Frame { cv, shape: (sw, sh), seen: size, last, wide_tex: (std::ptr::null_mut(), (0, 0)), ui_tex: (std::ptr::null_mut(), (0, 0)) }
     }
 
     /// Every draw site shows a whole picture: it fills the frame rectangle, and the rest of the window is black.
+    /// Every draw site shows a whole picture: it fills the frame rectangle, and the rest of the window is black.
+    /// #98 ui_revamp: the canvas picture `tex` (wide.size()) at scale wide.s in the middle of the window, the rest
+    /// black. The mouse then maps through `wide` until the next `copy`.
+    pub fn copy_wide(&mut self, tex: &Texture, wide: ja1front::uirevamp::Wide) -> Result<(), String> {
+        DESK.with(|c| c.set(None));
+        WIDE.with(|c| c.set(Some(wide)));
+        let (ox, oy) = wide.origin(self.cv.window().size());
+        let (cw, ch) = wide.size();
+        self.cv.clear();
+        self.cv.copy(tex, None, Rect::new(ox, oy, cw * wide.s, ch * wide.s))
+    }
+
+    /// #103 map desk: the canvas picture `tex` (`cv` game pixels, the desk centred on its ground) at scale `s` in the
+    /// middle of the window, the rest black. The mouse then maps through the desk until the next `copy` / `copy_wide`.
+    pub fn copy_desk(&mut self, tex: &Texture, s: u32, cv: (i32, i32)) -> Result<(), String> {
+        WIDE.with(|c| c.set(None));
+        DESK.with(|c| c.set(Some((s, cv))));
+        let win = self.cv.window().size();
+        let si = s as i32;
+        let (ox, oy) = ((win.0 as i32 - cv.0 * si) / 2, (win.1 as i32 - cv.1 * si) / 2);
+        self.cv.clear();
+        self.cv.copy(tex, None, Rect::new(ox, oy, (cv.0 * si) as u32, (cv.1 * si) as u32))
+    }
+
     pub fn copy(&mut self, tex: &Texture, src: Option<Rect>, dst: Option<Rect>) -> Result<(), String> {
         debug_assert!(src.is_none() && dst.is_none());
+        DESK.with(|c| c.set(None));
+        // #98 ui_revamp: a 320 x 200 frame of the tactical screen shows on the wide canvas (`set_wide_src`).
+        let wide = WIDE_SRC.with(|c| c.borrow_mut().as_mut().and_then(|s| s.rgb.take().map(|rgb| (s.wide, rgb))));
+        WIDE.with(|c| c.set(wide.as_ref().map(|w| w.0)));
+        if let Some((wd, _)) = wide.as_ref() {
+            hover_log(wd, self.cv.window().size());
+        }
+        if let Some((wd, (rgb, ui))) = wide {
+            let (cw, ch) = if wd.zoomed() { (wd.m.w as u32, wd.m.h as u32) } else { wd.size() };
+            let (ox, oy) = wd.map_origin(self.cv.window().size());
+            let k = wd.z;
+            unsafe {
+                let r = self.cv.raw();
+                if self.wide_tex.1 != (cw, ch) {
+                    if !self.wide_tex.0.is_null() {
+                        sys::SDL_DestroyTexture(self.wide_tex.0);
+                    }
+                    let t = sys::SDL_CreateTexture(r, sys::SDL_PixelFormatEnum::SDL_PIXELFORMAT_RGB24 as u32,
+                                                   sys::SDL_TextureAccess::SDL_TEXTUREACCESS_STREAMING as i32, cw as i32, ch as i32);
+                    self.wide_tex = (t, (cw, ch));
+                    eprintln!("wide canvas {} {} scale {} view {} {} {} {} zoom {}", cw, ch, wd.s, wd.sv.0, wd.sv.1, wd.sv.2, wd.sv.3, wd.z);
+                }
+                let t = self.wide_tex.0;
+                if t.is_null() {
+                    return Err("wide texture".into());
+                }
+                sys::SDL_UpdateTexture(t, std::ptr::null(), rgb.as_ptr() as *const std::ffi::c_void, 3 * cw as i32);
+                sys::SDL_RenderClear(r);
+                let dst = sys::SDL_Rect { x: ox, y: oy, w: (cw * k) as i32, h: (ch * k) as i32 };
+                sys::SDL_RenderCopy(r, t, std::ptr::null(), &dst);
+                if let Some(rgba) = ui {
+                    // Insert #15468 part 2: the UI layer at the UI scale over the map (alpha 0 = the map shows).
+                    let (uw, uh) = wd.size();
+                    if self.ui_tex.1 != (uw, uh) {
+                        if !self.ui_tex.0.is_null() {
+                            sys::SDL_DestroyTexture(self.ui_tex.0);
+                        }
+                        let t = sys::SDL_CreateTexture(r, sys::SDL_PixelFormatEnum::SDL_PIXELFORMAT_ABGR8888 as u32,
+                                                       sys::SDL_TextureAccess::SDL_TEXTUREACCESS_STREAMING as i32, uw as i32, uh as i32);
+                        if !t.is_null() {
+                            sys::SDL_SetTextureBlendMode(t, sys::SDL_BlendMode::SDL_BLENDMODE_BLEND);
+                        }
+                        self.ui_tex = (t, (uw, uh));
+                    }
+                    let t = self.ui_tex.0;
+                    if t.is_null() {
+                        return Err("ui texture".into());
+                    }
+                    sys::SDL_UpdateTexture(t, std::ptr::null(), rgba.as_ptr() as *const std::ffi::c_void, 4 * uw as i32);
+                    let (ux, uy) = wd.origin(self.cv.window().size());
+                    let dst = sys::SDL_Rect { x: ux, y: uy, w: (uw * wd.s) as i32, h: (uh * wd.s) as i32 };
+                    sys::SDL_RenderCopy(r, t, std::ptr::null(), &dst);
+                }
+            }
+            return Ok(());
+        }
+        // Insert #15732 B20: with ui_revamp on and a window that takes the canvas, a tactical picture must never show
+        // in the 320 x 200 frame (the old 1.13b layout for a moment on a screen switch).
+        if CANVAS_PIC.with(|c| c.get()) && ja1front::uirevamp::on()
+            && ja1front::uirevamp::Wide::of(self.cv.window().size(), ja1front::uirevamp::picked_scale(), (0, 0)).is_some() {
+            eprintln!("old view on screen");
+        }
         if !self.last.is_null() {
             unsafe {
                 let r = self.cv.raw();
@@ -513,7 +1362,7 @@ impl Frame {
         let (w, h) = self.cv.window().size();
         let (fx, fy, fw, fh) = frame_rect(w, h, self.shape.0, self.shape.1);
         if (fw, fh) != (w, h) {
-            self.cv.clear();
+            unsafe { fill_round(self.cv.raw(), w as i32, h as i32, (fx, fy, fw, fh), (fw / self.shape.0.max(1)) as i32) };
         }
         self.cv.copy(tex, None, Rect::new(fx, fy, fw.max(1), fh.max(1)))
     }
@@ -533,19 +1382,20 @@ impl Frame {
             if sys::SDL_GetMouseFocus() != win.raw() {
                 return;
             }
-            sys::SDL_GetMouseState(&mut x, &mut y);
+            get_mouse_state(&mut x, &mut y);
         }
         let (w, h) = win.size();
-        let (px, py) = pixel_of(w, h, x, y);
-        let (cx, cy) = clamp(l, px, py);
-        if (cx, cy) != (px, py) {
-            let (wx, wy) = window_of(w, h, cx, cy);
-            unsafe { sys::SDL_WarpMouseInWindow(win.raw(), wx, wy) };
+        if let Some((wx, wy)) = limit_warp(w, h, x, y, l) {
+            warp_window(win.raw(), wx, wy, "limit");
         }
     }
 
     /// Shows the frame, then corrects a window of a wrong shape that the desktop gave (the hint keeps most drags right).
     pub fn present(&mut self) {
+        let want = WIN_GRAB.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((path, frame)) = want {
+            self.win_grab(&path, frame);
+        }
         if dos_mode() {
             if let Some(on) = DOS_WANT.with(|c| c.take()) {
                 unsafe { dos_capture(self.cv.window().raw(), on) };
@@ -564,6 +1414,10 @@ impl Frame {
         use sys::SDL_WindowFlags as F;
         let flags = self.cv.window().window_flags();
         if flags & (F::SDL_WINDOW_MAXIMIZED as u32 | F::SDL_WINDOW_FULLSCREEN as u32) != 0 {
+            return;
+        }
+        // #98 ui_revamp rule 1: with the wide canvas the window may take any shape.
+        if WIDE.with(|c| c.get()).is_some() || stone_on() {
             return;
         }
         if let Some((w, h)) = shape_fix(size.0, size.1, self.shape.0, self.shape.1) {
@@ -658,6 +1512,48 @@ pub fn is_lone_modifier(sym: i32) -> bool {
         .any(|&k| k as i32 == sym)
 }
 
+/// Alt+P (either Alt, no Ctrl): the screenshot key on every screen. The original reads no Alt+P anywhere (tactkeys.rs
+/// jump table, cursor.md, savegame.md), so the key never reaches the game.
+fn shot_key(sym: i32, keymod: u16) -> bool {
+    let (ctrl, alt) = ((sys::SDL_Keymod::KMOD_LCTRL as u16) | (sys::SDL_Keymod::KMOD_RCTRL as u16), (sys::SDL_Keymod::KMOD_LALT as u16) | (sys::SDL_Keymod::KMOD_RALT as u16));
+    sym == b'p' as i32 && keymod & alt != 0 && keymod & ctrl == 0
+}
+
+/// The screenshot folder: JA1_SHOT_DIR, else `screenshots` in the working folder (the ja1-play launchers and a plain
+/// start work in the program's folder).
+fn shot_dir() -> std::path::PathBuf {
+    std::env::var_os("JA1_SHOT_DIR").filter(|d| !d.is_empty()).map_or_else(|| "screenshots".into(), Into::into)
+}
+
+/// `dir/ja1_YYYY-MM-DD_hh-mm-ss.png` of real time `ns` in zone `z` (None = UTC); `_2`, `_3` ... when the name is taken.
+fn shot_path(dir: &std::path::Path, ns: u128, z: Option<&ja1front::tz::Zone>) -> std::path::PathBuf {
+    let secs = (ns / 1_000_000_000) as i64;
+    let dt = ja1front::quickkeep::date_time_at(ns, z);
+    let s = (secs + z.map_or(0, |z| z.offset(secs)) as i64).rem_euclid(60);
+    let base = format!("ja1_{}-{:02}", dt[..16].replace(' ', "_").replace(':', "-"), s);
+    let mut p = dir.join(format!("{}.png", base));
+    let mut n = 2;
+    while p.exists() {
+        p = dir.join(format!("{}_{}.png", base, n));
+        n += 1;
+    }
+    p
+}
+
+/// Asks for a screenshot at the next present (`Frame::win_grab`: the whole window as the player sees it).
+fn ask_shot() {
+    let dir = shot_dir();
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return eprintln!("screenshot {}: {}", dir.display(), e);
+    }
+    let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let p = shot_path(&dir, ns, ja1front::tz::local());
+    *WIN_GRAB.lock().unwrap_or_else(|e| e.into_inner()) = Some((p.to_string_lossy().into_owned(), 0));
+}
+
+/// Set by the screenshot key: the text event of the same press goes too (Right Alt + P keeps its text in SDL).
+static SHOT_TEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The key Ctrl+[ with no Alt.
 fn ctrl_bracket(sym: i32, keymod: u16) -> bool {
     let (ctrl, alt) = ((sys::SDL_Keymod::KMOD_LCTRL as u16) | (sys::SDL_Keymod::KMOD_RCTRL as u16), (sys::SDL_Keymod::KMOD_LALT as u16) | (sys::SDL_Keymod::KMOD_RALT as u16));
@@ -719,12 +1615,80 @@ pub fn name_line_refused(sym: i32, keymod: u16) -> &'static [u8] {
     &[]
 }
 
+/// Insert #14709 part 3: a Shift key is down now (the wheel's page step). Safe to call on the main thread.
+pub fn shift_down() -> bool {
+    let m = unsafe { sys::SDL_GetModState() } as u16;
+    m & ((sys::SDL_Keymod::KMOD_LSHIFT as u16) | (sys::SDL_Keymod::KMOD_RSHIFT as u16)) != 0
+}
+
 /// The BIOS byte (1..26) of the last Ctrl+letter key: `key_filter` turns that key into F24, so that no screen reads it as
 /// its letter. Readers of DOS key bytes take the byte from here.
 pub static CTRL_LETTER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+// Insert #15518 rule 3: the buttons whose press outside the retail screen window was dropped (bit b - 1), so their
+// release is dropped too and `get_mouse_state` does not show them held.
+static DROPPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Insert #15518 rule 3: a press or a wheel turn outside the retail screen window does nothing (the event is dropped,
+/// with one stderr line `outside press at X,Y`); the release of a dropped press goes too.
+unsafe fn outside_drop(ev: *mut sys::SDL_Event) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    use sys::SDL_EventType as T;
+    let t = (*ev).type_;
+    let (wid, at) = if t == T::SDL_MOUSEBUTTONDOWN as u32 || t == T::SDL_MOUSEBUTTONUP as u32 {
+        let b = (*ev).button;
+        let bit = 1u32 << (b.button as u32).saturating_sub(1).min(31);
+        if t == T::SDL_MOUSEBUTTONUP as u32 {
+            return DROPPED.fetch_and(!bit, Relaxed) & bit != 0;
+        }
+        (b.windowID, Some((b.x, b.y, bit)))
+    } else if t == T::SDL_MOUSEWHEEL as u32 {
+        ((*ev).wheel.windowID, None)
+    } else {
+        return false;
+    };
+    let win = sys::SDL_GetWindowFromID(wid);
+    if win.is_null() {
+        return false;
+    }
+    let (mut w, mut h) = (0, 0);
+    sys::SDL_GetWindowSize(win, &mut w, &mut h);
+    // A wheel turn: the event's own mouse place (SDL puts the pointer place there; a JA1_INPUT `wheel` line puts the
+    // scripted mouse there, which SDL_GetMouseState does not know: Insert #15423 part 3, window_ui_revamp_screens).
+    let (x, y) = match at {
+        Some((x, y, _)) => (x, y),
+        None => ((*ev).wheel.mouseX, (*ev).wheel.mouseY),
+    };
+    if !outside_screen_window(w as u32, h as u32, x, y) {
+        return false;
+    }
+    if let Some((_, _, bit)) = at {
+        DROPPED.fetch_or(bit, Relaxed);
+        eprintln!("outside press at {},{}", x, y);
+    } else {
+        eprintln!("outside wheel at {},{}", x, y);
+    }
+    true
+}
+
 unsafe extern "C" fn key_filter(_: *mut std::os::raw::c_void, ev: *mut sys::SDL_Event) -> std::os::raw::c_int {
+    if outside_drop(ev) {
+        return 0;
+    }
     if (*ev).type_ == sys::SDL_EventType::SDL_KEYDOWN as u32 && is_lone_modifier((*ev).key.keysym.sym) {
+        return 0;
+    }
+    if (*ev).type_ == sys::SDL_EventType::SDL_KEYDOWN as u32 && shot_key((*ev).key.keysym.sym, (*ev).key.keysym.mod_) {
+        if (*ev).key.repeat == 0 {
+            ask_shot();
+        }
+        SHOT_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
+        return 0;
+    }
+    if (*ev).type_ == sys::SDL_EventType::SDL_KEYUP as u32 && shot_key((*ev).key.keysym.sym, (*ev).key.keysym.mod_) {
+        return 0;
+    }
+    if (*ev).type_ == sys::SDL_EventType::SDL_TEXTINPUT as u32 && SHOT_TEXT.swap(false, std::sync::atomic::Ordering::Relaxed) {
         return 0;
     }
     if (*ev).type_ == sys::SDL_EventType::SDL_TEXTINPUT as u32 {
@@ -786,10 +1750,11 @@ unsafe fn hold_still(ev: *mut sys::SDL_Event) -> std::os::raw::c_int {
         if !win.is_null() {
             let (mut w, mut h) = (0, 0);
             sys::SDL_GetWindowSize(win, &mut w, &mut h);
-            let (wx, wy) = window_of(w as u32, h as u32, (hold >> 16) as i32, (hold & 0xFFFF) as i32);
-            if (m.x, m.y) != (wx, wy) {
-                sys::SDL_WarpMouseInWindow(win, wx, wy);
-                return 0;
+            if let Some((wx, wy)) = window_at(w as u32, h as u32, (hold >> 16) as i32, (hold & 0xFFFF) as i32) {
+                if (m.x, m.y) != (wx, wy) {
+                    warp_window(win, wx, wy, "hold_lock");
+                    return 0;
+                }
             }
         }
     }
@@ -873,6 +1838,29 @@ mod tests {
     }
 
     #[test]
+    fn shot_key_is_alt_p_with_no_ctrl() {
+        let (c, a, r) = (sys::SDL_Keymod::KMOD_LCTRL as u16, sys::SDL_Keymod::KMOD_LALT as u16, sys::SDL_Keymod::KMOD_RALT as u16);
+        assert!(shot_key(b'p' as i32, a));
+        assert!(shot_key(b'p' as i32, r));
+        assert!(!shot_key(b'p' as i32, 0));
+        assert!(!shot_key(b'p' as i32, c | a));
+        assert!(!shot_key(b's' as i32, a));
+    }
+
+    #[test]
+    fn shot_path_names_by_local_time_and_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("ja1_shot_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 2026-12-04 15:20:57 UTC.
+        let ns = 1_796_397_657u128 * 1_000_000_000;
+        let p = shot_path(&dir, ns, None);
+        assert_eq!(p.file_name().unwrap(), "ja1_2026-12-04_15-20-57.png");
+        std::fs::write(&p, b"x").unwrap();
+        assert_eq!(shot_path(&dir, ns, None).file_name().unwrap(), "ja1_2026-12-04_15-20-57_2.png");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn ctrl_bracket_is_escape() {
         let (c, a) = (sys::SDL_Keymod::KMOD_LCTRL as u16, sys::SDL_Keymod::KMOD_LALT as u16);
         assert!(ctrl_bracket(b'[' as i32, c));
@@ -904,6 +1892,42 @@ mod tests {
         assert_eq!(pixel_of(640, 400, 10, 400), (5, 200));
     }
 
+    /// Insert #15518 rules 2 + 3: with the card frame on, a game pixel maps to the window rect at the UI scale and back
+    /// (window pixel -> frame pixel -> window pixel), and every window pixel outside the rect has no game pixel.
+    /// Runs on its own thread: the stone and the card are thread-local.
+    #[test]
+    fn screen_window_round_trip() {
+        std::thread::spawn(|| {
+            set_stone(vec![0; 3 * (ja1front::panel::STONE_W * ja1front::panel::STONE_H) as usize]);
+            set_screen_card(vec![0; 3 * ((SW + 6) * (SH + 6)) as usize]);
+            for (w, h) in [(1280u32, 720u32), (1920, 1080), (2560, 1440), (3840, 2160)] {
+                let (fx, fy, fw, _) = frame_rect(w, h, SW, SH);
+                assert_eq!(Some((fx, fy, fw, fw * SH / SW)),
+                           ja1front::uirevamp::screen_window_rect(w, h, SW, SH, None), "{w}x{h}");
+                let s = (fw / SW) as i32;
+                for (gx, gy) in [(0, 0), (319, 199), (160, 100), (17, 183)] {
+                    let (wx, wy) = window_of(w, h, gx, gy);
+                    assert_eq!((wx, wy), (fx + s * gx + s / 2, fy + s * gy + s / 2), "{w}x{h} ({gx}, {gy})");
+                    assert_eq!(pixel_of(w, h, wx, wy), (gx, gy));
+                    // Every window pixel of the game pixel's block maps back to it, and the block's middle again.
+                    for (dx, dy) in [(0, 0), (s - 1, s - 1)] {
+                        let (px, py) = pixel_of(w, h, fx + s * gx + dx, fy + s * gy + dy);
+                        assert_eq!(window_of(w, h, px, py), (wx, wy));
+                    }
+                }
+                // Outside: the card frame, the stone, the window corners = no game pixel.
+                for (x, y) in [(fx - 1, fy), (fx, fy - 1), (fx + fw as i32, fy + 10), (5, 5), (w as i32 - 1, h as i32 - 1)] {
+                    assert_eq!(pixel_of(w, h, x, y), (-1, -1), "{w}x{h} ({x}, {y})");
+                }
+            }
+            // A film keeps the integer-scale fill (no window, the edge pixels clamp as before).
+            set_film(true);
+            assert_eq!(frame_rect(1920, 1080, SW, SH), (160, 40, 1600, 1000));
+            assert_eq!(pixel_of(1920, 1080, 10, 500), (0, 92));
+            set_film(false);
+        }).join().unwrap();
+    }
+
     #[test]
     fn wm_release_size_settles() {
         // Insert 11524: the openbox drag with no hint gives 1040x410; the rule ends at 826x516 and stays there.
@@ -928,6 +1952,41 @@ mod tests {
                 assert_eq!(pixel_of(w, h, wx, wy), (x, y), "{}x{}", w, h);
             }
         }
+    }
+
+    #[test]
+    fn wide_limit_and_warp_keep_the_pointer() {
+        // Insert #15513 part 1: on the ui_revamp canvas a band pixel or a map pixel outside the 1.13b view has no limit and no warp target (no window
+        // centre); a 1.13b pixel under a limit goes to the canvas place of the limit's edge, and maps back to it.
+        let lim: Limit = (40, 20, 200, 150);
+        for win in [(1280u32, 720u32), (1920, 1080), (2560, 1440), (3840, 2160)] {
+            let wd = ja1front::uirevamp::Wide::of(win, None, (22, 19)).expect("the canvas fits");
+            WIDE.with(|c| c.set(Some(wd)));
+            let (w, h) = win;
+            let (mut band, mut moved) = (0, 0);
+            for y in (0..h as i32).step_by(7) {
+                for x in (0..w as i32).step_by(7) {
+                    let p = pixel_of(w, h, x, y);
+                    if p.0 < 0 {
+                        // Plan D part 4 (a): a map point outside the 1.13b view has no frame pixel (`game_pixel` gives it).
+                        band += 1;
+                        assert_eq!(limit_warp(w, h, x, y, lim), None, "{:?} band {} {}", win, x, y);
+                        assert_eq!(limited_pixel(w, h, x, y), p);
+                        continue;
+                    }
+                    if let Some((wx, wy)) = limit_warp(w, h, x, y, lim) {
+                        moved += 1;
+                        assert_eq!(pixel_of(w, h, wx, wy), clamp(lim, p.0, p.1), "{:?} {} {}", win, x, y);
+                    }
+                }
+            }
+            assert!(band > 0 && moved > 0, "{:?} band {} moved {}", win, band, moved);
+            assert_eq!(window_at(w, h, -1, -1), None);
+            WIDE.with(|c| c.set(None));
+        }
+        // Mod off: the 1.13b limit as before (a pixel off the limit goes to its edge).
+        let (wx, wy) = limit_warp(640, 400, 2, 2, lim).expect("1.13b warp");
+        assert_eq!(pixel_of(640, 400, wx, wy), (40, 20));
     }
 
     #[test]
@@ -969,7 +2028,7 @@ pub(crate) mod dos_draw_tests {
         cv.copy(&tex, None, None).expect("copy");
         let (w, h) = cv.window().size();
         let (mut mx, mut my) = (0, 0);
-        unsafe { sys::SDL_GetMouseState(&mut mx, &mut my) };
+        unsafe { get_mouse_state(&mut mx, &mut my) };
         assert_eq!(pixel_of(w, h, mx, my), (100, 50), "mouse place");
         // Game pixels 99..101 x 49..51 are red, 102 is not.
         assert_eq!(at(&cv, 99 * 2, 49 * 2), (255, 0, 0));
@@ -987,6 +2046,364 @@ pub(crate) mod dos_draw_tests {
         DOS_CAPTURED.with(|c| c.set(false));
         DOS_PTRS.with(|p| p.borrow_mut().clear());
         DOS_TEST.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Insert #15423 part 2: the `JA1_INPUT` lines (ja1front::testinput) and the mouse they set.
+struct Inj {
+    lines: Vec<ja1front::testinput::Line>,
+    next: usize,
+    /// window pixel and SDL button bits of the scripted mouse
+    x: i32,
+    y: i32,
+    bits: u32,
+    /// the frame at which the key mods of the last key line go back to the held ones
+    mods_off: Option<u64>,
+    /// SDL mod bits of the mod keys that a `kdown` line holds (a `kup` line lets go)
+    held: u16,
+}
+
+static INJ: std::sync::Mutex<Option<Inj>> = std::sync::Mutex::new(None);
+
+/// True when `JA1_INPUT` drives the window.
+pub fn input_on() -> bool {
+    INJ.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// The window opens: with `JA1_INPUT=PATH` its lines drive the window, frame by frame of the test clock.
+pub fn input_start() {
+    let path = std::env::var("JA1_INPUT").ok();
+    if path.is_some() && !ja1front::dostime::test_clock() {
+        eprintln!("JA1_INPUT needs JA1_TEST_CLOCK=1");
+        std::process::exit(2);
+    }
+    if ja1front::dostime::test_clock() {
+        ja1front::dostime::set_pause_hook(test_tick);
+    }
+    let Some(path) = path else { return };
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        eprintln!("JA1_INPUT {}: {}", path, e);
+        std::process::exit(2)
+    });
+    let lines = ja1front::testinput::parse(&text).unwrap_or_else(|e| {
+        eprintln!("{}", e);
+        std::process::exit(2)
+    });
+    eprintln!("input lines {} from {}", lines.len(), path);
+    *INJ.lock().unwrap_or_else(|e| e.into_inner()) = Some(Inj { lines, next: 0, x: 0, y: 0, bits: 0, mods_off: None, held: 0 });
+}
+
+/// The test clock's audio device (main.rs `virtual_audio_tick`; None = the window has a real one or none).
+pub static AUDIO_TICK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// After each game wait on the test clock: the audio device's buffers that are due, then the input lines.
+fn test_tick() {
+    if let Some(f) = AUDIO_TICK.get() {
+        f();
+    }
+    input_tick();
+}
+
+/// The mouse as the game reads it: `SDL_GetMouseState`, or the scripted mouse under `JA1_INPUT`.
+pub unsafe fn get_mouse_state(x: *mut i32, y: *mut i32) -> u32 {
+    if let Some(i) = INJ.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if !x.is_null() {
+            *x = i.x;
+        }
+        if !y.is_null() {
+            *y = i.y;
+        }
+        return i.bits;
+    }
+    // Insert #15518 rule 3: a button pressed outside the retail screen window is not held for the game.
+    sys::SDL_GetMouseState(x, y) & !DROPPED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The mouse now (window pixel x y, SDL button bits): the place of `sdl2::mouse::MouseState` in game code.
+#[derive(Clone, Copy, Debug)]
+pub struct MouseNow {
+    x: i32,
+    y: i32,
+    bits: u32,
+}
+
+impl MouseNow {
+    pub fn x(&self) -> i32 {
+        self.x
+    }
+    pub fn y(&self) -> i32 {
+        self.y
+    }
+    pub fn left(&self) -> bool {
+        self.bits & 1 != 0
+    }
+    pub fn middle(&self) -> bool {
+        self.bits & 2 != 0
+    }
+    pub fn right(&self) -> bool {
+        self.bits & 4 != 0
+    }
+    pub fn to_sdl_state(&self) -> u32 {
+        self.bits
+    }
+}
+
+pub fn mouse_now() -> MouseNow {
+    let (mut x, mut y) = (0, 0);
+    let bits = unsafe { get_mouse_state(&mut x, &mut y) };
+    MouseNow { x, y, bits }
+}
+
+/// The game window for scripted events: the one that shows the game picture.
+unsafe fn input_window() -> *mut sys::SDL_Window {
+    if let Some((_, win, _, _)) = SHOWN.with(|s| s.get()) {
+        return win;
+    }
+    for id in 1..8 {
+        let w = sys::SDL_GetWindowFromID(id);
+        if !w.is_null() {
+            return w;
+        }
+    }
+    std::ptr::null_mut()
+}
+
+/// A scripted line button (1 left, 2 right, 4 middle) as an SDL button number.
+fn sdl_button(b: u8) -> u8 {
+    match b {
+        2 => 3,
+        4 => 2,
+        _ => 1,
+    }
+}
+
+/// A `wgrab` line waits here (path, frame of the line) for the next present.
+static WIN_GRAB: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex::new(None);
+/// A `slide T` input line not yet taken by the tactical loop (the JA1_SLIDE_TEST check aid with tile T).
+static SLIDE_TEST: std::sync::Mutex<Option<i32>> = std::sync::Mutex::new(None);
+
+/// The tile of a pending `slide T` input line (taken once).
+pub fn take_slide_test() -> Option<i32> {
+    SLIDE_TEST.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+impl Frame {
+    /// `wgrab`: the window's picture as it is about to show, as an RGB PNG.
+    fn win_grab(&self, path: &str, frame: u64) {
+        let (w, h) = self.cv.output_size().unwrap_or((0, 0));
+        let px = match self.cv.read_pixels(None, sdl2::pixels::PixelFormatEnum::RGB24) {
+            Ok(p) => p,
+            Err(e) => return eprintln!("input wgrab {}: {}", path, e),
+        };
+        let write = || -> std::io::Result<()> {
+            let f = std::io::BufWriter::new(std::fs::File::create(path)?);
+            let mut enc = png::Encoder::new(f, w, h);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header().map_err(std::io::Error::other)?.write_image_data(&px).map_err(std::io::Error::other)
+        };
+        match write() {
+            Ok(()) => eprintln!("input wgrab {} {}x{} at frame {} (line frame {})", path, w, h,
+                ja1front::testinput::frame_of(ja1front::dostime::test_ms()), frame),
+            Err(e) => eprintln!("input wgrab {}: {}", path, e),
+        }
+    }
+}
+
+/// After each game wait under the test clock: the lines due at this frame go into SDL's event queue.
+fn input_tick() {
+    let frame = ja1front::testinput::frame_of(ja1front::dostime::test_ms());
+    let mut todo = vec![];
+    {
+        let mut g = INJ.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(i) = g.as_mut() else { return };
+        if i.mods_off.is_some_and(|f| frame >= f) {
+            i.mods_off = None;
+            unsafe { sys::SDL_SetModState(std::mem::transmute::<u32, sys::SDL_Keymod>(i.held as u32)) };
+        }
+        let end = ja1front::testinput::due(&i.lines, i.next, frame);
+        todo.extend(i.lines[i.next..end].iter().cloned());
+        i.next = end;
+    }
+    for l in todo {
+        unsafe { input_act(frame, &l.act) };
+    }
+}
+
+/// The SDL mod bits that `kdown` lines hold now.
+fn held() -> u16 {
+    INJ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |i| i.held)
+}
+
+unsafe fn push(mut ev: sys::SDL_Event) {
+    sys::SDL_PushEvent(&mut ev);
+}
+
+unsafe fn input_act(frame: u64, act: &ja1front::testinput::Act) {
+    use ja1front::testinput::Act;
+    use sys::SDL_EventType as T;
+    let win = input_window();
+    let wid = if win.is_null() { 0 } else { sys::SDL_GetWindowID(win) };
+    let (mut w, mut h) = (0, 0);
+    if !win.is_null() {
+        sys::SDL_GetWindowSize(win, &mut w, &mut h);
+    }
+    let ts = sys::SDL_GetTicks();
+    // Insert #15513 part 1: `wmove` gives a window pixel (`gx` = -1 - window x), so a test reaches the ui_revamp band.
+    let mut mouse_to = |gx: i32, gy: i32| -> (i32, i32, u32) {
+        let here = INJ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or((0, 0), |i| (i.x, i.y));
+        let (wx, wy) = if gx == ja1front::testinput::HERE {
+            here
+        } else if gx < 0 {
+            (-1 - gx, gy)
+        } else {
+            window_of(w as u32, h as u32, gx, gy)
+        };
+        let mut g = INJ.lock().unwrap_or_else(|e| e.into_inner());
+        let i = g.as_mut().unwrap();
+        let (dx, dy) = (wx - i.x, wy - i.y);
+        (i.x, i.y) = (wx, wy);
+        let bits = i.bits;
+        drop(g);
+        if (dx, dy) != (0, 0) {
+            let mut ev: sys::SDL_Event = std::mem::zeroed();
+            ev.motion = sys::SDL_MouseMotionEvent { type_: T::SDL_MOUSEMOTION as u32, timestamp: ts, windowID: wid, which: 0,
+                state: bits, x: wx, y: wy, xrel: dx, yrel: dy };
+            push(ev);
+        }
+        (wx, wy, bits)
+    };
+    match act {
+        Act::Move(gx, gy) => {
+            mouse_to(*gx, *gy);
+        }
+        Act::WinMove(wx, wy) => {
+            mouse_to(-1 - *wx, *wy);
+        }
+        Act::MapMove(vx, vy) => {
+            let p = ja1front::uirevamp::GamePx::Map(*vx, *vy);
+            let (wx, wy) = window_of_px(w as u32, h as u32, p).unwrap_or((0, 0));
+            mouse_to(-1 - wx, wy);
+        }
+        Act::Down(gx, gy, b) | Act::Up(gx, gy, b) => {
+            let down = matches!(act, Act::Down(..));
+            let (wx, wy, _) = mouse_to(*gx, *gy);
+            let sb = sdl_button(*b);
+            {
+                let mut g = INJ.lock().unwrap_or_else(|e| e.into_inner());
+                let i = g.as_mut().unwrap();
+                let bit = 1u32 << (sb - 1);
+                i.bits = if down { i.bits | bit } else { i.bits & !bit };
+            }
+            let mut ev: sys::SDL_Event = std::mem::zeroed();
+            ev.button = sys::SDL_MouseButtonEvent {
+                type_: if down { T::SDL_MOUSEBUTTONDOWN } else { T::SDL_MOUSEBUTTONUP } as u32, timestamp: ts,
+                windowID: wid, which: 0, button: sb, state: down as u8, clicks: 1, padding1: 0, x: wx, y: wy };
+            push(ev);
+        }
+        Act::Wheel(n, mods) => {
+            if *mods != 0 {
+                let mut m = 0u16;
+                for (bit, k) in [(1, sys::SDL_Keymod::KMOD_LSHIFT), (2, sys::SDL_Keymod::KMOD_LCTRL), (4, sys::SDL_Keymod::KMOD_LALT)] {
+                    if mods & bit != 0 {
+                        m |= k as u16;
+                    }
+                }
+                sys::SDL_SetModState(std::mem::transmute::<u32, sys::SDL_Keymod>((m | held()) as u32));
+                INJ.lock().unwrap_or_else(|e| e.into_inner()).as_mut().unwrap().mods_off = Some(frame + 2);
+            }
+            let (mx, my) = INJ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or((0, 0), |i| (i.x, i.y));
+            let mut ev: sys::SDL_Event = std::mem::zeroed();
+            ev.wheel.mouseX = mx;
+            ev.wheel.mouseY = my;
+            ev.wheel.type_ = T::SDL_MOUSEWHEEL as u32;
+            ev.wheel.timestamp = ts;
+            ev.wheel.windowID = wid;
+            ev.wheel.y = *n;
+            ev.wheel.preciseY = *n as f32;
+            push(ev);
+        }
+        Act::Key(name, mods) => {
+            let cname = std::ffi::CString::new(name.as_str()).unwrap_or_default();
+            let sym = sys::SDL_GetKeyFromName(cname.as_ptr());
+            if sym == 0 {
+                eprintln!("JA1_INPUT: no key {:?}", name);
+                std::process::exit(2);
+            }
+            let mut m = 0u16;
+            for (bit, k) in [(1, sys::SDL_Keymod::KMOD_LSHIFT), (2, sys::SDL_Keymod::KMOD_LCTRL), (4, sys::SDL_Keymod::KMOD_LALT)] {
+                if mods & bit != 0 {
+                    m |= k as u16;
+                }
+            }
+            let m = m | held();
+            sys::SDL_SetModState(std::mem::transmute::<u32, sys::SDL_Keymod>(m as u32));
+            INJ.lock().unwrap_or_else(|e| e.into_inner()).as_mut().unwrap().mods_off = Some(frame + 2);
+            let keysym = sys::SDL_Keysym { scancode: sys::SDL_GetScancodeFromKey(sym), sym, mod_: m, unused: 0 };
+            for (t, st) in [(T::SDL_KEYDOWN, 1u8), (T::SDL_KEYUP, 0u8)] {
+                let mut ev: sys::SDL_Event = std::mem::zeroed();
+                ev.key = sys::SDL_KeyboardEvent { type_: t as u32, timestamp: ts, windowID: wid, state: st, repeat: 0,
+                    padding2: 0, padding3: 0, keysym };
+                push(ev);
+                if st == 1 && sys::SDL_IsTextInputActive() == sys::SDL_bool::SDL_TRUE && name.chars().count() == 1 && mods & 6 == 0 {
+                    let c = name.chars().next().unwrap();
+                    let c = if mods & 1 != 0 { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() };
+                    let mut te: sys::SDL_Event = std::mem::zeroed();
+                    te.text.type_ = T::SDL_TEXTINPUT as u32;
+                    te.text.timestamp = ts;
+                    te.text.windowID = wid;
+                    te.text.text[0] = c as u8 as std::os::raw::c_char;
+                    push(te);
+                }
+            }
+        }
+        Act::KeyDown(name) | Act::KeyUp(name) => {
+            let down = matches!(act, Act::KeyDown(_));
+            let (sdl_name, bit) = match name.as_str() {
+                "ctrl" => ("Left Ctrl", sys::SDL_Keymod::KMOD_LCTRL as u16),
+                "shift" => ("Left Shift", sys::SDL_Keymod::KMOD_LSHIFT as u16),
+                "alt" => ("Left Alt", sys::SDL_Keymod::KMOD_LALT as u16),
+                n => (n, 0),
+            };
+            let cname = std::ffi::CString::new(sdl_name).unwrap_or_default();
+            let sym = sys::SDL_GetKeyFromName(cname.as_ptr());
+            if sym == 0 {
+                eprintln!("JA1_INPUT: no key {:?}", name);
+                std::process::exit(2);
+            }
+            let m = {
+                let mut g = INJ.lock().unwrap_or_else(|e| e.into_inner());
+                let i = g.as_mut().unwrap();
+                i.held = if down { i.held | bit } else { i.held & !bit };
+                i.held
+            };
+            sys::SDL_SetModState(std::mem::transmute::<u32, sys::SDL_Keymod>(m as u32));
+            let keysym = sys::SDL_Keysym { scancode: sys::SDL_GetScancodeFromKey(sym), sym, mod_: m, unused: 0 };
+            let mut ev: sys::SDL_Event = std::mem::zeroed();
+            ev.key = sys::SDL_KeyboardEvent { type_: if down { T::SDL_KEYDOWN } else { T::SDL_KEYUP } as u32, timestamp: ts,
+                windowID: wid, state: down as u8, repeat: 0, padding2: 0, padding3: 0, keysym };
+            push(ev);
+            eprintln!("input {} {} at frame {}", if down { "kdown" } else { "kup" }, name, frame);
+        }
+        Act::Grab(name) => crate::grab_last(name),
+        Act::WinSize(ww, wh) => {
+            sys::SDL_SetWindowSize(input_window(), *ww as i32, *wh as i32);
+            eprintln!("input wsize {} {} at frame {}", ww, wh, frame);
+        }
+        Act::WinGrab(name) => *WIN_GRAB.lock().unwrap_or_else(|e| e.into_inner()) = Some((name.clone(), frame)),
+        Act::Where => {
+            let (x, y) = INJ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or((0, 0), |i| (i.x, i.y));
+            let (gx, gy) = pixel_of(w as u32, h as u32, x, y);
+            eprintln!("input where at frame {}: window {} {} game {} {}", frame, x, y, gx, gy);
+        }
+        Act::Slide(t) => {
+            *SLIDE_TEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(*t);
+            eprintln!("input slide {} at frame {}", t, frame);
+        }
+        Act::Quit => {
+            eprintln!("input quit at frame {}", frame);
+            std::process::exit(0);
+        }
     }
 }
 
@@ -1013,7 +2430,7 @@ mod input_line_tests {
     #[test]
     fn the_record_clock_runs_forward() {
         let a = super::record_ms();
-        std::thread::sleep(std::time::Duration::from_millis(15));
+        ja1front::dostime::pause(std::time::Duration::from_millis(15));
         assert!(super::record_ms() >= a + 10);
     }
 }

@@ -36,6 +36,8 @@ pub struct PlayHost {
     pub banner: Option<Banner>,
     /// The latest "… hears a … noise …" line (host op 213 hears_msg, ai.md Hearing a noise).
     pub noise_msg: Option<String>,
+    /// #109 Insert #15515 part 12 noise_msgs (JA1_NOISE_MSGS at PlayHost::new): 0 = box, 1 = view line, 2 = log only.
+    pub noise_mode: u8,
     /// NPC quotes spoken since the last script log (category, quote): `speech CAT Q TEXT` lines.
     pub npc_said: Vec<(u8, i32)>,
     /// Host ops 302 guide_say / 317 brenda_say since the window or the script last showed them (op, arguments):
@@ -67,7 +69,7 @@ pub struct PlayHost {
     pub marker_clear: bool,
     /// The window: when the first message box in the inventory screen ended (ShowMessage? 0x27CCA Unlock? frees the
     /// round lock that the screen's Lock?(0) took, so 1.13b time runs from there; #70 row 73).
-    pub inv_box_end: Option<std::time::Instant>,
+    pub inv_box_end: Option<crate::dostime::Instant>,
     /// CursorModeSet? 0x1C438 came with host op 185 click_panel (slot, mode) of TacticalClick, SoldierDies and
     /// StoryFind: Play sets the cursor mode and runs MoveCursorState on that slot after the call.
     pub click_panel: Option<(i32, i32)>,
@@ -132,6 +134,12 @@ pub struct PlayHost {
     /// of the pass reads the old view (on screen tests, blast volume). The window shows each merc balloon at op 54 /
     /// op 202 inside the pass (not in the story scene, which has `scene_win`).
     pub balloon_win: Option<Box<dyn FnMut()>>,
+    /// The window's door films at op 210 inside the pass (PlayDoorFx 0x3B03C plays them inside the move; #14168).
+    /// None: the films wait in `door_films` for the end of the pass (script mode logs them there).
+    pub film_win: Option<Box<dyn FnMut()>>,
+    /// The window's op 71 popups inside the pass (LoadPopups? 0x288DC shows them inside the call; #14168). None: they
+    /// wait in `popups` for the end of the pass.
+    pub popup_win: Option<Box<dyn FnMut()>>,
     /// The timer ticks of the balloons that `balloon_win` showed in this pass: (release wait, locked wait). The
     /// library's Timer tick of these ticks runs inside the pass (`timer_in_pass`), as the original's timer runs in
     /// the wait; the window runs the front-end's timers of them after the pass (no session may run inside a pass).
@@ -144,6 +152,8 @@ pub struct PlayHost {
     pub scene_closed: bool,
     /// The last op 345 question: text, profile, nickname (JA1_DISARM_PNG).
     pub disarm_last: Option<(Vec<u8>, u8, Vec<u8>)>,
+    /// #86 action_chance: the raw disarm chance shown on the last op 345 kind 0 box (None = no label).
+    pub disarm_chance: Option<i32>,
     /// Op 292 corpse_ask (strategic.md "Corpse export"): the script's answers (`corpse Y|N` lines), used first.
     pub corpse_answers: std::collections::VecDeque<bool>,
     /// The window's question for op 292 (cost, can_pay → answer); None and no script answer: no.
@@ -205,10 +215,16 @@ pub struct PlayHost {
     /// panel.md "The mouse pointer": the window's pointer shape set by the morning (201 at op 301 and op 278, 0 at
     /// op 226 with 0 in the Not enough funds dialog and at op 287 xp_end).
     pub pointer: Option<Box<dyn FnMut(i32)>>,
+    /// DayEndScreen? 0x65C16: ShowMouse? 0x673AC after DayReplay, before the verdict and the OK waits (Insert #14673 bug 2:
+    /// the tactical map hid the window pointer and nothing showed it again). The shape stays.
+    pub show_mouse: Option<Box<dyn FnMut()>>,
     /// The mouse limit of the morning's host ops (mouselimit::of_op).
     pub mouse_limit: Option<Box<dyn FnMut(crate::mouselimit::Limit)>>,
     /// The mouse place of the morning's host ops (mouselimit::place_of_op).
     pub mouse_place: Option<Box<dyn FnMut(i32, i32)>>,
+    /// #107 mod event_log (Insert #15255 slice 1 (c)): the script run draws the log window after each pass, as the
+    /// window does (validate/mods_diff.py run c proves that the draw changes no game state).
+    pub log_draw: Option<Box<dyn FnMut(&World)>>,
     /// Host ops 282..287 of the morning stat changes (strategic.md "The experience count"): the op and its
     /// arguments; returns a script line (the count of op 283 and the end of op 287).
     pub xp_op: Option<Box<dyn FnMut(i32, &[i32]) -> Option<String>>>,
@@ -296,6 +312,8 @@ pub struct PlayHost {
     pub mouse_now: (i32, i32),
     /// A move of pointer::turn_mouse in this pass; see `Play::pass`.
     pub turn_warp: Option<(i32, i32)>,
+    /// Insert #15791: op 157 with P19 came in this pass (pointer::turn_refresh); see `Play::pass`.
+    pub turn_refresh: bool,
     /// Op 157 came in this pass behind a balloon of the pass: MouseRestorePos2? (NewTurn? 0x12A44, InterruptTurn? 0x13150) stands
     /// behind SelectMerc?, so the window puts the mouse back again when the balloon ends.
     pub turn_back: bool,
@@ -768,6 +786,30 @@ pub fn loss_pass(w: &mut World) -> Option<LossShow> {
     Some(LossShow::Box(t, 2000))
 }
 
+/// Mod merc_perks, Concussed (Insert #14780): the stat-loss box of the head hit that gave merc `w.loss_slot` a
+/// concussion gets "NAME has a concussion!" after its text and shows at least 2000 ms (once per concussion; the
+/// concussion rolls after the wisdom roll, so its message rides on that hit's box). Else the box is unchanged.
+pub fn concussion_box(w: &World, t: String, ms: u32) -> (String, u32) {
+    let k = w.loss_slot as usize;
+    if k >= 8 || !ja1logic::perks::concussion_new_take(k) {
+        return (t, ms);
+    }
+    match w.soldiers.get(k * 512..k * 512 + 512).and_then(concussion_text) {
+        Some(c) => (format!("{} {}", t, c), ms.max(2000)),
+        None => (t, ms),
+    }
+}
+
+/// Concussed (Insert #14780): "NAME has a concussion!" for merc record `rec`; None for a non-merc.
+pub fn concussion_text(rec: &[u8]) -> Option<String> {
+    if rec[0x17A] >= 8 {
+        return None;
+    }
+    let nick = &rec[0x16E..0x16E + 9];
+    let len = nick.iter().position(|&b| b == 0).unwrap_or(9);
+    Some(format!("{} has a concussion!", String::from_utf8_lossy(&nick[..len])))
+}
+
 /// Op 186's text (shooting.md "Merc dies"): "NAME is dead!" as op 57 merc_text; None for a non-merc.
 pub fn dead_text(rec: &[u8]) -> Option<String> {
     if rec[0x17A] >= 8 {
@@ -794,6 +836,30 @@ pub fn sees_text(rec: &[u8]) -> Vec<u8> {
     }
     t
 }
+
+/// #109 Insert #15515 part 12 noise_msgs = view: the short line of a heard noise ("EARS HEARS MOVEMENT TO THE NORTH"):
+/// the listener's nickname, the kind and the direction of `hears_text`, in capitals; no level (the line must fit the
+/// 224 px view).
+pub fn hears_short(rec: &[u8], kind: i32, dir: i32) -> String {
+    let full = hears_text(rec, 0, kind, dir);
+    let nick = &rec[0x16E..];
+    let len = nick.iter().position(|&b| b == 0).unwrap_or(nick.len());
+    let rest = full.split("FAINT ").nth(1).unwrap_or("");
+    let (k, d) = rest.split_once(" noise coming from the ").unwrap_or((rest, ""));
+    let long = format!("{} HEARS {} TO THE {}", String::from_utf8_lossy(&nick[..len]), k, d).to_uppercase();
+    if long.len() <= NOISE_LINE_CHARS {
+        return long;
+    }
+    // The long form is cut at the view's left edge (38 characters: grab of 2026-12-02): the compass short form.
+    let short = match d {
+        "north" => "N", "northeast" => "NE", "east" => "E", "southeast" => "SE", "south" => "S", "southwest" => "SW",
+        "west" => "W", "northwest" => "NW", o => o,
+    };
+    format!("{} HEARS {} ({})", String::from_utf8_lossy(&nick[..len]), k, short).to_uppercase()
+}
+
+/// The longest noise line with "TO THE <direction>" that fits the 224 px view in font 2.
+pub const NOISE_LINE_CHARS: usize = 34;
 
 /// Host op 213 hears_msg (slot, level, kind, direction): the text of MsgHearsNoise? 0x72A60, `rec` = the listener.
 pub fn hears_text(rec: &[u8], level: i32, kind: i32, dir: i32) -> String {
@@ -1147,6 +1213,7 @@ impl PlayHost {
             anims: AnimTimers::default(),
             banner: None,
             noise_msg: None,
+            noise_mode: crate::config::read::noise_msgs(std::env::var("JA1_NOISE_MSGS").ok().as_deref()),
             npc_said: Vec::new(),
             guide_said: Vec::new(),
             guide_say: None,
@@ -1207,8 +1274,10 @@ impl PlayHost {
             dayend_win: None,
             dayend_fade: None,
             pointer: None,
+            show_mouse: None,
             mouse_limit: None,
             mouse_place: None,
+            log_draw: None,
             payroll_lines: Vec::new(),
             xp_op: None,
             pay_msgs: Vec::new(),
@@ -1239,6 +1308,7 @@ impl PlayHost {
             mouse_to: None,
             mouse_now: (0, 0),
             turn_warp: None,
+            turn_refresh: false,
             turn_back: false,
             mouse_hold: false,
             weapon_due: false,
@@ -1249,11 +1319,14 @@ impl PlayHost {
             fade_held: None,
             scene_win: None,
             balloon_win: None,
+            film_win: None,
+            popup_win: None,
             balloon_owed: (0, 0),
             balloon_shown: false,
             story_scene: false,
             scene_closed: false,
             disarm_last: None,
+            disarm_chance: None,
             corpse_answers: Default::default(),
             corpse_win: None,
             corpse_last: None,
@@ -1306,7 +1379,12 @@ unsafe extern "C" fn cb_random(ctx: *mut c_void, n: i32) -> i32 {
     if host.rng_log {
         eprintln!("rng {:08x} {}", host.rng.seed, n);
     }
-    host.rng.random(n)
+    let r = host.rng.random(n);
+    // #107 event_log RANDOM (Insert #15332 part 1: an `ev` line): the draw and its result (read only).
+    if crate::events::on() {
+        crate::events::out(&format!("ev rnd {} {}", n, r));
+    }
+    r
 }
 
 /// world_load.md section 9 step 1: the host ops of the morning's "Not enough funds" dialog (strategic.md), or None
@@ -1622,6 +1700,14 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         let host = &mut *(ctx as *mut PlayHost);
         host.ev.host_op(host.world, op, args, nargs);
         host.ev.poll(host.world);
+        // #103 map desk rule 10: the DAY LOG line of natives who quit (op 261 natives_quit_msg (number, kind)).
+        if op == 261 && nargs >= 2 && !host.world.is_null() && !(*host.world).accounts.is_null() && !(*host.world).sector_state.is_null() {
+            let w = &*host.world;
+            let acc = std::slice::from_raw_parts(w.accounts as *const u8, 0xA8);
+            let st = std::slice::from_raw_parts(w.sector_state as *const u8, 60 * 9);
+            let a = std::slice::from_raw_parts(args, 2);
+            crate::daylog::quit_op(w.day, w.clock_hour as i32 * 60 + w.clock_minute as i32, a, acc, st);
+        }
     }
     // Check aid (window_held_story): the first pass with an item on the cursor plays a quote of Brenda, as StoryFind does. A natural road
     // is not practical: a held item keeps the mouse in the strip, so no walk starts, and a strip press does not act in a walk.
@@ -1673,8 +1759,11 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         if matches!(op, 289 | 291 | 296 | 298) && !w.is_null() && !(*w).soldiers.is_null() && (0..8).contains(&a[0]) {
             let rec = std::slice::from_raw_parts((*w).soldiers.add(a[0] as usize * 512), 512);
             let (m, q, first) = say_args(op, a);
+            // Insert #15349: the Murderer warning has no voice, so its text box shows with Subtitles off too.
+            let murder = q == 6 && !(*w).profiles.is_null() && (0..64).contains(&m) && crate::balloon::murder_warning(
+                rec[0x179] as i32, m, &crate::balloon::profile_nick(std::slice::from_raw_parts((*w).profiles.add(m as usize * 0x5A), 10), 0)).is_some();
             let say = MercSay { k: a[0], x0: rec[0x17A] as i32 * 0x25 + 0xB, p: rec[0x179] as i32, m, q, first,
-                                sub: crate::ctlpanel::sub_byte((*w).opt_step_text) };
+                                sub: crate::ctlpanel::sub_byte((*w).opt_step_text) || murder };
             if matches!(op, 289 | 296) && !(*w).text_buf.is_null() && !(*w).profiles.is_null() && ((0..64).contains(&m) || op == 296) {
                 // 0x448A8 encodes its stack name: empty for the reasons 1..4.
                 let nick: &[u8] = if m < 0 { &[] } else { std::slice::from_raw_parts((*w).profiles.add(m as usize * 0x5A), 10) };
@@ -1772,6 +1861,9 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             crate::pointer::mouse_poll(p);
         }
         crate::pointer::mouse_save(saved);
+        if crate::pointer::turn_refresh(op) {
+            host.turn_refresh = true;
+        }
         match op {
             147 => host.mouse_hold = true,
             157 => {
@@ -1822,6 +1914,14 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         };
         if let Some((p, n)) = who.as_ref() {
             host.disarm_last = Some((text.to_vec(), *p, n.clone()));
+        }
+        // #86 action_chance (Insert #14343 slice 1): kind 0 shows the step 6 chance from the live stats (no stat
+        // changes between this ask and the roll: only RedrawChoice runs there, ai_diff disarm proves it).
+        host.disarm_chance = None;
+        if kind == 0 && who.is_some() && crate::question::action_chance_on() {
+            let c = ja1logic::ai::ja1_disarm_chance((*w).soldiers.add(slot as usize * 512));
+            host.disarm_chance = Some(c);
+            eprintln!("disarm chance {} shown {}", c, c.clamp(0, 100));
         }
         let yes = if let Some(y) = host.disarm_answers.pop_front() {
             y
@@ -1904,6 +2004,21 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         }
         let soldiers = if w.is_null() || (*w).soldiers.is_null() { &[][..] } else { std::slice::from_raw_parts((*w).soldiers, 8 * 512) };
         host.sound.op(op, a, soldiers);
+        // #14168: the window plays the door films now, with their cue sound (op 210 above), before a bark of the pass.
+        let hp = host as *mut PlayHost;
+        if op == 210 && !(*hp).door_films.is_empty() {
+            if let Some(mut f) = (*hp).film_win.take() {
+                f();
+                (*hp).film_win = Some(f);
+            }
+        }
+        // The op 71 popups show now too (story scene: after the pass, as its balloons).
+        if op == 71 && !(*hp).popups.is_empty() && !(*hp).story_scene {
+            if let Some(mut f) = (*hp).popup_win.take() {
+                f();
+                (*hp).popup_win = Some(f);
+            }
+        }
     }
     let r = (*(ctx as *mut PlayHost)).call(op);
     // Section 8 "End-of-day screen": ops 254..260, 206, 207, 37, 57 and 215 while the screen is open.
@@ -2118,6 +2233,9 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
                 let h = Ja1Host { ctx, random: cb_random, call: cb_call, host_ops: 0 };
                 let k = ja1_merc_join(w, &h, p);
                 eprintln!("profile {} joins the team in slot {}", p, k);
+                // Insert #15143 part 2c / #15151 trap 1: the new hire's start-of-day row = its counters after
+                // merc_join's random seed (strategic.md "A merc joins the team" step 7), so the seed is no gain.
+                note_join_row(&*w, k);
             }
             return 0;
         }
@@ -2163,6 +2281,27 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
                 return v;
             }
         }
+    }
+    // #98 ui_revamp DRINK / CAMO (`ja1_act_item` with no inventory screen open): op 241 rest (slot, amount, redraw) as
+    // the screen does it, op 237 inv_extra (sound, text): the screen's sound and, with Subtitles on, its text as a
+    // tactical status text (the screen's box needs the screen picture).
+    if (op == 241 || op == 237) && inv.is_null() && !args.is_null() && nargs >= 2 {
+        let host = &mut *(ctx as *mut PlayHost);
+        let a = std::slice::from_raw_parts(args, nargs as usize);
+        if op == 241 {
+            let h = Ja1Host { ctx, random: cb_random, call: cb_call, host_ops: 0 };
+            if !host.world.is_null() {
+                ja1_rest(host.world, &h, a[0], a[1], a.get(2).copied().unwrap_or(0));
+            }
+        } else {
+            let (member, text) = crate::invscreen::extra_names(a[0], a[1]);
+            let played = !member.is_empty() && host.sound.inv_extra(member);
+            if crate::iteminfo::subtitles() && !text.is_empty() {
+                host.status_msg(text.to_string());
+            }
+            eprintln!("act extra {} {}", if played { member } else { "-" }, if text.is_empty() { "-" } else { text });
+        }
+        return 0;
     }
     // Ops 55 ui_refresh (force) and 199 cursor_state (slot): Hide path marks (force; 0 for op 199) on the world of
     // the running call (select.md). Ops 195..200: the front-end's selection state (`SelectUi`).
@@ -2331,6 +2470,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         if !w.is_null() && !(*w).soldiers.is_null() && k < 8 {
             let rec = std::slice::from_raw_parts((*w).soldiers.add(k * 512), 512);
             eprintln!("death show {} quiet {}", k, quiet);
+            crate::panel::note_dead_face(k);
             if quiet == 0 {
                 let text = if host.inv.is_null() { dead_text(rec) } else { None };
                 host.morph.push((k as u8, text));
@@ -2530,7 +2670,19 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             let rec = std::slice::from_raw_parts((*w).soldiers.add(k * 512), 512);
             let t = hears_text(rec, a[1], a[2], a[3]);
             host.noise_msg = Some(t.clone());
-            host.status_msg(t);
+            // #109 Insert #15515 part 12 noise_msgs (design c15414): 0 = the 1.13b box; 1 = a short line on the view
+            // for 3 s, 2 = no screen text. The event log gets the full line each way (the box logs it as it shows).
+            match host.noise_mode {
+                0 => host.status_msg(t),
+                m => {
+                    crate::events::out(&format!("ev msg {}", t));
+                    if m == 1 {
+                        let l = hears_short(rec, a[2], a[3]);
+                        eprintln!("noise view {}", l);
+                        crate::enter::noise_line(Some(l));
+                    }
+                }
+            }
         }
     }
     if op == 217 {
@@ -2568,6 +2720,18 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
         }
         return crate::host::aim_dir(a[0], a[1], a[2], a[3]);
     }
+    // Op 124 nearest_merc (NearestMerc 0x1AAF0, ActiveFrame step 3: a nervous merc's DAY 4 "alone" quote). Before
+    // 2026-11-27 it got the generic 0 here, so the quote never came.
+    if op == 124 && !args.is_null() && nargs >= 2 {
+        let a = std::slice::from_raw_parts(args, 2);
+        let w = (*(ctx as *mut PlayHost)).world;
+        if !w.is_null() && !(*w).soldiers.is_null() && (0..8).contains(&a[0]) {
+            let sol = std::slice::from_raw_parts((*w).soldiers, 48 * 0x200);
+            let d = ja1logic::ai::nearest_merc_now(sol, a[0] as usize, a[1]) as u32;
+            (*(ctx as *mut PlayHost)).ev.nearest(a[0], d as i32);
+            return d;
+        }
+    }
     // Debug aid: JA1_ZERO_OPS=1 writes `zero op N` to stderr for each op that gets the generic answer (and a few
     // handled ops that fall through: 194, 197, 203, 213, 217, 219, 326).
     if std::env::var_os("JA1_ZERO_OPS").is_some() {
@@ -2587,6 +2751,7 @@ extern "C" {
     fn ja1_move_order(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, marker: i32, sneak: i32, byte177: i32,
                       alt: i32, squad: i32) -> i32;
     fn ja1_frame(w: *mut Ja1World, h: *const Ja1Host) -> i32;
+    fn ja1_perk_sight(w: *mut Ja1World, h: *const Ja1Host);
     fn ja1_story_find(w: *mut Ja1World, h: *const Ja1Host);
     fn ja1_merc_join(w: *mut Ja1World, h: *const Ja1Host, profile: i32) -> i32;
     fn ja1_stat_practice(w: *mut Ja1World, h: *const Ja1Host, slot: i32, stat: i32, n: i32, flag: i32);
@@ -2608,6 +2773,8 @@ extern "C" {
     fn ja1_select_merc(w: *mut Ja1World, h: *const Ja1Host, slot: i32, force: i32, quote: i32) -> i32;
     fn ja1_tick(w: *mut Ja1World, h: *const Ja1Host);
     fn ja1_end_turn(w: *mut Ja1World, h: *const Ja1Host);
+    fn ja1_move_ap(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> i32;
+    fn ja1_shot_ap(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32) -> i32;
     fn ja1_new_turn(w: *mut Ja1World, h: *const Ja1Host, focus: i32) -> i32;
     fn ja1_hide_path_marks(w: *mut Ja1World, h: *const Ja1Host, force: i32);
     fn ja1_escape_stop(w: *mut Ja1World, h: *const Ja1Host);
@@ -2629,6 +2796,11 @@ extern "C" {
     fn ja1_turn_sightings(w: *mut Ja1World, h: *const Ja1Host, both: i32);
     fn ja1_next_turn(w: *mut Ja1World, h: *const Ja1Host, mode: i32);
     fn ja1_morning(w: *mut Ja1World, h: *const Ja1Host) -> i32;
+    fn ja1_stat_changes(w: *mut Ja1World, h: *const Ja1Host);
+    fn ja1_kill(w: *mut Ja1World, h: *const Ja1Host, slot: i32, quiet: i32);
+    fn ja1_guide_advice(w: *mut Ja1World, h: *const Ja1Host);
+    fn ja1_revive_roll(w: *mut Ja1World, h: *const Ja1Host, slot: i32);
+    fn ja1_aim_refusal_rule(w: *mut Ja1World, h: *const Ja1Host, p: i32) -> i32;
     fn ja1_clock_steps() -> u64;
     fn ja1_frame_draw() -> i32;
     fn ja1_sunrise(w: *mut Ja1World, h: *const Ja1Host);
@@ -2644,6 +2816,9 @@ extern "C" {
     fn ja1_win_vars(w: *mut Ja1World, h: *const Ja1Host, out: *mut i16);
     fn ja1_performance_rating(w: *mut Ja1World, h: *const Ja1Host) -> i32;
     fn ja1_inventory_screen(w: *mut Ja1World, h: *const Ja1Host, slot: i32, redraw: i32) -> i32;
+    fn ja1_select_soldier(w: *mut Ja1World, h: *const Ja1Host, slot: i32, show: i32, quote: i32) -> i32;
+    fn ja1_rest(w: *mut Ja1World, h: *const Ja1Host, slot: i32, amount: i32, redraw: i32);
+    fn ja1_act_item(w: *mut Ja1World, h: *const Ja1Host, slot: i32, kind: i32) -> i32;
     fn ja1_guard_close(w: *mut Ja1World, h: *const Ja1Host, g: *mut crate::mapui::guard::GuardScreen);
 }
 
@@ -2753,6 +2928,33 @@ impl<'a> Session<'a> {
         let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
                                                   confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
         hv.answer(wait, a)
+    }
+
+    /// #80 mod hold_actions: the release of an open hold moved Right (`Hover::hold_right`).
+    pub fn hold_right(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256],
+                      g: crate::cursor::Hold, y: i32) -> crate::cursor::ClickOut {
+        self.bind();
+        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
+                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+        hv.hold_right(g, y)
+    }
+
+    /// #80 mod `hold_actions`: the release of a hold moved Up (Hover::hold_up).
+    pub fn hold_up(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256],
+                   g: crate::cursor::Hold, y: i32) -> crate::cursor::ClickOut {
+        self.bind();
+        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
+                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+        hv.hold_up(g, y)
+    }
+
+    /// #80 mod `hold_actions`: the Up action of a hold on T (the hint box row).
+    pub fn up_action(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256],
+                     t: i32) -> crate::cursor::UpAction {
+        self.bind();
+        let hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
+                                               confirm_move: false, fast_fire: false, drag: 0, squad: 0 };
+        hv.up_action(t)
     }
 
     /// strategic.md "The guard screen", Close: the guards set off (op 82 merc_dies runs in the library).
@@ -2896,7 +3098,19 @@ impl<'a> Session<'a> {
     pub fn frame(&mut self) -> i32 {
         // SAFETY: as in move_order.
         self.bind();
-        unsafe { ja1_frame(&mut self.cw, &self.h) }
+        let r = unsafe { ja1_frame(&mut self.cw, &self.h) };
+        self.perk_sight();
+        r
+    }
+
+    /// Insert #15215: the X10 relentless lock's own-sight answer for this frame (ai::perk_sight_refresh: one Sight
+    /// line per merc with a lock target), read by the lock mark and the dark hand boxes of the draws. Mod off: none.
+    pub fn perk_sight(&mut self) {
+        if ja1logic::perks::lock_rule_mod() {
+            self.bind();
+            // SAFETY: as in move_order.
+            unsafe { ja1_perk_sight(&mut self.cw, &self.h) };
+        }
     }
 
     /// The explosion effect records of this frame: `ja1_effect_pass` (blast.rs effect_pass, DrawProjectilePass?
@@ -2944,7 +3158,10 @@ impl<'a> Session<'a> {
         // TacticalLoop 0x10800: the stat-loss message comes first in each pass.
         unsafe { loss_flush(&mut *(self.h.ctx as *mut PlayHost), self.w) };
         match loss_pass(self.w) {
-            Some(LossShow::Box(t, ms)) => unsafe { (*(self.h.ctx as *mut PlayHost)).msg_box = Some((t, ms)) },
+            Some(LossShow::Box(t, ms)) => unsafe {
+                let (t, ms) = concussion_box(self.w, t, ms);
+                (*(self.h.ctx as *mut PlayHost)).msg_box = Some((t, ms))
+            },
             Some(LossShow::Quote) => unsafe {
                 let a = [0x1C, 0xE, 0];
                 cb_call(self.h.ctx, 202, a.as_ptr(), 3, std::ptr::null_mut(), 0);
@@ -3016,6 +3233,41 @@ impl<'a> Session<'a> {
         // SAFETY: as in move_order.
         self.bind();
         unsafe { ja1_morning(&mut self.cw, &self.h) }
+    }
+
+    /// `ja1_stat_changes` (strategic.md "Morning stat changes"), the last step of `ja1_morning`.
+    pub fn stat_changes(&mut self) {
+        // SAFETY: as in move_order.
+        self.bind();
+        unsafe { ja1_stat_changes(&mut self.cw, &self.h) }
+    }
+
+    /// `ja1_kill` (death.rs KillSoldier; quiet 1 = no animation, sound or panel calls).
+    pub fn kill(&mut self, slot: i32, quiet: i32) {
+        // SAFETY: as in move_order.
+        self.bind();
+        unsafe { ja1_kill(&mut self.cw, &self.h, slot, quiet) }
+    }
+
+    /// `ja1_guide_advice` (the guide's advice and hire offer, the last step of the strategic opening).
+    pub fn guide_advice(&mut self) {
+        // SAFETY: as in move_order.
+        self.bind();
+        unsafe { ja1_guide_advice(&mut self.cw, &self.h) }
+    }
+
+    /// `ja1_revive_roll` (library op 76, combat.md Getting up after a collapse).
+    pub fn revive_roll(&mut self, slot: i32) {
+        // SAFETY: as in move_order.
+        self.bind();
+        unsafe { ja1_revive_roll(&mut self.cw, &self.h, slot) }
+    }
+
+    /// `ja1_aim_refusal_rule`: the A.I.M. refusal reason of profile p (0 = signs), no side effect.
+    pub fn aim_refusal(&mut self, p: i32) -> i32 {
+        // SAFETY: as in move_order.
+        self.bind();
+        unsafe { ja1_aim_refusal_rule(&mut self.cw, &self.h, p) }
     }
 
     /// `ja1_day_replay` (strategic.md The day replay): the day's events again on the replay table.
@@ -3222,7 +3474,11 @@ impl<'a> Session<'a> {
                 let mode = self.w.opt_onscreen;
                 sm.hover_pass(x, y, mode, &mut self.w.soldiers, sel, on);
             }
-            None => sm.on_map(&mut Vec::new()),
+            None => {
+                let clears = crate::slotmouse::SlotMouse::use_item_clears(self.w.opt_onscreen, self.w.update.view_hold,
+                                                                         self.w.selected);
+                sm.on_map(clears, &mut Vec::new())
+            }
         }
     }
 
@@ -3276,6 +3532,37 @@ impl<'a> Session<'a> {
         true
     }
 
+    /// #92 Insert #15217 mod turn_warn: the player's mercs that can still act in this turn of a fight (0 outside a
+    /// shown turn of a fight). A merc counts when the turn start (turns.rs turn_start step 1-2) would give him a turn:
+    /// in the sector (0x182), in play (0x138), not dead and removed, hp 15 or more, turn not over (0x1B0), aiType not 2;
+    /// and his AP left (0x1A5, signed as the interrupt test reads it) pay a step or a shot: the walking cost (op 13
+    /// move_ap: the cheapest step into a neighbour tile) or ShotApCost at his last target (the cheapest aim; 0 = no
+    /// weapon in the hand).
+    ///
+    /// Insert #15649 part 2 T1: `keep` (turn_warn_reserve KEEP) takes the reserve (+0xEF, signed; the face draws the AP
+    /// number red when AP left < reserve) off the AP left first, so a merc with a red AP number never counts.
+    pub fn mercs_can_act(&mut self, keep: bool) -> usize {
+        if self.cw.combat == 0 || self.cw.screen_drawn == 0 || self.cw.turn_shown == 0 {
+            return 0;
+        }
+        self.bind();
+        let mut n = 0;
+        for k in 0..8usize {
+            let Some(r) = self.w.soldiers.get(0x200 * k..0x200 * (k + 1)) else { break };
+            if r[0x182] == 0 || r[0x138] == 0 || r[0x188] != 0 || (r[0x183] as i8) < 15 || r[0x1B0] != 0 || r[0xBA] == 2 {
+                continue;
+            }
+            let (ap, last) = (r[0x1A5] as i8 as i32, i16::from_le_bytes([r[0xD0], r[0xD1]]) as i32);
+            // SAFETY: as in move_order (both only read the world).
+            let step = unsafe { ja1_move_ap(&mut self.cw, &self.h, k as i32) } as u8 as i32;
+            let shot = unsafe { ja1_shot_ap(&mut self.cw, &self.h, k as i32, last) } & 0xFF;
+            if can_act(ap, r[0xEF] as i8 as i32, step, shot, keep) {
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// Ctrl+F (0x13BA3): with selected >= 8, NewTurn (1), then turn_shown = 1.
     pub fn force_turn(&mut self) {
         if !ctrl_f_runs(self.cw.selected) {
@@ -3285,6 +3572,20 @@ impl<'a> Session<'a> {
         // SAFETY: as in move_order.
         unsafe { ja1_new_turn(&mut self.cw, &self.h, 1) };
         self.cw.turn_shown = 1;
+    }
+
+    /// #98 ui_revamp DRINK (`kind` 0) / CAMO (1) for the selected merc (`ja1_act_item`: the inventory screen's mouth /
+    /// body click with the item from its entry). The answer: -1 no item, 0 refused for AP, 1 the click ran.
+    pub fn act_item(&mut self, kind: i32) -> i32 {
+        self.bind();
+        let slot = self.cw.selected as usize;
+        if slot >= 8 {
+            return -1;
+        }
+        // SAFETY: as in move_order; `bind` set the world and slot < 8.
+        let r = unsafe { ja1_act_item(&mut self.cw, &self.h, slot as i32, kind) };
+        eprintln!("ui act item {} merc {} answer {}", kind, slot, r);
+        r
     }
 
     /// Section 8 "Quit": Escape stops the selected merc (`ja1_escape_stop` checks selected, combat, screen_drawn).
@@ -3317,6 +3618,42 @@ impl<'a> Session<'a> {
                                                 confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
             hv.weapon();
         }
+    }
+
+    /// panel.md "Clicks on the bottom strip": 1.13b runs the strip click (0x54F3C from 0x14635) on each pass with the
+    /// mouse y in 182..198, also with no button. With no button only steps 5 and 6 can act: an empty cursor with the
+    /// flag `cursor_drop` set frees the mouse (#14183), and mode 2 takes the weapon cursor.
+    pub fn strip_hover(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState,
+                       gv_t3: &[u8; 256], x: i32, y: i32) {
+        self.bind();
+        let slot = self.cw.selected as usize;
+        if slot >= 48 {
+            return;
+        }
+        (self.cw.mouse_x, self.cw.mouse_y, self.cw.mouse_buttons) = (x, y, 0);
+        // SAFETY: as in move_order.
+        unsafe { ja1_strip_click(&mut self.cw, &self.h, slot as i32, st.mode as i32) };
+        // SAFETY: `ctx` is the session's PlayHost.
+        let host = unsafe { &mut *(self.h.ctx as *mut PlayHost) };
+        if std::mem::take(&mut host.weapon_due) {
+            let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
+                                                confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+            hv.weapon();
+        }
+    }
+
+    /// Insert #14170: the view centres on merc `k` (< 8).
+    pub fn centre(&mut self, k: u8) -> bool {
+        self.bind();
+        // SAFETY: cw is this session's world, its soldier buffer holds 48 records.
+        unsafe { crate::focus::centre_world(&mut self.cw, k as i32) }
+    }
+
+    /// #83 enemy_row: the view centres on tile `t` (a socket click).
+    pub fn centre_tile(&mut self, t: i32) -> bool {
+        self.bind();
+        // SAFETY: cw is this session's world.
+        unsafe { crate::focus::centre_tile_world(&mut self.cw, t) }
     }
 
     /// sector_start.md "Reserve AP" for merc `slot`.
@@ -3575,12 +3912,17 @@ impl<'a> Session<'a> {
             let _ = screen.draw(&mut self.cw, &self.h, sel);
             let host = &mut *(self.h.ctx as *mut PlayHost);
             host.inv = screen as *mut InvScreen as *mut InvScreen<'static>;
+            crate::invscreen::before_screen(&mut self.cw);
             let r = ja1_inventory_screen(&mut self.cw, &self.h, sel as i32, info as i32);
             (*(self.h.ctx as *mut PlayHost)).inv = std::ptr::null_mut();
-            crate::invscreen::after_screen(&mut self.cw, &self.h, who);
+            // 0x54E32 puts the view mode back before the reserve (1.13b 0x54E7B) and before 1.15m's select.
+            self.cw.opt_onscreen = old_opt;
+            if let Some(chosen) = crate::invscreen::after_screen(&mut self.cw, &self.h, who) {
+                // Fan fix F72: 1.15m 0x54D1C selects `chosen` (show 1, no quote) in place of the opener's reserve.
+                ja1_select_soldier(&mut self.cw, &self.h, chosen as i32, 1, 0);
+            }
             r
         };
-        self.cw.opt_onscreen = old_opt;
         r
     }
 }
@@ -3699,7 +4041,29 @@ fn pick_shows_info(info: bool, inv: Option<i32>) -> bool {
     info && inv.is_some()
 }
 
+/// The (picked, quiet) of the screen after an op 344 pick-up: `picked` = pick_shows_info (the library's info flag and
+/// the mouse limit of cursor_after); Insert #14242 mod `quiet_pickup`: `quiet` = that screen opens without the item's
+/// voice and info box. The switch changes `quiet` only, never `picked`.
+fn pick_modes(info: bool, inv: Option<i32>, switch_on: bool) -> (bool, bool) {
+    let picked = pick_shows_info(info, inv);
+    (picked, picked && switch_on)
+}
+
+/// The `quiet_pickup` switch (JA1_QUIET_PICKUP, ja1.cfg; default on).
+pub fn quiet_pickup_on() -> bool {
+    crate::config::read::quiet_pickup(std::env::var("JA1_QUIET_PICKUP").ok().as_deref())
+}
+
 /// The open order byte (+0x16D) of the 8 team slots.
+/// Insert #15143 part 2c: note soldier record `k`'s start-of-day progress row after merc_join (k < 0 = no join).
+unsafe fn note_join_row(w: &Ja1World, k: i32) {
+    if k < 0 || k >= 8 || w.soldiers.is_null() || w.stat_progress.is_null() {
+        return;
+    }
+    let r = std::slice::from_raw_parts(w.soldiers.add(k as usize * 512), 512);
+    crate::progview::note_join(r, std::slice::from_raw_parts(w.stat_progress, 8 * 0x12));
+}
+
 fn open_orders(soldiers: &[u8]) -> Vec<u8> {
     (0..8).map(|j| soldiers[j * crate::soldier::REC + 0x16D]).collect()
 }
@@ -3716,6 +4080,19 @@ pub fn can_choose(soldiers: &[u8], k: usize) -> bool {
     }
     let r = &soldiers[k * REC..(k + 1) * REC];
     r[0x182] != 0 && r[0x138] != 0 && (r[0x183] as i8) > 0 && r[0x188] == 0
+}
+
+/// Insert #14170 + #14362: the inputs of a middle click on face k (qol_keys on): select + centre (Portrait first), or
+/// with middle_click `centre` the centre alone (selected merc, cursor mode and panel stay).
+/// Insert #14733 part 1: the select is the Alt press (SelectMerc force = 1, as Alt + 1..8). A plain face press on a
+/// merc off the view only moves the view to them (SelectMerc steps 4..7, select.md) and a second press selects; the
+/// middle click must select at the first press. The face of the merc who is selected already gets the centre only.
+pub fn middle_face_inputs(k: u8, centre_only: bool, selected: u8) -> Vec<Input> {
+    if centre_only || k == selected {
+        vec![Input::Centre(k)]
+    } else {
+        vec![Input::Portrait(k, true), Input::Centre(k)]
+    }
 }
 
 /// One input of a play pass (section 8).
@@ -3736,6 +4113,10 @@ pub enum Input {
     RHold { tile: i32, shift: bool, alt: bool, y: i32 },
     /// One mouse poll while the right button is held (the hold ends when `right` is false).
     Poll { left: bool, right: bool, y: i32 },
+    /// #80 mod hold_actions: the release of a right hold moved Right (the posture with no question).
+    HoldRight { y: i32 },
+    /// #80 mod hold_actions: the hold's release moved Up (the tile's context action).
+    HoldUp { y: i32 },
     /// Key Escape: answers an open aim or confirm; else it stops the selected merc (section 8 "Quit").
     Escape,
     /// Space: the next merc (NextMerc? 0x1315C).
@@ -3774,6 +4155,15 @@ pub enum Input {
     Traverse(i32),
     /// panel.md "Clicks on the bottom strip": a left (or right) press at strip x `x` (mouse y 182..198), Ctrl held.
     Strip { x: i32, right: bool, ctrl: bool },
+    /// #98 ui_revamp action bar DRINK (0) / CAMO (1): the inventory screen's mouth / body click for the selected merc
+    /// with the canteen / kit from its entry (`ja1_act_item`), between passes as a strip press.
+    ActItem(i32),
+    /// Insert #14170 (qol_keys): after a middle click on portrait k (sent as Portrait(k) first), the view centres on
+    /// the merc.
+    Centre(u8),
+    /// #83 mod enemy_row (Insert #14253 item 4): a left click on an enemy socket; the view centres on the tile (the
+    /// enemy's tile when in sight, its last known tile when grey). Nothing else.
+    ViewTo(i32),
     /// panel.md "View modes": key 1 PgUp, 2 PgDn, 3 Insert, 4 Tab (run after the pass's other inputs).
     View(u8),
     /// panel.md "Pause (key P) and the clock": key P.
@@ -3790,11 +4180,44 @@ impl Input {
     /// An input of the mouse part of TacticalKeyHandler (0x141EC on); the rest are keys.
     fn is_mouse(&self) -> bool {
         matches!(self, Input::Click { .. } | Input::RClick { .. } | Input::Drag { .. } | Input::AllMove { .. } | Input::RHold { .. }
-            | Input::Poll { .. } | Input::Portrait(..) | Input::Face(..) | Input::Strip { .. })
+            | Input::Poll { .. } | Input::HoldRight { .. } | Input::HoldUp { .. } | Input::Portrait(..) | Input::Face(..) | Input::Strip { .. } | Input::Centre(..) | Input::ViewTo(..))
     }
 }
 
 /// cursor.md "Drag to an edge": the loop state of AllMoveTraverse? 0x1CFEC + the keys of the press and the last point.
+/// #92 Insert #15217: the warning count of Play and of the view text (enter.rs view_texts).
+fn warn_set(field: &mut usize, n: usize) {
+    *field = n;
+    crate::enter::turn_warn_text(n);
+}
+
+/// Insert #15649 part 2 T1: whether a merc with AP left `ap` and reserve `reserve` (+0xEF, signed) can still act for
+/// turn_warn: his AP pays the cheapest `step` or a `shot` (0 = no weapon). `keep` = turn_warn_reserve KEEP: the AP
+/// above the reserve must pay it. A reserve below 0 never draws the AP number red (panel.rs: red when ap < reserve),
+/// so it keeps nothing.
+pub fn can_act(ap: i32, reserve: i32, step: i32, shot: i32, keep: bool) -> bool {
+    let ap = if keep { ap - reserve.max(0) } else { ap };
+    ap >= step || (shot > 0 && ap >= shot)
+}
+
+/// Insert #15649 part 2 T2: turn_warn (on) and turn_warn_reserve (true = KEEP), live switches (the H card MODS rows
+/// flip them; the first read takes JA1_TURN_WARN / JA1_TURN_WARN_RESERVE, the file values).
+pub fn turn_warn_switches() -> (bool, bool) {
+    use crate::config::{live, read};
+    let on = live::get("turn_warn", || read::turn_warn(std::env::var("JA1_TURN_WARN").ok().as_deref()));
+    let keep = live::value("turn_warn_reserve", || {
+        !read::turn_warn_reserve(std::env::var("JA1_TURN_WARN_RESERVE").ok().as_deref()) as u8
+    }) == 0;
+    (on, keep)
+}
+
+/// #92 Insert #15217: the inputs that clear the turn warning (every order but the end-turn order itself).
+fn turn_warn_clears(i: &Input) -> bool {
+    !matches!(i, Input::EndTurn | Input::Poll { .. } | Input::HoldRight { .. } | Input::HoldUp { .. } | Input::Volume(_)
+        | Input::Version | Input::Face(_) | Input::Arrow(_) | Input::Centre(_) | Input::ViewTo(_) | Input::View(_)
+        | Input::SeesLine | Input::Pause | Input::SayAgain)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct EdgeDrag {
     pub loop_: crate::drag::Drag,
@@ -3891,6 +4314,9 @@ pub struct Play {
     pub hover_per_tick: u32,
     /// The right button is held (the window's state; a posture confirm hands it to the hold).
     pub right_held: bool,
+    /// #92 Insert #15217 mod turn_warn (JA1_TURN_WARN at Play::new) and the count of the warning on screen (0 = none):
+    /// the next end-turn order ends the turn while it is set; any other order clears it.
+    pub turn_warn: usize,
     /// A right-button look ended in this pass: Set mode (0) after it (panel.md "View modes").
     pub look_view: bool,
     /// cursor.md "Tile popups": the tile whose popup the front-end shows after the pass, and true for the key Z
@@ -3912,8 +4338,9 @@ pub struct Play {
     /// panel.md "Pause (key P) and the clock".
     pub pause: crate::pause::Pause,
     /// The mouse point on the screen (the window sets it; a script keeps (160, 100)) and the point Set mode moved
-    /// it to (the window moves the real mouse there).
-    pub mouse_px: (i32, i32),
+    /// it to (the window moves the real mouse there). Plan D part 4 (a): with ui_revamp a map pixel of the canvas
+    /// outside the 1.13b view is `GamePx::Map`; no 1.13b hit test takes it.
+    pub mouse_px: crate::uirevamp::GamePx,
     /// In a hold with the mouse off the map the frames do not show a held item (HideMouse? 0x67368).
     pub held_off: bool,
     /// The mouse left the window (the window sets it; a DOS mouse never leaves the screen, so a mouse outside the
@@ -3923,6 +4350,9 @@ pub struct Play {
     /// focused window (the window sets it before each pass); with it the edge scroll goes on while `mouse_out`. Play
     /// scripts never set it (the DOS rule above).
     pub edge_out: Option<(i32, i32)>,
+    /// Insert #15647 B1 (#98 ui_revamp): the 1.13b edge pixel of the pointer in the canvas edge band over a surface
+    /// (the strip, the slot row, the hand box give their own frame pixel to a click); None = use `mouse_px`.
+    pub edge_band: Option<(i32, i32)>,
     /// The mouse point off the map, None = on the map (the window and the script line `face` set it).
     pub slot_pt: Option<(i32, i32)>,
     /// The mouse on the merc slots: its four bytes (0x92DC8, 0x93448, 0x92E58, 0x284F16).
@@ -3932,6 +4362,8 @@ pub struct Play {
     pub face_press: bool,
     pub cont: u8,
     pub mouse_warp: Option<(i32, i32)>,
+    /// Insert #15791: the window runs the mouse step of a warp at the pointer's place, with no move (P19 op 157).
+    pub mouse_refresh: bool,
     /// cursor.md "Drag to an edge": the left press on the map in walk mode that waits for its release.
     pub drag: Option<EdgeDrag>,
     /// The cursor value the drag shows (the edge arrow 0x0A..0x0D or 0xA1); None = the value of the press.
@@ -3970,9 +4402,17 @@ impl Play {
     /// mouse point (the window's mouse; a script's mouse tile gives the middle of its overview cell), the window
     /// rectangle and the overview mouse step's colour, cost and "over". combat / tactical_on / overlay_up come from
     /// the cursor state at the draw.
+    /// The mouse place for the view sums of the view modes (`viewmode::from_world`: tile = view first pixel +
+    /// (mouse - window left/top) / tile size). Plan D part 4 (a): a map point outside the 1.13b view gives the window
+    /// left/top plus its view pixel, so the sum gives its tile; no hit test reads this place.
+    pub fn mouse_sum(&self, w: &World) -> (i32, i32) {
+        let (_, _, left, top) = crate::viewmode::world_window(w);
+        self.mouse_px.sum(left, top)
+    }
+
     pub fn ov_cursor(&self, w: &World) -> crate::overview::OvCursor {
         let (cols, rows, left, top) = crate::viewmode::world_window(w);
-        let (mut mx, mut my) = self.mouse_px;
+        let (mut mx, mut my) = self.mouse_px.frame_or_out();
         if let Some(t) = self.mouse {
             if crate::viewmode::overview_tile(mx, my) != t || mx < 48 || my < 14 {
                 (mx, my) = (48 + 4 * (t % 56) + 2, 14 + 3 * (t / 56) + 1);
@@ -4018,14 +4458,16 @@ impl Play {
             w.small_panel = self.host.select.panel_timer;
             w.strip_flag = 1;
             w.view_h = 14 * 13;
-            if self.host.select.mouse_y != self.mouse_px.1 {
-                self.mouse_px.1 = self.host.select.mouse_y;
-                self.mouse_warp = Some(self.mouse_px);
+            if let crate::uirevamp::GamePx::Frame(x, y) = self.mouse_px {
+                if self.host.select.mouse_y != y {
+                    self.mouse_px = (x, self.host.select.mouse_y).into();
+                    self.mouse_warp = Some((x, self.host.select.mouse_y));
+                }
             }
         }
         if in_view && w.panel_ends as i8 == 1 {
             w.panel_ends = 0;
-            let mut v = crate::viewmode::from_world(w, self.mouse_px);
+            let mut v = crate::viewmode::from_world(w, self.mouse_sum(w));
             v.full_view();
             crate::viewmode::to_world(&v, w);
             self.day.lines.push(format!("full view x {} y {}", w.view_x, w.view_y));
@@ -4038,7 +4480,7 @@ impl Play {
     /// panel.md "View modes": key 0 = Set mode (0) (the end of a look), 1 PgUp, 2 PgDn, 3 Insert, 4 Tab. Writes the
     /// script line `view mode M x X y Y filter F`.
     pub fn view_key(&mut self, w: &mut World, key: u8) {
-        let mut v = crate::viewmode::from_world(w, self.mouse_px);
+        let mut v = crate::viewmode::from_world(w, self.mouse_sum(w));
         match key {
             0 => v.set(0),
             1 => v.page_up(),
@@ -4051,8 +4493,8 @@ impl Play {
             Session::new(w, &mut self.host).hide_path_marks(0);
         }
         if v.mouse_moves > 0 {
-            self.mouse_px = (v.mouse_x, v.mouse_y);
-            self.mouse_warp = Some(self.mouse_px);
+            self.mouse_px = (v.mouse_x, v.mouse_y).into();
+            self.mouse_warp = Some((v.mouse_x, v.mouse_y));
             self.day.lines.push(format!("view mouse {} {}", v.mouse_x, v.mouse_y));
         }
         self.day.lines.push(format!("view mode {} x {} y {} filter {}", w.opt_onscreen, w.view_x, w.view_y, w.overview_filter));
@@ -4067,8 +4509,15 @@ impl Play {
                 key |= self.scroll.arrow_key(k);
             }
         }
-        let mut v = crate::viewmode::from_world(w, self.mouse_px);
-        let edge = if self.mouse_out { self.edge_out } else { Some(self.mouse_px) };
+        let mut v = crate::viewmode::from_world(w, self.mouse_sum(w));
+        // Plan D part 4 (a): a map point outside the 1.13b view is no screen edge.
+        let edge = if self.mouse_out { self.edge_out } else { self.edge_band.or(self.mouse_px.frame()) };
+        // #98 ui_revamp rule 7: setup row "Edge scroll" OFF (mod on only).
+        let edge = edge.filter(|_| !crate::uirevamp::edge_scroll_off());
+        // (-1, -1) is no screen edge in every mode (the 1.13b mouse stays inside 0..319 x 0..199): #98 ui_revamp
+        // (Insert #15017) gives it for the band and the stone inside the canvas (frame.rs pixel_of), the #107 log
+        // window for a pointer over the log (Insert #15787: with the mod off it scrolled the view left and up).
+        let edge = edge.filter(|&(x, y)| !no_edge_point(x, y));
         if let Some((x, y)) = edge {
             self.scroll.mouse_edge(&v, x, y);
         }
@@ -4082,7 +4531,7 @@ impl Play {
     /// panel.md "The overview click" at the overview point of tile `t`: the view goes there and the old mode comes
     /// back. Writes the script line `overview T view mode M x X y Y`.
     pub fn overview_jump(&mut self, w: &mut World, t: i32) {
-        let mut v = crate::viewmode::from_world(w, self.mouse_px);
+        let mut v = crate::viewmode::from_world(w, self.mouse_sum(w));
         let (x, y) = crate::viewmode::overview_point(t);
         let tile = v.overview_click(x, y);
         crate::viewmode::to_world(&v, w);
@@ -4090,8 +4539,8 @@ impl Play {
             Session::new(w, &mut self.host).hide_path_marks(0);
         }
         self.cursor.tile = tile;
-        self.mouse_px = (v.mouse_x, v.mouse_y);
-        self.mouse_warp = Some(self.mouse_px);
+        self.mouse_px = (v.mouse_x, v.mouse_y).into();
+        self.mouse_warp = Some((v.mouse_x, v.mouse_y));
         self.mouse = Some(tile);
         self.day.lines.push(format!("overview {} view mode {} x {} y {}", tile, w.opt_onscreen, w.view_x, w.view_y));
     }
@@ -4123,6 +4572,12 @@ impl Play {
         if x == -3 {
             m.keys.1 = y != 0;
             return Ok(format!("amap ctrl {}", y));
+        }
+        if x == -4 {
+            let acted = m.wheel(w, y > 0).map_err(|c| fail("wheel", c))?;
+            self.amap_last = Some((m.img.clone(), m.pal));
+            let sel = m.selected_merc().map(|k| k as i32).unwrap_or(-1);
+            return Ok(format!("amap wheel {} acted {} selected {}", y, acted as u8, sel));
         }
         *m.rng() = crate::host::Rng { seed: self.host.rng.seed, draws: self.host.rng.draws };
         if m.box_shown() {
@@ -4216,6 +4671,11 @@ impl Play {
                 return Ok(());
             }
             m.warp = None;
+            // #103 guard window (Insert #15093 rule 6): in the window the message shows on its status line, not as
+            // a box on the map (the desk rule 13 switch). JA1_GUARDWIN_PNG = the window picture of this script.
+            if std::env::var("JA1_GUARDWIN_PNG").is_ok() {
+                m.set_desk(true).map_err(|c| fail("map", c))?;
+            }
             self.gmap = Some(m);
             if x == -2 {
                 let m = self.gmap.as_ref().expect("gmap");
@@ -4363,7 +4823,7 @@ impl Play {
     pub fn new(seed: u32) -> Play {
         Play { host: PlayHost::new(seed), quick_restored: false, left: false, leave_held: false, passes: 0, inv_blink: 0, inv_last: None, last_box: None, last_battle: None, last_battle_dark: false, stat_shown: None, ctl: None, ctl_log: None, last_balloon: None, last_santino: false, last_door_film: None, last_anim_popup: None, last_guide: None, day: Default::default(), files: None,
                keep_frame: false, frame_world: None, aborted: None, quick: None, traversed: None, moved: false, cursor: Default::default(), hover: Default::default(),
-               key_flags: 0, key_latches: Default::default(), mouse: None, mouse_held: false, hover_per_tick: 0, right_held: false, look_view: false, popup: None, last_popup: None, debug_msgs: Vec::new(), last_pages: None, again: false, last_again: false, ov: Default::default(), ov_jump: None, pause: Default::default(), mouse_px: (160, 100), held_off: false, mouse_out: false, edge_out: None, slot_pt: None, slots: Default::default(), cont: 0x40, face_press: false, mouse_warp: None, drag: None, drag_value: None, drag_end: false, drag_tail_done: false, wait: None, shift_alt: (false, false), gv_t3: None, version: "", scroll: Default::default(), amap: None, gmap: None, amap_last: None }
+               key_flags: 0, key_latches: Default::default(), mouse: None, mouse_held: false, hover_per_tick: 0, right_held: false, turn_warn: 0, look_view: false, popup: None, last_popup: None, debug_msgs: Vec::new(), last_pages: None, again: false, last_again: false, ov: Default::default(), ov_jump: None, pause: Default::default(), mouse_px: crate::uirevamp::GamePx::Frame(160, 100), held_off: false, mouse_out: false, edge_out: None, edge_band: None, slot_pt: None, slots: Default::default(), cont: 0x40, face_press: false, mouse_warp: None, mouse_refresh: false, drag: None, drag_value: None, drag_end: false, drag_tail_done: false, wait: None, shift_alt: (false, false), gv_t3: None, version: "", scroll: Default::default(), amap: None, gmap: None, amap_last: None }
     }
 
     /// Takes gv_t3 from JA.EXE (needed by the hover step).
@@ -4394,7 +4854,7 @@ impl Play {
         // Op 344 cursor_to_soldier (a pick-up put an item on the cursor): the screen opens for that merc unless its
         // +0x188 = 1, without key I's other tests; the screen shows the merc that picked up, also when another merc
         // is selected (CursorItemToSoldier 0x54EC8 passes its soldier on).
-        let picked = pick_shows_info(std::mem::take(&mut self.host.pick_info), self.host.pick_inv);
+        let (picked, quiet) = pick_modes(std::mem::take(&mut self.host.pick_info), self.host.pick_inv, quiet_pickup_on());
         let from_pick = self.host.pick_inv.is_some();
         let who = if let Some(k) = self.host.pick_inv.take() {
             let dead = w.soldiers.get(k as usize * crate::soldier::REC + 0x188).copied() == Some(1);
@@ -4419,6 +4879,8 @@ impl Play {
         let mut screen = InvScreen::new(iso, exe, tileset, faces, table0, &mut blink, input, who);
         screen.opt_info = crate::ctlpanel::get(w, 6) != 0;
         screen.opt_sub = crate::ctlpanel::subtitles(w);
+        screen.quiet_pick = quiet;
+        screen.day_stats = w.day_stats;
         // Fan fix F66 (#70 row 90; 1.15m CursorItemToSoldier? 0x54EE9 calls cave 0x2B6A1): the pick-up's screen runs
         // with screen_drawn 0x92DCC = 1 and puts the old value back after, so a merc that an enemy interrupted in the
         // pick-up sees the pointer (changelog 1.15 jan 08, found by DarzaR). 1.13b: the byte stays (0 in the
@@ -4454,11 +4916,11 @@ impl Play {
     /// 0x54D50 and 0x54EC8 after the inventory screen: see invscreen::cursor_after.
     fn cursor_after(&mut self, w: &mut World, screen_ran: bool, picked: bool) {
         let held = w.held.first().copied().unwrap_or(0);
-        let (flag, to) = crate::invscreen::cursor_after(held, w.inv.cursor_drop, self.mouse_px.0, screen_ran, picked);
+        let (flag, to) = crate::invscreen::cursor_after(held, w.inv.cursor_drop, self.mouse_sum(w).0, screen_ran, picked);
         w.inv.cursor_drop = flag;
         if let Some(p) = to {
             self.host.mouse_to = Some(p);
-            self.mouse_px = p;
+            self.mouse_px = p.into();
         }
     }
 
@@ -4498,6 +4960,13 @@ impl Play {
         if crate::slotmouse::switch_reserves(i) {
             Session::new(w, &mut self.host).reserve_ap(k as i32);
         }
+    }
+
+    /// #80 mod hold_actions: the Up action of a hold on T (the hint box's Up row); None with no tile map.
+    pub fn up_action(&mut self, w: &mut World, t: i32) -> crate::cursor::UpAction {
+        let Some(g) = self.gv_t3.clone() else { return crate::cursor::UpAction::None };
+        let mut s = Session::new(w, &mut self.host);
+        s.up_action(&mut self.cursor, &mut self.hover, &g, t)
     }
 
     /// The window: the mouse moved, so the merc slots take one pass at once (the hover frame and the press read them).
@@ -4587,19 +5056,31 @@ impl Play {
         self.host.squad_world = w as *mut World;
         // cursor.md: overlay_up is the busy display 0x92DCE (op 72 stop_walk): no cursor and no hover during a walk.
         self.cursor.overlay_up = w.update.view_hold;
-        self.host.mouse_now = self.mouse_px;
+        // Plan D part 4 (a): a map point outside the 1.13b view has no 1.13b place (as the band): the turn mouse
+        // ops and the poll see (-1, -1), and a restore to it leaves the pointer where it is.
+        self.host.mouse_now = self.mouse_px.frame_or_out();
         // TacticalKeyHandler 0x134A0: the poll runs only with 0x92DCC set.
         if w.update.screen_drawn != 0 {
-            crate::pointer::mouse_poll(self.mouse_px);
+            crate::pointer::mouse_poll(self.mouse_px.frame_or_out());
         }
         self.pass_inner(w, inputs, ticks);
+        // #103 map desk rule 10: the DAY LOG lines of what this pass changed (mod on only).
+        crate::daylog::watch(w.day, w.clock.hour as i32 * 60 + w.clock.minute as i32, &w.sector_state, w.cur_sector, &w.soldiers);
+        crate::daylog::team_watch(w.day, w.clock.hour as i32 * 60 + w.clock.minute as i32, &w.soldiers, &w.profiles);
+        crate::daylog::probation_watch(w.day, w.clock.hour as i32 * 60 + w.clock.minute as i32, &w.accounts);
         if let Some(p) = self.host.turn_warp.take() {
-            self.mouse_px = p;
+            self.mouse_px = p.into();
             self.mouse_warp = Some(p);
+        }
+        if std::mem::take(&mut self.host.turn_refresh) {
+            self.mouse_refresh = true;
         }
         self.cursor.overlay_up = w.update.view_hold;
         self.host.squad_play = std::ptr::null_mut();
         self.host.squad_world = std::ptr::null_mut();
+        if let Some(f) = self.host.log_draw.as_mut() {
+            f(w);
+        }
     }
 
     /// TacticalKeyHandler 0x1409B..0x141A8: the Alt, Ctrl and Shift keys. Ctrl holds the hand cursor.
@@ -4650,7 +5131,7 @@ impl Play {
         self.hover.redraw_off = w.opt_onscreen;
         // select.md "Panel view (op 196)" reads the mouse pointer's y.
         self.host.select.panel = None;
-        self.host.select.mouse_y = self.mouse_px.1;
+        self.host.select.mouse_y = self.mouse_px.frame_or_out().1;
         let mut s = Session::new(w, &mut self.host);
         // world_load.md section 8 "Loop head": before the inputs (also restarts the fast timer).
         let r0 = s.loop_head();
@@ -4659,10 +5140,13 @@ impl Play {
         let mut clicked = false;
         let mut status = None;
         // Section 8 "Click": the mouse off the tile of an open confirm answers it at once.
-        if let Some(crate::cursor::ClickWait::Confirm { tile } | crate::cursor::ClickWait::Walk { tile, .. }) = self.wait {
+        // The posture confirm (right step 3.3) is the same wait: off the tile it ends as a no, then the hold's end.
+        if let Some(crate::cursor::ClickWait::Confirm { tile } | crate::cursor::ClickWait::Walk { tile, .. }
+                    | crate::cursor::ClickWait::Posture(crate::cursor::Hold { tile, .. })) = self.wait {
             if let Some(a) = crate::cursor::confirm_poll(tile, self.mouse, false, false, false) {
                 if let (Some(wt), Some(g)) = (self.wait.take(), self.gv_t3.as_deref()) {
-                    self.wait = s.answer(&mut self.cursor, &mut self.hover, g, wt, a).wait;
+                    let o = s.answer(&mut self.cursor, &mut self.hover, g, wt, a);
+                    self.wait = Self::posture_end(&mut s, &mut self.cursor, &mut self.hover, &mut self.day.lines, self.right_held, g, o).wait;
                 }
             }
         }
@@ -4672,7 +5156,16 @@ impl Play {
         // A pass that starts paused: its view keys only end the pause (they run after the other inputs).
         let was_paused = self.pause.paused;
         let mut flags_done = std::mem::take(&mut self.drag_tail_done);
+        // #92 Insert #15217: the turn warning goes with the player's turn (an enemy turn, the fight's end).
+        if self.turn_warn > 0 && (s.cw.combat == 0 || s.cw.turn_shown == 0) {
+            warn_set(&mut self.turn_warn, 0);
+        }
         for i in inputs {
+            // ... and with any other order (a walk, a shot, a merc pick); the mouse moves, view keys and sound keys
+            // are no orders.
+            if self.turn_warn > 0 && turn_warn_clears(i) {
+                warn_set(&mut self.turn_warn, 0);
+            }
             // TacticalKeyHandler runs the key flags at 0x1409B, after the key and before the mouse (0x141EC on).
             if !flags_done && self.wait.is_none() && i.is_mouse() {
                 Self::key_flags_step(&mut s, &mut self.cursor, &mut self.key_latches, self.key_flags);
@@ -4689,11 +5182,11 @@ impl Play {
                 _ => i,
             };
             // Section 8 "Click": while a wait is open, keys other than Escape do nothing.
-            if self.wait.is_some() && !matches!(*i, Input::Click { .. } | Input::RClick { .. } | Input::Drag { .. } | Input::AllMove { .. } | Input::Escape | Input::Poll { .. }) {
+            if self.wait.is_some() && !matches!(*i, Input::Click { .. } | Input::RClick { .. } | Input::Drag { .. } | Input::AllMove { .. } | Input::Escape | Input::Poll { .. } | Input::HoldRight { .. } | Input::HoldUp { .. }) {
                 continue;
             }
             // panel.md "Pause (key P) and the clock": while paused, any key or click only ends the pause.
-            if self.pause.paused && !matches!(*i, Input::Poll { .. }) {
+            if self.pause.paused && !matches!(*i, Input::Poll { .. } | Input::HoldRight { .. } | Input::HoldUp { .. }) {
                 s.pause(&mut self.pause, false);
                 continue;
             }
@@ -4868,6 +5361,24 @@ impl Play {
                     self.wait = out.wait;
                     status = out.status.or(status);
                 }
+                Input::HoldRight { y } => {
+                    self.right_held = false;
+                    let (Some(g), Some(h @ crate::cursor::ClickWait::Hold(hold))) = (self.gv_t3.as_deref(), self.wait) else { continue };
+                    let out = s.hold_right(&mut self.cursor, &mut self.hover, g, hold, y);
+                    Self::hold_line(&mut self.day.lines, &self.cursor, &out, h);
+                    self.look_view |= out.look;
+                    self.wait = out.wait;
+                    status = out.status.or(status);
+                }
+                Input::HoldUp { y } => {
+                    self.right_held = false;
+                    let (Some(g), Some(h @ crate::cursor::ClickWait::Hold(hold))) = (self.gv_t3.as_deref(), self.wait) else { continue };
+                    let out = s.hold_up(&mut self.cursor, &mut self.hover, g, hold, y);
+                    Self::hold_line(&mut self.day.lines, &self.cursor, &out, h);
+                    self.look_view |= out.look;
+                    self.wait = out.wait;
+                    status = out.status.or(status);
+                }
                 Input::Escape => {
                     if let (Some(wt), Some(g)) = (self.wait.take(), self.gv_t3.as_deref()) {
                         let out = s.answer(&mut self.cursor, &mut self.hover, g, wt, crate::cursor::Answer::Escape);
@@ -4878,7 +5389,17 @@ impl Play {
                     }
                 }
                 Input::EndTurn => {
-                    s.end_turn();
+                    // #92 Insert #15217 mod turn_warn: the first order with a merc that can still act shows the count.
+                    // Insert #15649 part 2 T2: both switches are live (the H card flips them; read at each D).
+                    let (on, keep) = turn_warn_switches();
+                    let n = if on && self.turn_warn == 0 { s.mercs_can_act(keep) } else { 0 };
+                    if n > 0 {
+                        warn_set(&mut self.turn_warn, n);
+                        self.day.lines.push(format!("turn warn {}", n));
+                    } else {
+                        warn_set(&mut self.turn_warn, 0);
+                        s.end_turn();
+                    }
                 }
                 Input::NextMerc => s.next_merc(),
                 Input::NextEnemy => s.next_enemy(),
@@ -4945,8 +5466,32 @@ impl Play {
                         self.face_press = true;
                     }
                 }
+                Input::Centre(k) => {
+                    let from = (s.cw.view_x, s.cw.view_y);
+                    if crate::slotmouse::pass_runs(s.w.update.screen_drawn) && s.centre(k) {
+                        let t = i16::from_le_bytes([s.w.soldiers[k as usize * crate::soldier::REC + 0x114],
+                                                    s.w.soldiers[k as usize * crate::soldier::REC + 0x115]]) as i32;
+                        let l = format!("centre slot {} tile {} view {} {} -> {} {}", k, t, from.0, from.1, s.cw.view_x, s.cw.view_y);
+                        eprintln!("{}", l);
+                        self.day.lines.push(l);
+                    }
+                }
+                Input::ViewTo(t) => {
+                    let from = (s.cw.view_x, s.cw.view_y);
+                    if s.centre_tile(t) {
+                        let l = format!("enemy row view tile {} view {} {} -> {} {}", t, from.0, from.1, s.cw.view_x, s.cw.view_y);
+                        eprintln!("{}", l);
+                        self.day.lines.push(l);
+                    }
+                }
                 Input::SeesLine => s.sees_key(),
                 Input::View(_) | Input::Arrow(_) => {}
+                Input::ActItem(kind) => {
+                    if !crate::slotmouse::pass_runs(s.w.update.screen_drawn) {
+                        continue;
+                    }
+                    s.act_item(kind);
+                }
                 Input::Strip { x, right, ctrl } => {
                     // 0x141EC, and 0x1462A again before StripClick 0x54F3C: the enemies' turn takes no press on the strip.
                     if !crate::slotmouse::pass_runs(s.w.update.screen_drawn) {
@@ -4996,6 +5541,19 @@ impl Play {
         if !flags_done {
             Self::key_flags_step(&mut s, &mut self.cursor, &mut self.key_latches, self.key_flags);
         }
+        // 0x14635: StripClick on each pass with the mouse in the strip; a press ran it already above.
+        let (mx, my) = self.mouse_px.frame_or_out();
+        if (182..=198).contains(&my) && !self.mouse_out && !was_paused && !self.pause.paused
+            && !inputs.iter().any(|i| matches!(i, Input::Strip { .. }))
+            && crate::slotmouse::pass_runs(s.w.update.screen_drawn) {
+            if let Some(g) = self.gv_t3.as_deref() {
+                let was = s.cw.cursor_drop;
+                s.strip_hover(&mut self.cursor, &mut self.hover, g, mx, my);
+                if was != 0 && s.cw.cursor_drop == 0 {
+                    self.day.lines.push(format!("strip free {} {}", mx, my));
+                }
+            }
+        }
         // TacticalKeyHandler 0x13490, the mouse off the map (asm 0x14308): the frame the mouse leaves the map,
         // unlight the lit portrait, forget the name, hide the path marks, clear the mouse wobble and the cursor
         // tile, and set over_map = 0. The name over the merc and the lit face frame go in this same frame.
@@ -5010,6 +5568,7 @@ impl Play {
                 s.overview_mouse(&mut self.cursor, &mut self.hover, g, &mut self.ov, t, 0, self.shift_alt.0, self.shift_alt.1, 0);
             } else {
                 let n = hover_steps(self.hover_per_tick, ticks);
+                crate::cursor::hand_clock(10 * ticks as i32);
                 for _ in 0..n {
                     s.hover(&mut self.cursor, &mut self.hover, g, t, self.shift_alt.0, self.shift_alt.1);
                 }
@@ -5132,6 +5691,12 @@ impl Play {
 
 /// The x of an office poll that is the test line `latch N`: it sets `invextra::latch` to N (y) when the polls run.
 pub const LATCH_POLL: i32 = i32::MIN;
+/// x of an office poll that is the test line `wheel N` (Insert #14709 part 3): one wheel notch on the A.I.M. screen,
+/// N = 1 down / -1 up.
+pub const WHEEL_POLL: i32 = i32::MIN + 1;
+/// x of an office poll that is the test line `profpoke ID OFF VAL` (Insert #14891 grab): profile ID's byte OFF = VAL
+/// when the polls run (y = ID * 256 + OFF, b = VAL), e.g. the level +0x44 that sets the trait rank on the A.I.M. page.
+pub const PROF_POLL: i32 = i32::MIN + 2;
 
 /// One command of a play script (section 8 "Play script").
 #[derive(Clone, Debug, PartialEq)]
@@ -5168,7 +5733,8 @@ pub enum Cmd {
     /// `map S MODE B`: a click on the day loop's island map.
     Map(i32, i32, i32),
     /// `amap X Y B`: the window's island map screen at game pixel (X, Y): B = 0 the mouse moves there, 1 a left
-    /// press and release, 2 a right press and release; `amap key C` (C = a byte: 13 Enter, 27 Escape, 69 E ...).
+    /// press and release, 2 a right press and release; `amap key C` (C = a byte: 13 Enter, 27 Escape, 69 E ...);
+    /// `amap wheel N`: one notch of the mouse wheel, N = 1 down / -1 up (x = -4, Insert #14709 part 3).
     Amap(i32, i32, i32),
     /// `gmap X Y B` / `gmap key C` / `gmap open`: the guard screen (tactical key M) as `amap` (B 0 move, 1 left,
     /// 2 right press and release); Ctrl is the `ctrl` line's state. Only while the sector is not left.
@@ -5193,6 +5759,12 @@ pub enum Cmd {
     Gas(i32, i32, i32),
     /// Test line `hp SLOT VALUE`: sets the health byte of a soldier.
     Hp(i32, i32),
+    /// Test line `poke SLOT OFFSET VALUE`: sets one byte of a soldier record (Insert #14269: a jammed gun, +0x01 = -1).
+    Poke(i32, i32, i32),
+    /// #79 merc marks key: `key B` (false, cycle the place) / `key Shift+B` (true, show / hide).
+    Marks(bool),
+    /// Key R: the 1.13b key's mark clear, then the #81 item_ping start (mod on).
+    Ping,
     /// Test line `stop SLOT`: the writes of StopAnim (S, 0) 0x196F8, the stop of a new sighting in a walk (task kept).
     Stop(i32),
     /// Test only: `tile SLOT TILE` puts a soldier on a tile (enemies are not in a day save). The tile map moves with it.
@@ -5296,13 +5868,16 @@ pub fn parse_script(text: &str) -> Result<Vec<Cmd>, String> {
             out.push(Cmd::SetupSeed(arg.parse().map_err(|_| bad())?));
             continue;
         }
-        if cmd == "hit" || cmd == "gas" {
+        if cmd == "hit" || cmd == "gas" || cmd == "poke" {
             let num = |v: Option<&str>| -> Result<i32, String> { v.ok_or_else(bad)?.parse().map_err(|_| bad()) };
             let (k, h, d) = (num(Some(arg))?, num(it.next())?, num(it.next())?);
             if it.next().is_some() {
                 return Err(bad());
             }
-            out.push(if cmd == "hit" { Cmd::Hit(k, h, d) } else { Cmd::Gas(k, h, d) });
+            if cmd == "poke" && !((0..48).contains(&k) && (0..512).contains(&h)) {
+                return Err(bad());
+            }
+            out.push(match cmd { "hit" => Cmd::Hit(k, h, d), "poke" => Cmd::Poke(k, h, d), _ => Cmd::Gas(k, h, d) });
             continue;
         }
         if cmd == "blast" || cmd == "mine" || cmd == "hp" || cmd == "tile" {
@@ -5350,6 +5925,8 @@ pub fn parse_script(text: &str) -> Result<Vec<Cmd>, String> {
                 (-3, num(it.next())?, 0)
             } else if arg == "latch" {
                 (-2, num(it.next())?.clamp(0, 3), 0)
+            } else if arg == "wheel" {
+                (-4, num(it.next())?.signum(), 0)
             } else {
                 (num(Some(arg))?, num(it.next())?, num(it.next())?)
             };
@@ -5408,6 +5985,22 @@ pub fn parse_script(text: &str) -> Result<Vec<Cmd>, String> {
             out.push(Cmd::Office(LATCH_POLL, v as i32, 0, vec![]));
             continue;
         }
+        if cmd == "wheel" {
+            let v = arg.parse::<i32>().map_err(|_| bad())?;
+            if v == 0 || it.next().is_some() {
+                return Err(bad());
+            }
+            out.push(Cmd::Office(WHEEL_POLL, v.signum(), 0, vec![]));
+            continue;
+        }
+        if cmd == "profpoke" {
+            let n: Vec<i32> = std::iter::once(arg).chain(it.by_ref()).map(|v| v.parse::<i32>().map_err(|_| bad())).collect::<Result<_, _>>()?;
+            if n.len() != 3 || !(0..77).contains(&n[0]) || !(0..crate::aim::PROFILE as i32).contains(&n[1]) || !(0..256).contains(&n[2]) {
+                return Err(bad());
+            }
+            out.push(Cmd::Office(PROF_POLL, n[0] * 256 + n[1], n[2], vec![]));
+            continue;
+        }
         if cmd == "aimdebt" {
             let p = arg.parse::<usize>().map_err(|_| bad())?;
             let n = it.next().ok_or_else(bad)?.parse::<u16>().map_err(|_| bad())?;
@@ -5420,6 +6013,7 @@ pub fn parse_script(text: &str) -> Result<Vec<Cmd>, String> {
             let keys = match it.next() {
                 None => vec![],
                 Some("Esc") => vec![0x1B],
+                Some("Enter") => vec![0x0D],
                 Some(k) if k.len() == 1 => vec![k.as_bytes()[0].to_ascii_uppercase()],
                 Some(_) => return Err(bad()),
             };
@@ -5472,6 +6066,22 @@ pub fn parse_script(text: &str) -> Result<Vec<Cmd>, String> {
             out.push(Cmd::Do(Input::RHold { tile, shift: false, alt: false, y: 100 }));
             out.push(Cmd::Do(Input::Poll { left, right: true, y }));
             out.push(Cmd::Do(Input::Poll { left: false, right: false, y }));
+            continue;
+        }
+        // `rright T`: #80 mod hold_actions: the right button held on T, moved right past the line, then released.
+        // `rup T`: #80 mod hold_actions: the right button held on T, moved up past the line, then released.
+        if cmd == "rup" {
+            let tile = arg.parse().map_err(|_| bad())?;
+            out.push(Cmd::Do(Input::RHold { tile, shift: false, alt: false, y: 100 }));
+            out.push(Cmd::Do(Input::Poll { left: false, right: true, y: 100 }));
+            out.push(Cmd::Do(Input::HoldUp { y: 100 }));
+            continue;
+        }
+        if cmd == "rright" {
+            let tile = arg.parse().map_err(|_| bad())?;
+            out.push(Cmd::Do(Input::RHold { tile, shift: false, alt: false, y: 100 }));
+            out.push(Cmd::Do(Input::Poll { left: false, right: true, y: 100 }));
+            out.push(Cmd::Do(Input::HoldRight { y: 100 }));
             continue;
         }
         if cmd == "dragto" {
@@ -5583,6 +6193,8 @@ pub fn parse_script(text: &str) -> Result<Vec<Cmd>, String> {
             // A left click on the face of slot K (0..7): SlotMouse ("cont" or choose the merc).
             // The mouse over the face of slot K (0..7; any other number: off the faces).
             "face" => Cmd::Do(Input::Face(arg.parse().map_err(|_| bad())?)),
+            // #83 enemy_row: a socket click (the view centres on tile N).
+            "viewto" => Cmd::Do(Input::ViewTo(arg.parse().map_err(|_| bad())?)),
             "portrait" => Cmd::Do(Input::Portrait(arg.parse().ok().filter(|&k: &u8| k < 8).ok_or_else(bad)?, false)),
             "rclick" => Cmd::Do(Input::RClick { tile: arg.parse().map_err(|_| bad())?, shift: false, alt: false }),
             "key" => match arg {
@@ -5608,6 +6220,9 @@ pub fn parse_script(text: &str) -> Result<Vec<Cmd>, String> {
                 "Down" => Cmd::Do(Input::Arrow(0x50)),
                 "+" | "-" | "." | "," => Cmd::Do(Input::Volume(arg.as_bytes()[0])),
                 "Ctrl+F" => Cmd::Do(Input::ForceTurn),
+                "B" | "b" => Cmd::Marks(false),
+                "R" | "r" => Cmd::Ping,
+                "Shift+B" => Cmd::Marks(true),
                 k if crate::debugkeys::parse(k).is_some() => Cmd::Do(Input::Debug(crate::debugkeys::parse(k).unwrap())),
                 k if k.len() == 1 && ("1"..="8").contains(&k) => Cmd::Do(Input::Merc(k.as_bytes()[0] - b'1', false)),
                 // Alt + 1..8: SelectMerc with force = 1 (selects a merc off the view at once).
@@ -5747,6 +6362,7 @@ pub fn run_script_part(w: &mut World, play: &mut Play, cmds: &[Cmd], inv: &mut d
                 }
                 // SPEC GAP: after an abort the morning does not run; its result shows as `-`.
                 play.day.lines.push(format!("day morning {} day {}", m.map(|m| m.to_string()).unwrap_or("-".into()), d));
+                crate::dgvoice::reroll(); // #43 dg_voices: new picks for the new day (after the morning's quotes)
                 for p in play.host.gone.clone() {
                     play.day.lines.push(format!("gone {}", p));
                 }
@@ -5902,7 +6518,7 @@ pub fn run_script_part(w: &mut World, play: &mut Play, cmds: &[Cmd], inv: &mut d
                     if Session::new(w, &mut play.host).cursor_back() {
                         play.day.lines.push("opt back".into());
                     }
-                    let restore = play.day.save_dir.as_ref().is_some_and(|d| d.join("QUICK.SAV").exists());
+                    let restore = play.day.save_dir.as_ref().is_some_and(|d| crate::iso::any_case(&d.join("QUICK.SAV")).exists());
                     let quick = w.base.get(21285).is_some_and(|&b| b != 0);
                     play.ctl = Some(crate::ctlpanel::Panel::open(w, quick, restore, w.sound_setup.sound_driver, w.sound_setup.music_driver));
                 }
@@ -5981,6 +6597,18 @@ pub fn run_script_part(w: &mut World, play: &mut Play, cmds: &[Cmd], inv: &mut d
                 }
             }
             Cmd::Hp(k, v) => w.soldiers[*k as usize * 512 + 0x183] = *v as u8,
+            Cmd::Poke(k, o, v) => w.soldiers[*k as usize * 512 + *o as usize] = *v as u8,
+            Cmd::Marks(shift) => eprintln!("{}", crate::panel::marks_key(*shift)),
+            Cmd::Ping => {
+                // TacticalKeyHandler: any key in the normal view clears the spotted and view tile marks; plain R has
+                // no arm (jump table 0x13328 entry 0x1346C = the tail 0x1409B).
+                if crate::tactkeys::clears_marks(w.opt_onscreen) {
+                    (w.update.spotted, w.update.view_tile) = (0x40, 0xC41);
+                }
+                let on = crate::cursor::ping_key(w, true);
+                crate::cursor::ping_key(w, false);
+                eprintln!("{}", if on { crate::cursor::ping_report(w) } else { "item ping off".into() });
+            }
             Cmd::Stop(k) => {
                 let b = *k as usize * 512;
                 let so = &mut w.soldiers;
@@ -6031,11 +6659,15 @@ pub fn run_script_part(w: &mut World, play: &mut Play, cmds: &[Cmd], inv: &mut d
             Cmd::Item(t, ty, c, b6) => Session::new(w, &mut play.host).put_ground(*t, *ty, *c, *b6),
             Cmd::Disarm(_) | Cmd::Corpse(_) | Cmd::Raise(_) => {}
             Cmd::Hover(t) => play.set_mouse(if *t < 0 { None } else { Some(*t) }),
-            Cmd::KeyFlags(f) => play.key_flags = *f,
+            Cmd::KeyFlags(f) => {
+                // As the window (main.rs): the held Shift / Alt also go to the hover steps.
+                play.key_flags = *f;
+                play.shift_alt = (*f & 3 != 0, *f & 8 != 0);
+            }
             Cmd::Pointer(x, y) => {
                 play.mouse_out = *x < 0;
                 if *x >= 0 {
-                    play.mouse_px = (*x, *y);
+                    play.mouse_px = (*x, *y).into();
                 }
             }
             Cmd::DragTo(t, dx, dy) => {
@@ -6196,11 +6828,13 @@ impl Play {
         // Loud deaths: one "is dead!" box each, in death order (MercDies? 0x3A4A4).
         for (_, text) in std::mem::take(&mut self.host.morph) {
             if let Some(t) = text {
+                crate::events::out(&format!("ev msg {}", t));
                 self.day.lines.push(format!("msgbox {}", t));
                 self.last_box = Some(t);
             }
         }
         if let Some((t, _)) = self.host.msg_box.take() {
+            crate::events::out(&format!("ev msg {}", t));
             self.day.lines.push(format!("msgbox {}", t));
             self.last_box = Some(t);
         }
@@ -6228,7 +6862,7 @@ pub fn popup_of(w: &World, t: i32) -> Option<crate::tilepopup::Popup> {
 }
 
 /// The script's stdout lines: `slot K tile T hp H ap A` per soldier with +0x182 != 0, `dayclock M day D` (day_minutes since
-/// 7:00, the day), then `passes P left L`.
+/// 7:00, the day), then `passes P left L`. With merc_perks: `concussed K days N` after the slot lines.
 pub fn script_report(w: &World, play: &Play) -> String {
     use crate::soldier::REC;
     let mut s = String::new();
@@ -6238,6 +6872,20 @@ pub fn script_report(w: &World, play: &Play) -> String {
             continue;
         }
         s += &format!("slot {} tile {} hp {} ap {}\n", k, soldier_tile(w, k), r[0x183] as i8, r[0x1A5] as i8);
+    }
+    // Mod merc_perks, Concussed (Insert #14780): `concussed K days N` per merc slot with a concussion today.
+    for k in 0..8 {
+        if let Some(n) = ja1logic::perks::concussion_days(w.soldiers[k * REC + 0x179], w.day) {
+            s += &format!("concussed {} days {}\n", k, n);
+        }
+    }
+    // Mod merc_perks, Lazarus (Insert #15515 part 1): `dying K ticks N` per merc slot that lies dying.
+    for k in 0..8 {
+        match ja1logic::perks::lazarus_dying(w.soldiers[k * REC + 0x179]) {
+            0 => {}
+            n if w.soldiers[k * REC + 0x188] == 0 => s += &format!("dying {} ticks {}\n", k, n),
+            _ => {}
+        }
     }
     for c in w.gas_clouds.chunks_exact(6) {
         let v = |o: usize| i16::from_le_bytes([c[o], c[o + 1]]);
@@ -6249,6 +6897,10 @@ pub fn script_report(w: &World, play: &Play) -> String {
         let c = &play.cursor;
         let label = String::from_utf8_lossy(&c.label[..c.label.iter().position(|&b| b == 0).unwrap_or(16)]).into_owned();
         s += &format!("cursor tile {} value {} mode {} ap {} over {} label {:?}\n", c.tile, c.value, c.mode, c.ap, c.over_map, label);
+        if let (true, Some((t, roll, path))) = (crate::cursor::aim_chance_on(), crate::cursor::aim_label_report()) {
+            let shown = crate::cursor::aim_label_text((roll << 8) | path).map(|x| String::from_utf8_lossy(&x.0).into_owned());
+            s += &format!("aim chance tile {} roll {} path {} shown {}\n", t, roll, path, shown.unwrap_or_default());
+        }
         s += &format!("marks shown {} spotted {} view {} phase {}\n", w.update.shown_slot, w.update.spotted,
                       w.update.view_tile, c.mark_phase);
     }
@@ -6267,6 +6919,13 @@ pub fn script_report(w: &World, play: &Play) -> String {
 }
 
 /// s16 +0x114 of soldier `slot` (its tile).
+/// Insert #15017 + #15787: the game pixel (-1, -1) is no 1.13b mouse place (its mouse stays inside the frame). With
+/// #98 ui_revamp it is the band or the stone inside the canvas (`Wide::frame_pixel` None); in every mode it is a
+/// pointer over the #107 event log. The mouse-edge scroll skips it.
+pub fn no_edge_point(x: i32, y: i32) -> bool {
+    (x, y) == (-1, -1)
+}
+
 pub fn soldier_tile(w: &World, slot: usize) -> i16 {
     let o = slot * crate::soldier::REC + 0x114;
     i16::from_le_bytes([w.soldiers[o], w.soldiers[o + 1]])
@@ -6308,6 +6967,7 @@ fn timer_ticks_in(s: &mut Session, pause: &mut crate::pause::Pause, cursor: &mut
     // lib: Some(true) = the library's Timer tick (with the animation timers), Some(false) = the animation timers
     // only, None = neither (both ran inside the pass).
     for _ in 0..n {
+        crate::enter::noise_tick();
         let (lock2_open, open) = s.round_gates();
         match lib {
             Some(true) => s.tick(),
@@ -6347,6 +7007,35 @@ pub fn walk(w: &mut World, host: &mut PlayHost, slot: i32, tile: i32, ticks: u32
 
 #[cfg(test)]
 mod tests {
+
+    /// Insert #15649 part 2 T1 (TEST PASS rows): AP 10, reserve 6, step 4 counts in Keep and Spend; AP 8, reserve 6,
+    /// step 4 counts only in Spend; reserve 0 = the same in both; a red AP number (AP < reserve) never counts in Keep.
+    #[test]
+    fn turn_warn_reserve_keeps_the_red_ap() {
+        assert!(can_act(10, 6, 4, 0, true) && can_act(10, 6, 4, 0, false));
+        assert!(!can_act(8, 6, 4, 0, true) && can_act(8, 6, 4, 0, false));
+        for (ap, step, shot) in [(0, 4, 0), (3, 4, 0), (4, 4, 0), (5, 9, 5), (5, 9, 6), (12, 4, 8)] {
+            assert_eq!(can_act(ap, 0, step, shot, true), can_act(ap, 0, step, shot, false), "{ap} {step} {shot}");
+        }
+        // The shot path: AP 10, reserve 4, no step (99), shot 6 counts in Keep; shot 7 does not.
+        assert!(can_act(10, 4, 99, 6, true) && !can_act(10, 4, 99, 7, true));
+        for ap in 0..20 {
+            for res in ap + 1..25 {
+                assert!(!can_act(ap, res, 0, 0, true) || ap - res >= 0, "red AP {ap} < {res} counts");
+            }
+        }
+        // A reserve below 0 keeps nothing (the face never shows it red).
+        assert_eq!(can_act(4, -3, 5, 0, true), can_act(4, -3, 5, 0, false));
+        assert!(crate::config::read::turn_warn_reserve(None) && !crate::config::read::turn_warn_reserve(Some("1")));
+    }
+
+    /// Insert #14362: `select` = Portrait then Centre; `centre` = Centre only (no select).
+    #[test]
+    fn middle_face_inputs_follow_the_switch() {
+        assert_eq!(middle_face_inputs(2, false, 0), vec![Input::Portrait(2, true), Input::Centre(2)]);
+        assert_eq!(middle_face_inputs(2, true, 0), vec![Input::Centre(2)]);
+        assert_eq!(middle_face_inputs(2, false, 2), vec![Input::Centre(2)], "the selected merc: centre only");
+    }
     /// Ledger row c2aea50:ja1front:18098: Space is refused with an item on the cursor in any state, and in a fight
     /// while the screen is not drawn or the view is held.
     /// Ledger row c2aea50:ja1front:17912: the tile and effect animations of a tick run only with both round locks 0.
@@ -6380,6 +7069,12 @@ mod tests {
         assert_eq!(pointer_parts(false, true), (false, false));
         assert_eq!(pointer_parts(true, false), (true, false));
         assert_eq!(pointer_parts(true, true), (false, true));
+        // Insert #15706 part 3: outside the retail screen window (-1, -1) the arrow shows, the item does not.
+        use crate::invscreen::held_on_pointer;
+        assert_eq!(pointer_parts(true, held_on_pointer(true, (-1, -1))), (true, false));
+        assert_eq!(pointer_parts(true, held_on_pointer(true, (0, 0))), (false, true));
+        assert_eq!(pointer_parts(true, held_on_pointer(true, (319, 199))), (false, true));
+        assert_eq!(pointer_parts(true, held_on_pointer(false, (100, 100))), (true, false));
     }
 
     /// Fan fix F65 (#70 row 73): the inventory time runs with round_lock2 set (1.15m cave 0x42780), so the
@@ -6405,6 +7100,27 @@ mod tests {
                 // the box's Lock? sets the blink timer to 800 again
                 assert_eq!((p.pause.blink, p.pause.blink_timer), (true, 800 - 10 * if open > 0 { open } else { 30 } as i32));
             }
+        }
+    }
+
+    /// Insert #15787: the game pixel (-1, -1) (the pointer over the #107 log window) is no screen edge, also with
+    /// the mod off; a real left edge pixel still scrolls the view (1.13b).
+    #[test]
+    fn log_pointer_is_no_screen_edge() {
+        let (exe, jag, save) = crate::world::tests::files(&[]);
+        for (px, moves) in [((-1, -1), false), ((0, 100), true)] {
+            let mut w = World::from_files(&exe, &jag, &save).unwrap();
+            let mut p = Play::new(1);
+            (w.view_x, w.view_y) = (320, 280);
+            p.mouse_px = crate::uirevamp::GamePx::Frame(px.0, px.1);
+            // this save has Alt Scroll on: the step runs with Alt held
+            p.shift_alt = (false, true);
+            for _ in 0..3 {
+                (p.scroll.hover, p.scroll.delay) = (0, 0);   // the 200 ms hover and 70 ms delay are over
+                p.scroll_pass(&mut w, &[]);
+            }
+            assert_eq!(w.view_x != 320, moves, "pixel {:?}: view x {}", px, w.view_x);
+            assert_eq!(w.view_y, 280, "pixel {:?}", px);
         }
     }
 
@@ -6803,7 +7519,7 @@ mod tests {
         w.update.round_lock2 = 0;
         p.host.select.panel = Some((0, 0));
         p.host.select.panel_timer = 3000;
-        p.host.select.mouse_y = p.mouse_px.1;
+        p.host.select.mouse_y = p.mouse_px.frame_or_out().1;
         p.hover.lit = 0x40;
         p.small_panel(&mut w, 0, false);
         assert_eq!((w.small_panel, w.strip_flag, w.view_h), (3000, 1, 14 * 13));
@@ -6844,7 +7560,7 @@ mod tests {
         let mut p = Play::new(1);
         p.left = true; // the pass body returns at once: only the poll gate runs
         crate::pointer::mouse_poll((10, 20));
-        p.mouse_px = (200, 100);
+        p.mouse_px = (200, 100).into();
         w.update.screen_drawn = 0;
         p.pass(&mut w, &[], 1);
         assert_eq!(crate::pointer::game_place(), (10, 20));
@@ -7138,6 +7854,41 @@ mod tests {
         assert_eq!(h.msg_box, Some((want, 25000)));
     }
 
+    /// #109 Insert #15515 part 12 noise_msgs: view = no box, the short line on the view (3 s of ticks, a new one
+    /// replaces it); log = no box and no line.
+    #[test]
+    fn hears_op_view_and_log_modes() {
+        let mut h = PlayHost::new(1);
+        h.log = false;
+        let mut cw: Ja1World = unsafe { std::mem::zeroed() };
+        let mut soldiers = vec![0u8; 48 * 512];
+        soldiers[2 * 512 + 0x16E..2 * 512 + 0x16E + 5].copy_from_slice(b"Ears\0");
+        cw.soldiers = soldiers.as_mut_ptr();
+        h.world = &mut cw;
+        let ctx = &mut h as *mut PlayHost as *mut c_void;
+        crate::enter::noise_line(None);
+        h.noise_mode = 1;
+        unsafe { cb_call(ctx, 213, [2, 2, 1, 3].as_ptr(), 4, std::ptr::null_mut(), 0) };
+        assert_eq!((h.msg_box.is_none(), crate::enter::noise_shown()), (true, Some("EARS HEARS MOVEMENT TO THE EAST".into())));
+        unsafe { cb_call(ctx, 213, [2, 0, 1, 1].as_ptr(), 4, std::ptr::null_mut(), 0) };
+        assert_eq!(crate::enter::noise_shown(), Some("EARS HEARS MOVEMENT TO THE NORTH".into()), "32 characters");
+        unsafe { cb_call(ctx, 213, [2, 0, 3, 2].as_ptr(), 4, std::ptr::null_mut(), 0) };
+        assert_eq!(crate::enter::noise_shown(), Some("EARS HEARS SPLASHING (NE)".into()));
+        soldiers[2 * 512 + 0x16E..2 * 512 + 0x16E + 7].copy_from_slice(b"Grunty\0");
+        unsafe { cb_call(ctx, 213, [2, 0, 1, 6].as_ptr(), 4, std::ptr::null_mut(), 0) };
+        assert_eq!(crate::enter::noise_shown(), Some("GRUNTY HEARS MOVEMENT (SW)".into()));
+        for _ in 0..crate::enter::NOISE_TICKS - 1 {
+            crate::enter::noise_tick();
+        }
+        assert!(crate::enter::noise_shown().is_some());
+        crate::enter::noise_tick();
+        assert_eq!(crate::enter::noise_shown(), None);
+        h.noise_mode = 2;
+        unsafe { cb_call(ctx, 213, [2, 2, 1, 3].as_ptr(), 4, std::ptr::null_mut(), 0) };
+        assert_eq!((h.msg_box.is_none(), crate::enter::noise_shown()), (true, None));
+        assert_eq!(h.noise_msg.as_deref(), Some("Grunty hears a  LOUD MOVEMENT noise coming from the east"));
+    }
+
     #[test]
     fn select_ops_keep_ui_state() {
         let mut h = PlayHost::new(1);
@@ -7416,7 +8167,7 @@ mod tests {
         let mut w = World::from_files(&exe, &jag, &save).unwrap();
         w.opt_onscreen = 0;
         let mut p = Play::new(1);
-        (p.mouse, p.mouse_px) = (Some(2 * 56 + 1), (0, 0));
+        (p.mouse, p.mouse_px) = (Some(2 * 56 + 1), (0, 0).into());
         let o = p.ov_cursor(&w);
         assert_eq!((o.mouse_x, o.mouse_y), (54, 21));
         assert_eq!((o.left, o.top, o.right, o.bottom), (48, 14, 271, 181));
@@ -7431,14 +8182,20 @@ mod tests {
         assert!(super::pick_shows_info(true, Some(2)));
         assert!(!super::pick_shows_info(false, Some(2)));
         assert!(!super::pick_shows_info(true, None));
+        // Insert #14242: the switch makes a pick-up quiet and nothing else; `picked` (cursor_after) is not changed by it
+        for (info, inv) in [(false, None), (false, Some(2)), (true, None), (true, Some(2))] {
+            let picked = super::pick_shows_info(info, inv);
+            assert_eq!(super::pick_modes(info, inv, false), (picked, false));
+            assert_eq!(super::pick_modes(info, inv, true), (picked, picked));
+        }
         let (exe, jag, save) = crate::world::tests::files(&[]);
         let mut w = World::from_files(&exe, &jag, &save).unwrap();
         let mut p = Play::new(1);
         w.held[0] = 7;
         w.inv.cursor_drop = 0;
-        p.mouse_px = (100, 50);
+        p.mouse_px = (100, 50).into();
         p.cursor_after(&mut w, false, true);
-        assert_eq!((w.inv.cursor_drop, p.mouse_px, p.host.mouse_to), (1, (100, 191), Some((100, 191))));
+        assert_eq!((w.inv.cursor_drop, p.mouse_px, p.host.mouse_to), (1, (100, 191).into(), Some((100, 191))));
     }
 
     /// Ledger rows c2aea50:ja1front:18421/18425 (TacticalKeyHandler 0x13DE4, cursor.md "Ctrl"): Ctrl down with no

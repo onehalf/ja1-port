@@ -108,7 +108,7 @@ pub struct ExeTables {
 
 impl ExeTables {
     pub fn load(path: &str) -> io::Result<ExeTables> {
-        let exe = std::fs::read(path)?;
+        let exe = crate::datacache::read(path)?;
         // SPEC GAP: the 2 x 2 composite table's length is not given; read t1 = 0x27..0xFF (217 entries).
         let comp_n = 256 - 0x27;
         if exe.len() < 0xDCF08 + SHADOW_IDS * 3 || exe.len() < 0xDAE04 + comp_n * 3 {
@@ -133,7 +133,8 @@ impl ExeTables {
         let ct = crate::cursor::TABLE_FILE_OFF;
         let cursor = exe.get(ct..ct + crate::cursor::TABLE_LEN).ok_or_else(|| bad("JA.EXE too short".into()))?.to_vec();
         let it = crate::invdraw::ITEM_TYPES_AT;
-        let item_sprite = (0..136).map(|t| exe.get(it + 12 * t + 4).copied().unwrap_or(0)).collect();
+        let mut item_sprite: Vec<u8> = (0..136).map(|t| exe.get(it + 12 * t + 4).copied().unwrap_or(0)).collect();
+        item_sprite.extend(ja1logic::perks::BALLS); // Insert #14788 / #14893: the balls (mod items 136..138)
         Ok(ExeTables { gv_t1, gv_t3, composite, shadow, cursor, item_sprite })
     }
 }
@@ -252,7 +253,30 @@ impl Tileset {
 /// The sprites of DAT/SINV.DAT (offsetbank::load); a bad entry or a bank that does not load stays empty.
 fn sinv(file: &[u8]) -> Vec<Vec<Px>> {
     let Ok(b) = crate::offsetbank::load(Some(file), crate::offsetbank::SINV_MAX) else { return Vec::new() };
-    b.entries.iter().map(|&o| b.image.get(o..).and_then(|c| decode(c).ok()).unwrap_or_default()).collect()
+    let mut v: Vec<Vec<Px>> =
+        b.entries.iter().map(|&o| b.image.get(o..).and_then(|c| decode(c).ok()).unwrap_or_default()).collect();
+    add_ball_sprite(&mut v);
+    v
+}
+
+/// Mod merc_perks balls (Insert #14788 look A of #76 c14746; Insert #14893 part 2: worn look B, spiked look S1):
+/// their ground sprites (at the rock sprite 117 place) as sprites 136..138 (BALL_PIC..); the CD bank (118 sprites) is
+/// not changed, the empty places between stay empty. Items 0x88..0x8A exist only with the mod on, so the extra
+/// sprites are never drawn with it off.
+pub(crate) fn add_ball_sprite(v: &mut Vec<Vec<Px>>) {
+    let at = ja1logic::perks::BALL_PIC as usize;
+    if v.len() > at {
+        return;
+    }
+    v.resize(at, Vec::new());
+    let sprites: [&[(i32, i32, u8)]; 3] = [
+        &[(6, 7, 0x67), (6, 8, 0x69), (7, 6, 0x68), (7, 7, 0x73), (7, 8, 0x6B)],
+        &[(6, 7, 0x29), (6, 8, 0x2B), (7, 6, 0x2A), (7, 7, 0x75), (7, 8, 0x2D)],
+        &[(6, 6, 0x67), (6, 7, 0x29), (6, 8, 0x2B), (7, 6, 0x2A), (7, 7, 0x75), (7, 8, 0x6A)],
+    ];
+    for px in sprites {
+        v.push(px.iter().map(|&(row, col, val)| Px { row, col, val }).collect());
+    }
 }
 
 #[cfg(test)]
@@ -269,6 +293,7 @@ mod tests {
         std::fs::write(&p, vec![0u8; end - 1]).unwrap();
         let short = ExeTables::load(&p);
         std::fs::write(&p, vec![0u8; end]).unwrap();
+        crate::datacache::recheck();   // Insert #15454 part 3: a cached file is checked on disk at most once per 5 s
         let full = ExeTables::load(&p);
         let _ = std::fs::remove_file(&p);
         assert!(short.is_err());
@@ -346,10 +371,31 @@ pub fn exe_text(exe: &str, off: usize) -> &'static str {
     let mut c = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     c.entry((exe.to_string(), off))
         .or_insert_with(|| {
-            let t = std::fs::read(exe)
+            let t = crate::datacache::read(exe)
                 .ok()
                 .and_then(|d| d.get(off..).map(|r| r.iter().take_while(|&&b| b != 0).take(80).copied().collect::<Vec<u8>>()))
                 .unwrap_or_default();
             Box::leak(String::from_utf8_lossy(&t).into_owned().into_boxed_str())
         })
+}
+
+#[cfg(test)]
+mod ball_tests {
+    /// Insert #14788: the baseball's ground sprite is sprite 136 (BALL_PIC) of the SINV bank (118 CD sprites + empty
+    /// places), 5 pixels at the rock sprite 117 rows/columns; the item table's sprite list has item 136 -> 136.
+    #[test]
+    fn ball_sprite_after_the_cd_bank() {
+        let mut v: Vec<Vec<super::Px>> = vec![vec![super::Px { row: 6, col: 7, val: 14 }]; 118];
+        super::add_ball_sprite(&mut v);
+        assert_eq!(v.len(), 139);
+        assert!(v[118..136].iter().all(|s| s.is_empty()));
+        let at = |k: usize| -> Vec<(i32, i32, u8)> { v[k].iter().map(|p| (p.row, p.col, p.val)).collect() };
+        assert_eq!(at(136), [(6, 7, 0x67), (6, 8, 0x69), (7, 6, 0x68), (7, 7, 0x73), (7, 8, 0x6B)]);
+        // Insert #14893 part 2: the worn and the spiked ball (the Insert's pixel lists)
+        assert_eq!(at(137), [(6, 7, 0x29), (6, 8, 0x2B), (7, 6, 0x2A), (7, 7, 0x75), (7, 8, 0x2D)]);
+        assert_eq!(at(138), [(6, 6, 0x67), (6, 7, 0x29), (6, 8, 0x2B), (7, 6, 0x2A), (7, 7, 0x75), (7, 8, 0x6A)]);
+        let mut full = v.clone();
+        super::add_ball_sprite(&mut full);
+        assert_eq!(full.len(), 139, "a second call adds nothing");
+    }
 }

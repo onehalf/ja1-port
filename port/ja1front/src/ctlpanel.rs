@@ -29,6 +29,9 @@ pub fn after_close(r: i32) -> Option<bool> {
     }
 }
 pub const ESCAPE: i32 = -1;
+/// Insert #15513 part 3: the frame rect that holds every panel text (the 1.13b map view of the 224-wide view:
+/// switch names from x 55, the right column to x 265, the buttons at y 165).
+pub const RECT: (i32, i32, i32, i32) = (48, 14, 224, 168);
 /// The map view the mouse stays in while the panel is open: 0x4B854 sets the mouse limit to the view window (0x229CB8,
 /// 0x229CC4, 0x229CD8, 0x229CDC of SetViewWindow 0x24880), so it is (48, 14, 271, 181) only in the normal view.
 pub fn mouse_box(view_w: i32, view_h: i32, onscreen: i32) -> (i32, i32, i32, i32) {
@@ -169,6 +172,20 @@ pub fn paint(p: &mut Painter, under: &[u8], steps: &[Draw]) {
     }
 }
 
+/// #98 ui_revamp (plan D part 3 rest): the panel as a clear card over the wide map. `card` (320 x 200, index 0 =
+/// clear) gets the same steps as the frame: a Text step its pixels, a Restore step clears its block (the frame
+/// gets the screen before the panel there, the card shows the wide map). No pixel diff against the frame.
+pub fn paint_card(p: &mut Painter, steps: &[Draw]) {
+    paint(p, &[0u8; 320 * 200], steps);
+}
+
+/// The rows of frame rect `r` out of 320 x 200 buffer `buf` (the card picture of `paint_card` for RECT).
+pub fn rect_px(buf: &[u8], (x, y, w, h): (i32, i32, i32, i32)) -> Vec<u8> {
+    (y..y + h).flat_map(|fy| (x..x + w).map(move |fx| (fx, fy)))
+        .map(|(fx, fy)| if (0..320).contains(&fx) && (0..200).contains(&fy) { buf[(fy * 320 + fx) as usize] } else { 0 })
+        .collect()
+}
+
 /// The 20 x 13 block of `under` (the screen before the panel) at (x, y), row by row: what a Restore step puts back.
 pub fn under_block(under: &[u8], x: i32, y: i32) -> Vec<(i32, i32, u8)> {
     let mut out = Vec::new();
@@ -181,6 +198,47 @@ pub fn under_block(under: &[u8], x: i32, y: i32) -> Vec<(i32, i32, u8)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+    /// #98 ui_revamp plan D part 3 rest: the clear card holds the text pixels of every step (also a text pixel of the
+    /// colour under it, which a pixel diff dropped) and index 0 where a Restore step put the old screen back.
+    #[test]
+    fn card_holds_the_text_and_clears_restores() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        let (c, d) = (crate::common(iso).unwrap(), crate::panel::panel_data(iso, exe).unwrap());
+        let steps = [Draw::Name { k: 0, fg: 0x41, shadow: 8 }, Draw::Value { k: 0, v: 1, fg: 0x41, shadow: 8 }];
+        let (mut card, mut t0) = (vec![0u8; 320 * 200], c.remap[0]);
+        paint_card(&mut Painter { d: &d, buf: &mut card, table0: &mut t0, table29: crate::panel::table29(&c) }, &steps);
+        // the frame under the panel has the text colour itself: the card still holds every text pixel
+        let base = vec![0x41u8; 320 * 200];
+        let (mut img, mut t1) = (base.clone(), c.remap[0]);
+        paint(&mut Painter { d: &d, buf: &mut img, table0: &mut t1, table29: crate::panel::table29(&c) }, &base, &steps);
+        let px = rect_px(&card, RECT);
+        assert_eq!(px.len(), (RECT.2 * RECT.3) as usize);
+        let lit = px.iter().filter(|&&v| v != 0).count();
+        assert!(lit > 20 && px.iter().all(|&v| v == 0 || v == 0x41 || v == 8), "lit {lit}");
+        let (x, y) = place(0);
+        assert_ne!(card[(y * 320 + x + 75) as usize..(y * 320 + x + 95) as usize].iter().filter(|&&v| v != 0).count(), 0, "ON text");
+        paint_card(&mut Painter { d: &d, buf: &mut card, table0: &mut t0, table29: crate::panel::table29(&c) }, &[Draw::Restore { k: 0 }]);
+        for (bx, by, _) in under_block(&base, x + 75, y) {
+            assert_eq!(card[(by * 320 + bx) as usize], 0, "restore left a pixel at {bx},{by}");
+        }
+        assert!(card.iter().any(|&v| v != 0), "the name text went too");
+        // rect_px: the rect's rows, frame pixel (48, 14) first
+        let mut b = vec![0u8; 320 * 200];
+        b[14 * 320 + 48] = 5;
+        b[(14 + 167) * 320 + 48 + 223] = 6;
+        let r = rect_px(&b, RECT);
+        assert_eq!((r[0], r[r.len() - 1], r.iter().filter(|&&v| v != 0).count()), (5, 6, 2));
+    }
 }
 
 #[cfg(test)]

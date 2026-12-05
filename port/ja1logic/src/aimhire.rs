@@ -12,7 +12,9 @@ use super::{op, Ai, Ja1Host, Ja1World, REC};
 
 const SOLDIERS_LEN: usize = 48 * REC;
 const PROFILE: i64 = 0x5A;
-const PROFILES_LEN: usize = 64 * 0x5A;
+fn profiles_len() -> usize {
+    crate::profile_table() * 0x5A
+}
 const ACCOUNTS_LEN: usize = 0xA8;
 
 const A_DEATHS: i64 = 0x00;
@@ -63,10 +65,10 @@ impl Aim {
         put8(unsafe { (*self.w).soldiers }, SOLDIERS_LEN, k as i64 * REC as i64 + off as i64, v)
     }
     fn pb(&self, p: i32, off: usize) -> u8 {
-        get8(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * PROFILE + off as i64)
+        get8(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * PROFILE + off as i64)
     }
     fn pb_put(&self, p: i32, off: usize, v: u8) {
-        put8(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * PROFILE + off as i64, v)
+        put8(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * PROFILE + off as i64, v)
     }
     fn acc(&self, off: i64) -> u8 {
         get8(unsafe { (*self.w).accounts }, ACCOUNTS_LEN, off)
@@ -114,13 +116,10 @@ impl Aim {
     fn browse(&self, q: i32, d: i32) -> i32 {
         let mut q = q;
         // SPEC GAP: the spec loops until a profile with wisdom ≠ 0; with none the port stops after 60 steps (−1).
-        for _ in 0..60 {
-            q += d;
-            if q >= 60 {
-                q = 0;
-            } else if q < 0 {
-                q = 59;
-            }
+        // #43 mod `dg_mercs`: the ring 0..59 goes on with the mod mercs 67..76 but 68 (69 steps).
+        let dg = crate::dg_mercs_on();
+        for _ in 0..if dg { 69 } else { 60 } {
+            q = browse_step(q, d, dg);
             if self.pb(q, P_WISDOM) != 0 {
                 self.acc_put(A_PAGE, q as u8);
                 return q;
@@ -166,17 +165,17 @@ impl Aim {
     fn refusal_rule(&self, p: i32) -> (i32, u8) {
         let mut r = 0;
         let mut m = 0x40u8;
-        if get16(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * PROFILE + P_B3E as i64) != 0 {
+        if get16(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * PROFILE + P_B3E as i64) != 0 {
             r = 12;
         }
         if self.pb(p, P_FIRED) != 0 {
             r = 9;
         }
-        if r == 0 && self.pb(p, P_B4D) < 60 {
+        if r == 0 && crate::is_aim_merc(self.pb(p, P_B4D) as i32) {
             r = 13;
             m = self.pb(p, P_B4D);
         }
-        if r == 0 && self.pb(p, P_HATES) < 60 {
+        if r == 0 && crate::is_aim_merc(self.pb(p, P_HATES) as i32) {
             r = 7;
             m = self.pb(p, P_HATES);
         }
@@ -199,10 +198,11 @@ impl Aim {
         if r == 0 && self.pb(p, P_MAX_BAD_DAYS) <= self.acc(A_BAD_DAYS) {
             r = 4;
         }
-        if r == 0 && self.on_team(self.pb(p, P_B3C) as i32) {
+        // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, the Gary-Larry pair skips refusal 8.
+        if r == 0 && self.on_team(self.pb(p, P_B3C) as i32) && !crate::perks::sibling_pair(p as u8, self.pb(p, P_B3C)) {
             r = 8;
         }
-        if r == 0 && self.pb(p, P_B4C) < 60 {
+        if r == 0 && crate::is_aim_merc(self.pb(p, P_B4C) as i32) {
             r = 6;
             m = self.pb(p, P_B4C);
         }
@@ -294,10 +294,68 @@ pub extern "C" fn ja1_aim_browse(w: *mut Ja1World, h: *const Ja1Host, q: i32, d:
     run(w, h, |a| a.browse(q, d))
 }
 
+/// One browse step of the A.I.M. pages from q by d (+1 / −1): the original wraps 0..59 (59 + 1 = 0, 0 − 1 = 59). With
+/// the mod `dg_mercs` on (`dg`) the ring is 0..59, 67..76 without the empty 68 (Insert #13986): 59 + 1 = 67,
+/// 67 + 1 = 69, 76 + 1 = 0, 0 − 1 = 76, 69 − 1 = 67, 67 − 1 = 59.
+fn browse_step(q: i32, d: i32, dg: bool) -> i32 {
+    let q = browse_ring(q, d, dg);
+    if dg && q == crate::DG_EMPTY {
+        browse_ring(q, d, dg)
+    } else {
+        q
+    }
+}
+
+fn browse_ring(q: i32, d: i32, dg: bool) -> i32 {
+    let q = q + d;
+    if !dg {
+        return if q >= 60 { 0 } else if q < 0 { 59 } else { q };
+    }
+    if q < 0 || q > crate::DG_LAST {
+        if d > 0 { 0 } else { crate::DG_LAST }
+    } else if (60..crate::DG_FIRST).contains(&q) {
+        if d > 0 { crate::DG_FIRST } else { 59 }
+    } else {
+        q
+    }
+}
+
+#[cfg(test)]
+mod browse_tests {
+    use super::browse_step;
+
+    /// Mod off: the original wrap for every start 0..59 and both steps.
+    #[test]
+    fn mod_off_is_the_original_wrap() {
+        for q in 0..60 {
+            assert_eq!(browse_step(q, 1, false), if q == 59 { 0 } else { q + 1 });
+            assert_eq!(browse_step(q, -1, false), if q == 0 { 59 } else { q - 1 });
+        }
+    }
+
+    /// Mod on: forward from 0 visits 0..59, 67..76 once each, then 0 again; back is the same ring reversed.
+    #[test]
+    fn mod_on_ring() {
+        let want: Vec<i32> = (0..60).chain(67..77).filter(|&p| p != 68).collect();
+        let (mut f, mut q) = (vec![], 0);
+        for _ in 0..69 {
+            f.push(q);
+            q = browse_step(q, 1, true);
+        }
+        assert_eq!((f, q), (want.clone(), 0));
+        let (mut b, mut q) = (vec![], 0);
+        for _ in 0..69 {
+            q = browse_step(q, -1, true);
+            b.push(q);
+        }
+        assert_eq!(b, want.iter().rev().copied().collect::<Vec<_>>());
+    }
+}
+
 /// The refusal reason of profile p (0..59), with host op 337 for the named merc.
 #[no_mangle]
 pub extern "C" fn ja1_aim_refusal(w: *mut Ja1World, h: *const Ja1Host, p: i32) -> i32 {
-    if !(0..64).contains(&p) {
+    if !crate::has_profile(p) {
         return -1;
     }
     run(w, h, |a| a.refusal(p))
@@ -307,7 +365,7 @@ pub extern "C" fn ja1_aim_refusal(w: *mut Ja1World, h: *const Ja1Host, p: i32) -
 /// (remark 0x40 = none), or −1.
 #[no_mangle]
 pub extern "C" fn ja1_aim_refusal_rule(w: *mut Ja1World, h: *const Ja1Host, p: i32) -> i32 {
-    if !(0..64).contains(&p) {
+    if !crate::has_profile(p) {
         return -1;
     }
     run(w, h, |a| {
@@ -319,7 +377,7 @@ pub extern "C" fn ja1_aim_refusal_rule(w: *mut Ja1World, h: *const Ja1Host, p: i
 /// Hire of profile p without the quote; returns the team slot or −1.
 #[no_mangle]
 pub extern "C" fn ja1_aim_hire(w: *mut Ja1World, h: *const Ja1Host, p: i32) -> i32 {
-    if !(0..64).contains(&p) {
+    if !crate::has_profile(p) {
         return -1;
     }
     run(w, h, |a| a.hire(p))

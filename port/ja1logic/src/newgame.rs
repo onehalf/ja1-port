@@ -41,7 +41,9 @@ fn new_game(w: *mut Ja1World, h: *const Ja1Host) {
                 _ => {}
             }
             let mut n = st(w, i, 1);
-            if i == 28 || i == 37 {
+            if crate::fanfix::go_ahead() {
+                // X09 Go Ahead (#70 row 50; 1.15m NewGameInit 0x37BE9 `call 0x54A70; jae`): no change by sector.
+            } else if i == 28 || i == 37 {
                 if (d as i8) < 2 {
                     n = n.wrapping_add(2);
                 }

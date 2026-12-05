@@ -8,7 +8,6 @@ use super::ledger::workable;
 use super::{op, Ai, Ja1Host, Ja1World, TILES};
 
 const NONE: i32 = 0xC41;
-const ITEM_TYPES_LEN: usize = 136 * 12;
 const ABSORB_LEN: usize = 288 * 2;
 const NO_BREAK_LEN: usize = 10;
 const GAS_LEN: usize = 5 * 6;
@@ -55,7 +54,7 @@ impl B {
         unsafe { &mut *self.w }
     }
     fn item_byte(&self, i: i64) -> u8 {
-        get(self.w().item_types, ITEM_TYPES_LEN, i)
+        get(self.w().item_types, crate::perks::item_types_len(), i)
     }
     fn no_break(&self) -> bool {
         get(self.w().no_break, NO_BREAK_LEN, self.w().tileset as i8 as i64) != 0
@@ -123,6 +122,18 @@ impl B {
         }
         dmg = dmg.max(0);
         stun = stun.max(0);
+        // Mod merc_perks (#76 Insert #14893 part 1): Kaboom's Blast Proof ranks on gas (fx 6): Rank II halves the gas
+        // stun and damage (before the gas mask cut of steps 6 / 7), Rank III: gas does not touch him (no step 4..9).
+        if fx == 6 {
+            match crate::perks::gas_rank(o as usize, p.rd8(0x179), p.rd8(0x192)) {
+                1 => {}
+                2 => {
+                    dmg /= 2;
+                    stun /= 2;
+                }
+                _ => return,
+            }
+        }
         // 4.
         let blaster = self.w().blaster;
         if (dmg != 0 || stun != 0) && blaster < 8 {
@@ -137,17 +148,54 @@ impl B {
             p.wr8(0x1A2, d as u8);
         }
         // 6.
+        // Extra X05 AIR (#70 row 57; 1.15m 0x38850 -> cave 0x54042, switch bit 4): mustard gas (kinds 8 / 9) on a
+        // soldier with a gas mask (item 0x28 in entry 3) of condition >= 10 (kind 8) / >= 20 (kind 9): the damage
+        // becomes dmg * (100 - condition) / 100, then +2 when odd (inc, xor 1); the mask loses the low byte of
+        // dmg << (kind - 8), / 3; at <= 0 (signed) it stays at 1.
+        if dmg != 0 && p.s8(0xBA) != 4 && crate::fanfix::extra_on(5) && (kind == 8 || kind == 9) && p.rd8(0x24) == 0x28 {
+            let cond = p.rd8(0x26) as i32;
+            if cond >= (kind as i32 - 7) * 10 {
+                let old = dmg;
+                dmg = (self.a.cdiv(dmg.wrapping_mul(100 - cond), 100).wrapping_add(1)) ^ 1;
+                let wear = ((old << (kind - 8)) & 0xFF) / 3;
+                let left = cond as u8 as i8 as i32 - wear;
+                p.wr8(0x26, if (cond as u8 as i8 as i32) > wear { left as u8 } else { 1 });
+            }
+        }
+        // Mod merc_perks (Insert #14316 slice 5): Kaboom's Blast Proof cuts the blast damage (fx 4) to a tenth.
+        if fx == 4 {
+            dmg = crate::perks::blast_proof(o as usize, p.rd8(0x179), dmg);
+        }
         if dmg != 0 && p.s8(0xBA) != 4 {
             self.a.call(op::TAKE_DAMAGE, &[o as i32, 2500, dmg, fx as i32, blaster as i32, s16(c)]);
+            // Mod merc_perks Probation (Insert #15515 part 5): Smoke's blast hurts a teammate: one day of his pay, once.
+            if blaster < 8 && o < 8 && blaster as i32 != o as i32 {
+                if let Some(b) = Ai::new(self.w, self.h, blaster as i32) {
+                    let f = crate::perks::probation_fine(b.rd8(0x179), blaster, o as u8, b.rd16(0x110) as i16 as i32);
+                    if let Some(f) = f {
+                        super::ledger::add(self.w, super::ledger::BALANCE, -f);
+                    }
+                }
+            }
             if fx == 4 {
                 self.blast_wear(&p, dmg);
+                if crate::fanfix::on(75) {
+                    p.armour_bonus_115m();
+                }
             }
         }
         // 7.
+        let mut slam_cut = false;
         if p.rd8(0x183) != 0 && stun != 0 && p.s8(0xBA) != 4 {
             // Fan fix F43 (#70 row 93; 1.15m BlastTile? 0x388BE -> tail 0x8ADB9): the gas mask needs condition >= 10.
             if p.rd8(0x24) == 0x28 && (!crate::fanfix::on(43) || p.s8(0x26) >= 10) {
                 stun = self.a.cdiv((100 - p.s8(0x26)).wrapping_mul(stun), 100);
+            }
+            // Mod merc_perks Body Slam Part B (Insert #14659): It takes 1/SLAM_STUN_DIV of the stun, after the mask cut
+            // (the hit reaction of step 9 gets the cut stun / 300 too).
+            if crate::perks::hard_to_drop(o as usize, p.rd8(0x179), false) {
+                stun = self.a.cdiv(stun, crate::perks::SLAM_STUN_DIV);
+                slam_cut = true;
             }
             if stun != 0 {
                 p.rest(stun.wrapping_neg(), 1);
@@ -169,6 +217,11 @@ impl B {
                 p.wr8(0x1DA, blaster);
             }
             if p.s8(0x183) >= 15 {
+                let stun = if !slam_cut && crate::perks::hard_to_drop(o as usize, p.rd8(0x179), false) {
+                    self.a.cdiv(stun, crate::perks::SLAM_STUN_DIV)
+                } else {
+                    stun
+                };
                 p.hit_reaction(blaster, flag, self.a.cdiv(stun, 300) as u8);
             }
         }
@@ -321,6 +374,7 @@ impl B {
         self.a.call(op::MAKE_NOISE, &[thrower as i32, t, 0, loud, 6]);
         // 8.
         self.w().blaster = if thrower < 0x30 { thrower } else { 0x40 };
+        crate::perks::probation_reset();
         // 9. (BlastListRemove? 0x3B718)
         let bl = self.w().blast_list;
         for i in 0..30i64 {
@@ -459,11 +513,19 @@ impl B {
         }
         // 5.
         if power > 0 {
-            let r = match kind {
+            let mut r = match kind {
                 2 | 4 => 2,
                 3 | 5 | 7 | 9 => 4,
                 _ => 3,
             };
+            // Mod merc_perks, Smoke's Smart Charges Rank III (Insert #15515 part 5): his explosions (kinds 2 and 3, the
+            // blaster of Explode step 8) reach one ring farther; gas clouds keep their size.
+            let b = self.w().blaster;
+            if (kind == 2 || kind == 3) && b < 8 {
+                let o = b as i64 * 512;
+                r += crate::perks::smart_ring(get(self.w().soldiers, SOLDIERS_LEN, o + 0x179),
+                                              get(self.w().soldiers, SOLDIERS_LEN, o + 0x192));
+            }
             self.blast(t, r, kind as u32);
         }
     }
@@ -560,7 +622,9 @@ impl B {
             0x11 => {
                 if (self.ge(g, 2) as i8) < 0 {
                     click();
-                    self.a.call(op::EXPLODE, &[me as i32, tile, 2, 1]);
+                    // #70 row 54 (extra X09 Go Ahead), 1.15m 0x1AD7F -> cave 0x71580: impact 1 + 0x10.
+                    let hit = if crate::fanfix::go_ahead() { 0x11 } else { 1 };
+                    self.a.call(op::EXPLODE, &[me as i32, tile, 2, hit]);
                 } else {
                     r = 0;
                 }
@@ -660,7 +724,7 @@ impl B {
                 self.a.call(op::STEP_TEXT, &[CLICK_TEXT]);
             }
         }
-        if profile < 0x40 {
+        if crate::has_profile(profile as i32) {
             self.a.call(op::FOCUS, &[rec(0x17A) as i32, 1]);
             self.a.call(op::CRY, &[profile as i32, -1, 0, 1, 1]);
             self.a.call(op::VOICE, &[0x2B11, 0x58, 1]);

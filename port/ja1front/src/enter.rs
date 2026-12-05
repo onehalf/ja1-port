@@ -150,8 +150,16 @@ pub fn view_texts(w: &World, banner: Option<(&str, u8)>, dark_flag: bool) -> Vec
         }
         return out;
     }
+    let warn = TURN_WARN.with(|t| t.get());
     if u.turn_timer >= 1 {
         out.push((b"INTERRUPT!".to_vec(), 48, 0x16));
+    } else if warn > 0 {
+        // #92 Insert #15217 mod turn_warn (mock 3 variant A c14720): where and as INTERRUPT! shows.
+        out.push((format!("{} MERC{} CAN STILL ACT", warn, if warn == 1 { "" } else { "S" }).into_bytes(), 48, 0x16));
+    } else if let Some(t) = NOISE_LINE.with(|n| n.borrow().as_ref().map(|l| l.0.clone())) {
+        // #109 Insert #15515 part 12 noise_msgs = view (design c15414): the short noise line takes the INTERRUPT!
+        // place when INTERRUPT! and the turn warning leave it free.
+        out.push((t.into_bytes(), 48, 0x16));
     } else if w.update.time_compress != 0 && !dark_flag {
         out.push((b"TIME COMPRESSION...".to_vec(), w.view_h / 2 + 18, 0xFF));
     }
@@ -161,7 +169,41 @@ pub fn view_texts(w: &World, banner: Option<(&str, u8)>, dark_flag: bool) -> Vec
     out
 }
 
+/// #92 Insert #15217: the count of the turn warning on the view (0 = none; play.rs sets it).
+pub fn turn_warn_text(n: usize) {
+    TURN_WARN.with(|t| t.set(n));
+}
+
+/// #109 Insert #15515 part 12: how long a noise line stays on the view (3 s of 10 ms game ticks).
+pub const NOISE_TICKS: u32 = 300;
+
+/// #109 Insert #15515 part 12 noise_msgs = view: the short noise line for the view (a new line replaces the old one;
+/// it stays NOISE_TICKS game ticks, also the ones that it waits behind INTERRUPT! or the turn warning).
+pub fn noise_line(t: Option<String>) {
+    NOISE_LINE.with(|n| *n.borrow_mut() = t.map(|t| (t, NOISE_TICKS)));
+}
+
+/// One game tick of the noise line's time.
+pub fn noise_tick() {
+    NOISE_LINE.with(|n| {
+        let mut n = n.borrow_mut();
+        if let Some(l) = n.as_mut() {
+            l.1 = l.1.saturating_sub(1);
+            if l.1 == 0 {
+                *n = None;
+            }
+        }
+    });
+}
+
+/// The noise line on the view now (None = none).
+pub fn noise_shown() -> Option<String> {
+    NOISE_LINE.with(|n| n.borrow().as_ref().map(|l| l.0.clone()))
+}
+
 thread_local! {
+    static NOISE_LINE: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
+    static TURN_WARN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DARKEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LABEL_SLOTS: std::cell::Cell<(u8, u8)> = const { std::cell::Cell::new((0x40, 0x40)) };
     static VIEW_FACES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -241,7 +283,7 @@ pub fn render_world_cursor(iso_path: &str, exe_path: &str, w: &mut World, tilese
     let tiles = w.tiles.clone();
     let (items, filter) = (w.ground_items.clone(), w.overview_filter & 1 != 0);
     let soldier_copy = if overview { w.soldiers.clone() } else { Vec::new() };
-    let sector = w.cur_sector as usize + 1;
+    let sector = view_sector(w.cur_sector);
     let shadows = crate::ctlpanel::get(w, 4) != 0;
     let dmg_text = w.dmg_text.clone();
     let (lit, named) = LABEL_SLOTS.with(|l| l.get());
@@ -358,4 +400,10 @@ mod tests {
         };
         assert_ne!(draw(1, 0), map, "the INTERRUPT! text shows");
     }
+}
+
+/// The 1-based sector number of TERRAIN.DAT (`Common::tile`, `render::Scene::sector`) that the tactical view draws
+/// for the world's 0-based `cur_sector`. Insert #15647 B8: the #98 minimap and band read the same number.
+pub fn view_sector(cur_sector: u8) -> usize {
+    cur_sector as usize + 1
 }

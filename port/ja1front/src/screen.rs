@@ -14,9 +14,169 @@ pub fn slot_origin(k: usize) -> (i32, i32) {
     (if k < 4 { 0 } else { 272 }, 14 + 42 * (k as i32 % 4))
 }
 
+/// The #73 `stat_tips` setting (JA1_STAT_TIPS = 1), read once.
+pub fn stat_tips_on() -> bool {
+    crate::config::live::get("stat_tips", || crate::config::read::stat_tips(std::env::var("JA1_STAT_TIPS").ok().as_deref()))
+}
+
+extern "C" {
+    fn ja1_stat_penalty(w: *mut crate::host::Ja1World, h: *const crate::host::Ja1Host, slot: i32, out: *mut i32) -> i32;
+}
+
+unsafe extern "C" fn no_random(_: *mut std::ffi::c_void, _: i32) -> i32 {
+    0
+}
+unsafe extern "C" fn no_call(_: *mut std::ffi::c_void, _: i32, _: *const i32, _: i32, _: *mut u8, _: i32) -> u32 {
+    0
+}
+
+/// #73: the points of agility, dexterity and wisdom that slot k lost today (World::day_stats against the record
+/// now; 0 when the slot holds another merc than at the start of the day).
+pub fn stats_lost(w: &World, k: usize) -> [i32; 3] {
+    let (Some(r), Some(d)) = (w.soldiers.get(k * REC..(k + 1) * REC), w.day_stats.get(k)) else { return [0; 3] };
+    lost_of(r, d)
+}
+
+/// #73: the points of agility, dexterity and wisdom that record `r` lost against its day_stats entry `d` (0 when
+/// `d` names another merc).
+pub fn lost_of(r: &[u8], d: &[u8; 12]) -> [i32; 3] {
+    if r.len() < REC || r[0x16E..0x16E + 9] != d[..9] {
+        return [0; 3];
+    }
+    std::array::from_fn(|i| (d[9 + i] as i32 - r[0x18B + i] as i32).max(0))
+}
+
+/// #76 Insert #14330: a perk part of max AP (Turtle's Bastion, a nervous merc alone) in the #73 rows `rows` of record
+/// `r` with ja1_stat_penalty numbers `pen`: AP/TURN blue and a cause row after it. Perk part = AP per turn - the
+/// floored step 4 (out[1] - out[2] - out[3]). Nothing with merc_perks off or perk_display off.
+pub fn perk_ap_rows(r: &[u8], pen: &[i32; 7], rows: &mut Vec<(&'static str, String, u8)>) {
+    let extra = pen[0] - (pen[1] - pen[2] - pen[3]);
+    if ja1logic::perks::merc_perks_on() && ja1logic::perks::perk_display() != 2 && extra > 0 && !rows.is_empty() {
+        let turtle = r.get(0x179) == Some(&ja1logic::perks::TURTLE);
+        rows[0].2 = panel::STAT_BLUE;
+        // Insert #14656: the `+` of glyphs.rs (panel::stat_text draws it)
+        rows.insert(1, (if turtle { "BASTION:" } else { "ALONE  :" }, format!("AP +{}", extra), panel::STAT_BLUE));
+    }
+}
+
+/// #76 Insert #14330: Larry's dose that record `r` holds now (perks::lab_dose_now against his profile in
+/// `profiles`); None with merc_perks off, perk_display off, or another merc.
+pub fn perk_dose(r: &[u8], profiles: &[u8], day: i32) -> Option<(usize, i32)> {
+    if !ja1logic::perks::merc_perks_on() || ja1logic::perks::perk_display() == 2 || r.get(0x179) != Some(&ja1logic::perks::LARRY) {
+        return None;
+    }
+    let po = ja1logic::perks::LARRY as usize * 0x5A;
+    ja1logic::perks::lab_dose_now(day, r, profiles.get(po..po + 0x5A)?)
+}
+
+/// Insert #15515 part 2 rest: tell perks which profiles the team records `soldiers` (8 x REC, in use = +0x182 != 0)
+/// hold, so Larry shows Sibling Rivalry only while Gary is on the team. Each screen that draws trait names calls it.
+pub fn sibling_team(soldiers: &[u8]) {
+    ja1logic::perks::sibling_team_set((0..8).filter_map(|k| soldiers.get(k * REC..(k + 1) * REC))
+        .filter(|r| r[0x182] != 0).map(|r| r[0x179]));
+}
+
+/// #76 Insert #14316 todo 4: the TRAIT rows of record `r` (held stat card and inventory hover tip): one row per
+/// trait (perk_display show; discover: the traits that fired once, then one "?" row for the others), none (off,
+/// or no trait; Insert #14622: with merc_perks off the retail trait under its guide name).
+pub fn trait_rows(r: &[u8]) -> Vec<(&'static str, String, u8)> {
+    if ja1logic::perks::perk_display() == 2 || r.len() < REC {
+        return Vec::new();
+    }
+    let shown = ja1logic::perks::trait_shown(r[0x179], r[0x19C]);
+    // Insert #14891: a ranked trait shows its rank ("QUICK DRAW II").
+    let rank = ja1logic::perks::rank_rec(r);
+    let mut v: Vec<_> = shown.iter()
+        .map(|t| {
+            let l = ja1logic::perks::rank_label(ja1logic::perks::short_name(t), rank).to_uppercase();
+            // Insert #15420: the name in the colour of its kind; the discover "?" keeps 41.
+            let ink = panel::trait_ink_tac(&l, 41);
+            ("TRAIT  :", l, ink)
+        }).collect();
+    // Tex's live draw state (Insert #14316 todo 4), once his Quick Draw shows by name: READY = no last target
+    // (+0xD0 = 0xFFFF: any target is a new draw), SPENT = a last target is held (a shot at it gets no draw bonus;
+    // a shot at another tile still does). A cost cut only: no colour (Insert #14330).
+    if r[0x179] == ja1logic::perks::TEX && shown.contains(&"Quick Draw") {
+        let last = u16::from_le_bytes([r[0xD0], r[0xD1]]);
+        v.push(("DRAW   :", (if last == 0xFFFF { "READY" } else { "SPENT" }).to_string(), 41));
+    }
+    v
+}
+
+/// Mod merc_perks, Concussed (Insert #14780): the rows of record `r` on day `day` with a concussion, red, under the
+/// TRAIT rows: "CONCUSSED" and the days left (two rows: "CONCUSSED (2 DAYS)" is wider than the value column). A
+/// state, not a hidden trait: it shows with perk_display show and discover alike; off (2), the mod off or no
+/// concussion: none.
+pub fn concussion_row(r: &[u8], day: i32) -> Vec<(&'static str, String, u8)> {
+    if ja1logic::perks::perk_display() == 2 || r.len() < REC {
+        return Vec::new();
+    }
+    match ja1logic::perks::concussion_days(r[0x179], day) {
+        Some(n) => vec![("TRAIT  :", "CONCUSSED".to_string(), panel::STAT_RED), ("DAYS   :", n.to_string(), panel::STAT_RED)],
+        None => Vec::new(),
+    }
+}
+
+/// Mod `cover` (Insert #15182 part 2): the rows of the effects merc record `r` has NOW, rebuilt at each draw (none
+/// when no effect acts, so the card stays as it was): CAMO (camo days and a matching ground class: the 1.13b Sight
+/// line camo cut), CROUCH (in a fight, a crouched animation: the ChanceToHit -20 malus on shots at the merc), COVER
+/// under CROUCH (a brush or tree square on the merc's square or a neighbour: `brush_at(tile)`; -10 with the camo row,
+/// the 40 % cap). Shown as the Concussed rows: `perk_display` off hides them; `cover` off = no rows.
+pub fn cover_rows(r: &[u8], combat: bool, brush_at: impl Fn(i32) -> bool) -> Vec<(&'static str, String, u8)> {
+    use ja1logic::ai::sight;
+    if !sight::cover_on() || ja1logic::perks::perk_display() == 2 || r.len() < REC {
+        return Vec::new();
+    }
+    let mut v = Vec::new();
+    let camo = sight::camo_works(r[0x1B1], r[0x1B3]);
+    if camo {
+        v.push(("CAMO   :", "-30 SPOT".to_string(), panel::STAT_BLUE));
+    }
+    let a = 0x1E8 + 2 * r[0x1F3] as usize;
+    let anim = u16::from_le_bytes([r.get(a).copied().unwrap_or(0), r.get(a + 1).copied().unwrap_or(0)]);
+    if combat && sight::crouch_anim(anim) {
+        v.push(("CROUCH :", "-20 HIT".to_string(), panel::STAT_BLUE));
+        let t = u16::from_le_bytes([r[0x114], r[0x115]]) as i32;
+        let near = (-1..=1).any(|dy| (-1..=1).any(|dx| {
+            let n = t + dy * 56 + dx;
+            sight::next_to(n, t) && brush_at(n)
+        }));
+        if near {
+            v.push(("COVER  :", (if camo { "-10 SPOT" } else { "-15 SPOT" }).to_string(), panel::STAT_BLUE));
+        }
+    }
+    v
+}
+
+/// The DOSE row of dose (stat i, points d): blue `+d` for a bonus, red `-d` for a malus (Insert #14656: the `+` of
+/// glyphs.rs).
+pub fn dose_row(i: usize, d: i32) -> (&'static str, String, u8) {
+    let w = ja1logic::perks::LAB_WORDS[i];
+    if d > 0 { ("DOSE   :", format!("{} +{}", w, d), panel::STAT_BLUE) } else { ("DOSE   :", format!("{} {}", w, d), panel::STAT_RED) }
+}
+
+/// `ja1_stat_penalty` of the soldier in slot k (AP per turn, max AP, wound / energy AP cuts, wound / energy aim
+/// cuts, chance before the cuts); None = no soldier there. The library only reads the world; the host does nothing.
+pub fn stat_penalty(w: &mut World, k: usize) -> Option<[i32; 7]> {
+    let mut cw = crate::host::Ja1World::view(w);
+    // SAFETY: `cw` points into `w`'s buffers at their full sizes for the whole call.
+    unsafe { stat_penalty_of(&mut cw, k) }
+}
+
+/// `stat_penalty` on a library world `cw` (the inventory screen's hover tip).
+///
+/// # Safety
+/// `cw`: a valid world whose buffers have their port_api.md sizes.
+pub unsafe fn stat_penalty_of(cw: *mut crate::host::Ja1World, k: usize) -> Option<[i32; 7]> {
+    let h = crate::host::Ja1Host { ctx: std::ptr::null_mut(), random: no_random, call: no_call, host_ops: 0 };
+    let mut out = [0i32; 7];
+    let r = ja1_stat_penalty(cw, &h, k as i32, out.as_mut_ptr());
+    (r == 0).then_some(out)
+}
+
 /// Health-bar offset of a column (soldier +0x180: 0 left, else right).
 fn bar_offset(column: u8) -> (i32, i32) {
-    if column == 0 { (3, 4) } else { (35, 4) }
+    if crate::panel::slot_column(column) == 0 { (3, 4) } else { (35, 4) }
 }
 
 /// What a screen pixel (x, y) is: a slot's bar area (11 x 27 at the health-bar offset), another part of a slot,
@@ -27,6 +187,15 @@ pub enum Spot {
     Slot(u8),
     View(i32, i32),
     None,
+}
+
+/// `spot` of a game point. Plan D part 4 (a), #98 ui_revamp: a map pixel of the wide canvas outside the 1.13b view
+/// (`uirevamp::GamePx::Map`) is a view pixel; no slot takes it.
+pub fn spot_px(soldiers: &[u8], p: crate::uirevamp::GamePx, view_w: i32, view_h: i32, mode: u8) -> Spot {
+    match p {
+        crate::uirevamp::GamePx::Map(vx, vy) => Spot::View(vx, vy),
+        crate::uirevamp::GamePx::Frame(x, y) => spot(soldiers, x, y, view_w, view_h, mode),
+    }
 }
 
 /// `mode` = opt_onscreen (panel.md "View modes"): the slots are there only in modes 0 and 1; the view window is the
@@ -126,10 +295,14 @@ pub struct Screen {
     pub mouse_x: i32,
     /// The top-strip button held down (panel.md "Clicks on the top strip": the pressed face until release).
     pub pressed: Option<usize>,
+    /// #97 mod menu_bar: the MENU list shows (MENU keeps its pressed face).
+    pub menu_open: bool,
     /// The tile cursor (cursor.md); over_map = 1 while the mouse is over the map window.
     pub cursor: crate::cursor::CursorState,
     /// The overview cursor's values of the play loop (panel.md "The overview picture" step 4), view mode 0.
     pub ov_cursor: Option<crate::overview::OvCursor>,
+    /// #83 mod enemy_row: the row's memory of the enemies (front-end only, not in the save).
+    pub enemy_track: crate::enemyrow::Track,
 }
 
 /// LoadStripPccs? 0x2F928 step 3 reads the in-play byte +0x138 of record `selected`.
@@ -185,25 +358,29 @@ impl Screen {
             panel::face_light(&d, &c.remap[0], &mut faces[k * 1024..(k + 1) * 1024], lit[k]);
         }
         panel::take_face_lights();
-        Ok(Screen { faces, table0: c.remap[0], alive, profiles, lit, hover: 0xFF, cont: 0x40, combat_seen: 0, mouse_x: 0, pressed: None, cursor: Default::default(), ov_cursor: None })
+        panel::take_dead_faces();
+        Ok(Screen { faces, table0: c.remap[0], alive, profiles, lit, hover: 0xFF, cont: 0x40, combat_seen: 0, mouse_x: 0, pressed: None, menu_open: false, cursor: Default::default(), ov_cursor: None, enemy_track: Default::default() })
     }
 
     /// panel.md "Faces": frame i of slot k's death morph into its face buffer (the window plays frames 0..9 at a loud
     /// death); the buffer then counts as a dead face.
-    pub fn morph_frame(&mut self, iso: &str, w: &World, k: usize, i: usize) -> Result<(), i32> {
+    pub fn morph_frame(&mut self, iso: &str, exe: &str, w: &World, k: usize, i: usize) -> Result<(), i32> {
         if k >= 8 {
             return Err(crate::E_ARG);
         }
         let n = w.soldiers[k * REC + 0x179] as i32;
-        panel::load_morph(iso, n, i, &mut self.faces[k * 1024..(k + 1) * 1024])?;
+        let dir = std::path::Path::new(exe).parent();
+        panel::load_morph(iso, dir, n, i, &mut self.faces[k * 1024..(k + 1) * 1024])?;
+        panel::drop_dead_face(k);
         self.alive[k] = false;
         Ok(())
     }
 
-    /// A merc who died since the last call gets the death-morph face (the buffer keeps its last frame). A slot
+    /// A merc whose death op 186 reported since the last call gets the death-morph face (its last frame). A slot
     /// whose profile changed (the team closed up after a merc left) gets its face as at the sector entry.
     pub fn update_faces(&mut self, iso: &str, exe: &str, w: &World) -> Result<(), i32> {
         let lights = panel::take_face_lights();
+        let dead = panel::take_dead_faces();
         for k in 0..8usize {
             if lights[k] != 0 && lights[k] != self.lit[k] {
                 self.lit[k] = lights[k];
@@ -226,12 +403,26 @@ impl Screen {
                 panel::load_face(iso, &d, s[0x179] as i32, if self.alive[k] { 0 } else { 1 }, face)?;
                 continue;
             }
-            if self.alive[k] && s[0x183] as i8 <= 0 {
+            // Insert #14823 A: the face changes at the death (op 186 death_show, MercDies? 0x3A4A4 loads the morph
+            // there), not when hp reaches 0: the fall animation runs first with the alive face.
+            if self.alive[k] && dead & 1 << k != 0 {
                 let d = panel::panel_data(iso, exe)?;
                 panel::load_face(iso, &d, s[0x179] as i32, 2, &mut self.faces[k * 1024..(k + 1) * 1024])?;
                 self.alive[k] = false;
             }
         }
+        Ok(())
+    }
+
+    /// #97 mod menu_bar: the MENU list over `frame` (the frame drawn with MENU pressed), item `lit` lit, `grey` items
+    /// with the strip shade.
+    pub fn menu_list(&self, iso: &str, exe: &str, lit: Option<usize>, grey: &[bool; 6], frame: &mut [u8]) -> Result<(), i32> {
+        let c = common(iso)?;
+        let d = panel::panel_data(iso, exe)?;
+        let id = crate::invdraw::inv_data(iso, exe)?;
+        let mut table0 = self.table0;
+        let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
+        crate::menubar::draw_list(&mut p, &id, lit, grey);
         Ok(())
     }
 
@@ -264,17 +455,161 @@ impl Screen {
         Ok(())
     }
 
-    pub fn popup(&mut self, iso: &str, exe: &str, w: &World, k: u8, frame: &mut [u8]) -> Result<(), i32> {
+    /// #79 Insert #14238 item 10: the long-hover card of mark socket `m` over a drawn frame.
+    pub fn mark_card(&mut self, iso: &str, exe: &str, w: &World, m: &panel::MarkSocket, frame: &mut [u8]) -> Result<(), i32> {
         let c = common(iso)?;
         let d = panel::panel_data(iso, exe)?;
+        let mut table0 = self.table0;
+        let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
+        panel::draw_mark_card(&mut p, &w.soldiers, &w.knowledge, &w.tiles, m);
+        Ok(())
+    }
+
+    /// #83 Insert #14253 item 4: the long-hover card of enemy socket i (entry `e`) over a drawn frame.
+    pub fn enemy_card(&mut self, iso: &str, exe: &str, e: &crate::enemyrow::Entry, i: usize, left: i32,
+                      frame: &mut [u8]) -> Result<(), i32> {
+        let c = common(iso)?;
+        let d = panel::panel_data(iso, exe)?;
+        let mut table0 = self.table0;
+        let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
+        crate::enemyrow::draw_card(&mut p, e, i, crate::enemyrow::Place::now(left));
+        Ok(())
+    }
+
+    /// #83 Insert #15169: the gold frame round enemy socket i after Enter / Shift+Enter, over a drawn frame.
+    pub fn enemy_show_frame(&mut self, iso: &str, exe: &str, i: usize, left: i32, frame: &mut [u8]) -> Result<(), i32> {
+        let c = common(iso)?;
+        let d = panel::panel_data(iso, exe)?;
+        let mut table0 = self.table0;
+        let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
+        crate::enemyrow::draw_show_frame(&mut p, i, crate::enemyrow::Place::now(left));
+        Ok(())
+    }
+
+    /// #80 mod hold_hint: the hint box of a right hold over a drawn frame (no pixel outside `view` changes).
+    pub fn hold_hint(&mut self, iso: &str, exe: &str, rows: &[crate::holdhint::Row], press: (i32, i32),
+                     view: (i32, i32, i32, i32), frame: &mut [u8]) -> Result<(), i32> {
+        let c = common(iso)?;
+        let d = panel::panel_data(iso, exe)?;
+        let mut table0 = self.table0;
+        let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
+        crate::holdhint::draw(&mut p, rows, press, view);
+        Ok(())
+    }
+
+    /// #80 mod hold_hint (Insert #15263 part 2b): the box rect that `hold_hint` draws for these arguments.
+    pub fn hold_hint_rect(&mut self, iso: &str, exe: &str, rows: &[crate::holdhint::Row], press: (i32, i32),
+                          view: (i32, i32, i32, i32)) -> Result<(i32, i32, i32, i32), i32> {
+        let c = common(iso)?;
+        let d = panel::panel_data(iso, exe)?;
+        let mut table0 = self.table0;
+        let mut buf = [0u8; 0];
+        let p = Painter { d: &d, buf: &mut buf, table0: &mut table0, table29: panel::table29(&c) };
+        Ok(crate::holdhint::rect_of(&p, rows, press, view))
+    }
+
+    /// #107 mod event_log: the log window over `frame` at `rect` with the ring lines now (names and quotes from `w`).
+    pub fn event_log(&mut self, iso: &str, exe: &str, w: &World, rect: (i32, i32, i32, i32), frame: &mut [u8]) -> Result<(), i32> {
+        let c = common(iso)?;
+        let d = panel::panel_data(iso, exe)?;
+        let quotes = crate::eventlog::quotes(iso, exe);
+        let words = crate::eventlog::WorldWords { soldiers: &w.soldiers, quotes: &quotes };
+        let rows = ((rect.3 - 8) / crate::eventlog::LINE_H) as usize;
+        let lines = crate::eventlog::window_lines(&words, rows, crate::eventlog::chars(rect.2));
+        let mut table0 = self.table0;
+        let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
+        crate::eventlog::draw(&mut p, rect, &lines);
+        Ok(())
+    }
+
+    /// Insert #15263 part 2c: a tab of the ui_revamp tab bar at (0, 0) of `frame` (rows of 320), `uirevamp::draw_tab`.
+    pub fn ui_tab(&mut self, iso: &str, exe: &str, pal: &[u8; 768], label: &str, open: bool, frame: &mut [u8]) -> Result<(), i32> {
+        let c = common(iso)?;
+        let d = panel::panel_data(iso, exe)?;
+        let mut table0 = self.table0;
+        let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
+        crate::uirevamp::draw_tab(&mut p, pal, (0, 0), label, open);
+        Ok(())
+    }
+
+    /// Insert #15263 part 2c (b): an action bar button at (0, 0) of `frame` (rows of 320).
+    pub fn ui_act_button(&mut self, iso: &str, exe: &str, pal: &[u8; 768], w: i32, label: &str, on: bool, grey: bool, frame: &mut [u8]) -> Result<(), i32> {
+        let c = common(iso)?;
+        let d = panel::panel_data(iso, exe)?;
+        let mut table0 = self.table0;
+        let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
+        crate::uirevamp::draw_act_button(&mut p, pal, (0, 0), w, label, on, grey);
+        Ok(())
+    }
+
+    /// The stat card of slot k over `frame`. `grow` = the one card of a hold on the bars (the #73 mod grows only that
+    /// one: key S shows all cards at once, and grown cards would cover each other).
+    pub fn popup(&mut self, iso: &str, exe: &str, w: &mut World, k: u8, grow: bool, frame: &mut [u8]) -> Result<(i32, i32, i32, i32), i32> {
+        let c = common(iso)?;
+        let d = panel::panel_data(iso, exe)?;
+        // #73 mod: with `stat_tips` on, the card grows by the penalty rows (and rises to stay on the screen).
+        let pen = if grow && stat_tips_on() { stat_penalty(w, k as usize) } else { None };
+        let lost = stats_lost(w, k as usize);
         // The panel buffer is the screen as drawn so far; the popup goes into a copy, the block is copied back.
         let mut buf = frame.to_vec();
         let mut table0 = self.table0;
         let mut p = Painter { d: &d, buf: &mut buf, table0: &mut table0, table29: panel::table29(&c) };
         panel::draw_popup(&mut p, &w.soldiers, k as usize);
+        let mut rows = pen.map(|pen| panel::stat_rows(&pen, &lost));
+        // #76 Insert #14330: a perk that raises max AP now (Turtle's Bastion, a nervous merc alone) makes the AP/TURN
+        // number blue and adds its cause row. Perk part = AP per turn - the floored step 4 (out[1] - out[2] - out[3]).
+        if let (Some(pen), Some(rows)) = (pen, rows.as_mut()) {
+            perk_ap_rows(&w.soldiers[k as usize * REC..(k as usize + 1) * REC], &pen, rows);
+        }
+        // #79 place C (Insert #14203 item 6, #14238 item 10): the words of the active merc marks as card rows (the
+        // held card only, as the #73 rows; none while Shift+B hides the marks).
+        if grow && panel::spotted_eye_on() && panel::marks_shown() && panel::marks_place() == 2 {
+            let marks = panel::slot_marks(&w.soldiers, &w.knowledge, &w.tiles, k as usize);
+            if !marks.is_empty() {
+                rows.get_or_insert_with(Vec::new).extend(marks.iter().map(|&m| (panel::mark_word(m), String::new(), panel::MARK_WORD)));
+            }
+        }
+        // #76 merc_perks display (Insert #14316 todo 4): one TRAIT row per trait of the held card (perk_display show),
+        // discover: the fired ones + one "?" row (screen::trait_rows), none (off or no trait).
+        if grow {
+            let r = &w.soldiers[k as usize * REC..(k as usize + 1) * REC];
+            let mut t = trait_rows(r);
+            t.extend(concussion_row(r, w.day));
+            t.extend(cover_rows(r, w.combat != 0, |n| {
+                w.tiles.get(n as usize * 8 + 1).is_some_and(|&o| ja1logic::ai::sight::brush_object(o))
+            }));
+            if !t.is_empty() {
+                rows.get_or_insert_with(Vec::new).extend(t);
+            }
+        }
+        // #76 Insert #14330: Larry's dose today: a DOSE row and the stat number in blue (bonus) or red (malus).
+        let dose = if grow { perk_dose(&w.soldiers[k as usize * REC..(k as usize + 1) * REC], &w.profiles, w.day) } else { None };
+        if let Some((i, d)) = dose {
+            let row = dose_row(i, d);
+            panel::popup_number_in(&mut p, &w.soldiers[k as usize * REC..(k as usize + 1) * REC], 2 + i, row.2);
+            rows.get_or_insert_with(Vec::new).push(row);
+        }
+        if pen.is_some() {
+            // POPUP rows 2, 3, 4 = agility, dexterity, wisdom.
+            for (i, &n) in lost.iter().enumerate() {
+                if n > 0 {
+                    panel::popup_number_in(&mut p, &w.soldiers[k as usize * REC..(k as usize + 1) * REC], 2 + i, panel::STAT_RED);
+                }
+            }
+        }
         let (sx, sy) = slot_origin(k as usize);
-        panel::popup_to_screen(&buf, frame, k as usize, sx, sy);
-        Ok(())
+        let rows = rows.map(|r| panel::stat_lines(&d.fonts, &r, panel::STAT_RIGHT_CARD));
+        let ext = rows.as_ref().map_or(0, |r| panel::stat_ext(r.len()));
+        let (x0, y0) = panel::popup_corner(k as usize, sx, sy, ext);
+        panel::popup_to_screen(&buf, frame, k as usize, sx, y0);
+        if let Some(rows) = rows {
+            let mut table0 = self.table0;
+            let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
+            panel::draw_stat_ext(&mut p, x0, y0, &rows);
+        }
+        // -> the card's frame rect (plan D part 3: the ui_revamp stat card cuts it out by this rect): the 100 x 42 card,
+        // its grown part (draw_stat_ext rows 39 .. 42 + ext) below.
+        Ok((x0, y0, panel::POP_W, panel::POP_H + ext))
     }
 
     /// The whole screen (panel.md "The front-end's tactical screen"): the 8 slots ("Drawing one slot"), then the map
@@ -286,6 +621,7 @@ impl Screen {
         let c = common(iso)?;
         let d = panel::panel_data(iso, exe)?;
         let t = tileset_data(iso, tileset)?;
+        sibling_team(&w.soldiers);
         let mut buf = vec![0u8; (PW * PH) as usize];
         // cursor.md "Light": the portrait under the mouse (or of the merc under the mouse on the map) is lit.
         let lit = crate::enter::lit_slot();
@@ -361,9 +697,38 @@ impl Screen {
             if let Some(i) = self.pressed {
                 crate::strips::button_face(&mut p, i, true);
             }
+            // #97 mod menu_bar: DONE, INV and MENU over the six 1.13b buttons (MENU pressed while held or its list
+            // shows; grey only with the enemies' turn shade 0x18).
+            if crate::menubar::on() && env.top != 0 && env.opt < 3 {
+                let grey = env.shade_last >= crate::strips::BUTTON_FIRST + crate::menubar::MENU as i32;
+                crate::menubar::strip_overlay(&mut p, &id, grey, self.pressed == Some(crate::menubar::MENU) || self.menu_open);
+            }
             // SlotMouse 0x118F3 draws "cont" on the screen, over the strips' slot redraw.
             if w.opt_onscreen < 2 {
                 panel::draw_cont(&mut p, self.cont, &w.soldiers);
+                // #79 mod spotted_eye: the marks over the faces (and over "cont").
+                if panel::spotted_eye_on() {
+                    panel::draw_spotted(&mut p, &w.soldiers, &w.knowledge, &w.tiles);
+                }
+            }
+        }
+        // #83 mod enemy_row: the enemy sockets at the top-left of the map view (view modes 1 and 2; not the overview
+        // or the full view). Draw only.
+        // The memory follows the sight and the turns in every view mode, so a turn in the overview still counts.
+        if crate::enemyrow::on() {
+            self.enemy_track.update(&w.soldiers, &w.knowledge, w.day as u16, w.cur_sector, crate::enemyrow::mercs_turn(w.selected, w.update.interrupt_turn));
+        }
+        if crate::enemyrow::on() && matches!(w.opt_onscreen, 1 | 2) {
+            let rows = self.enemy_track.entries(&w.soldiers);
+            let mut p = Painter { d: &d, buf: &mut buf, table0: &mut self.table0, table29: panel::table29(&c) };
+            // Item 5 (enemy_marks): the grey busts on the map under the row.
+            if crate::enemyrow::marks_on() {
+                crate::enemyrow::draw_marks(&mut p, &rows, &w.soldiers, &w.tiles, (w.view_x, w.view_y, view_w, view_h), left, top);
+            }
+            // Insert #14955: with menu_bar on too, the row stands in the top strip. Insert #15263 part 2b: on the
+            // ui_revamp canvas the map-corner row goes to the corner of the big view (main.rs), not into this frame.
+            if crate::enemyrow::in_strip() || !crate::uirevamp::logic_wide() {
+                crate::enemyrow::draw(&mut p, &rows, crate::enemyrow::Place::now(left));
             }
         }
         if blink_step {
@@ -404,6 +769,67 @@ pub fn bar_hover(slot_hover: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mod `cover` (Insert #15182 part 2): the CAMO / CROUCH / COVER rows show only while each effect acts.
+    #[test]
+    fn cover_rows_only_while_active() {
+        use ja1logic::{ai::sight, perks};
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = vec![0u8; REC];
+        r[0x114..0x116].copy_from_slice(&1130u16.to_le_bytes());
+        r[0x1E8] = 4; // standing
+        let bush = |t: i32| move |n: i32| n == t;
+        let rows = |r: &[u8], combat: bool, b: i32| cover_rows(r, combat, bush(b)).into_iter().map(|x| format!("{} {}", x.0, x.1)).collect::<Vec<_>>();
+        perks::perk_display_set(0);
+        sight::cover_set(true);
+        assert!(rows(&r, true, 1131).is_empty(), "standing, no camo: the card stays as it was");
+        r[0x1B1] = 3;
+        r[0x1B3] = 3; // water: camo does nothing there
+        assert!(rows(&r, true, 1131).is_empty());
+        r[0x1B3] = 1;
+        assert_eq!(rows(&r, true, 1131), ["CAMO   : -30 SPOT"]);
+        r[0x1E8] = 5; // crouched
+        assert_eq!(rows(&r, true, 1131), ["CAMO   : -30 SPOT", "CROUCH : -20 HIT", "COVER  : -10 SPOT"]);
+        assert_eq!(rows(&r, true, 1132), ["CAMO   : -30 SPOT", "CROUCH : -20 HIT"], "brush 2 squares away");
+        assert_eq!(rows(&r, false, 1131), ["CAMO   : -30 SPOT"], "no fight: no CROUCH");
+        r[0x1B1] = 0;
+        assert_eq!(rows(&r, true, 1130 + 56), ["CROUCH : -20 HIT", "COVER  : -15 SPOT"]);
+        assert_eq!(rows(&r, true, 1130), ["CROUCH : -20 HIT", "COVER  : -15 SPOT"], "own square");
+        perks::perk_display_set(2);
+        assert!(rows(&r, true, 1131).is_empty(), "perk_display off");
+        perks::perk_display_set(0);
+        sight::cover_set(false);
+        assert!(rows(&r, true, 1131).is_empty(), "mod off");
+    }
+
+    /// #76 Tex's DRAW row: READY with no last target (+0xD0 = 0xFFFF), SPENT with one; discover hides it until his
+    /// Quick Draw fired; another merc or the mod off: no row.
+    #[test]
+    fn tex_draw_row() {
+        use ja1logic::perks;
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = vec![0u8; REC];
+        r[0x179] = perks::TEX;
+        let draw = |r: &[u8]| trait_rows(r).into_iter().find(|x| x.0 == "DRAW   :").map(|x| x.1);
+        perks::merc_perks_set(true);
+        perks::perk_display_set(0);
+        r[0xD0..0xD2].copy_from_slice(&[0xFF, 0xFF]);
+        assert_eq!(draw(&r).as_deref(), Some("READY"));
+        r[0xD0..0xD2].copy_from_slice(&[0x01, 0x06]);
+        assert_eq!(draw(&r).as_deref(), Some("SPENT"));
+        perks::perk_display_set(1);
+        perks::found_clear();
+        assert_eq!(draw(&r), None);
+        perks::find(perks::TEX, perks::FOUND_MOD);
+        assert_eq!(draw(&r).as_deref(), Some("SPENT"));
+        perks::perk_display_set(0);
+        r[0x179] = perks::LARRY;
+        assert_eq!(draw(&r), None);
+        r[0x179] = perks::TEX;
+        perks::merc_perks_set(false);
+        assert_eq!(draw(&r), None);
+        perks::found_clear();
+    }
 
     /// Ledger row ja1front:19246 (panel.md "The front-end's tactical screen"): only merc slots 0..7 start the stat popup.
     #[test]
@@ -513,6 +939,40 @@ mod tests {
         let mut want = sc.faces[..1024].to_vec();
         panel::load_face(&iso, &panel::panel_data(&iso, &exe).unwrap(), 6, 1, &mut want).unwrap();
         assert_eq!(sc.faces[..1024], want[..]);
+    }
+
+    /// Insert #14823 A: hp 0 with the fall still running keeps the alive face; op 186 death_show (quiet 1, no morph
+    /// frames) gives the last morph frame (kind 2); a loud death's morph frame clears the pending face, so the next
+    /// call does not load the skull over the morph.
+    #[test]
+    fn dead_face_waits_for_death_show() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let (iso, exe) = (format!("{}/rom/JA1.gog", root), format!("{}/build/game113b/JA.EXE", root));
+        if !std::path::Path::new(&exe).exists() {
+            eprintln!("rom/ or build/game113b missing: skipped");
+            return;
+        }
+        let mut w = World::new_game(&iso, &exe, 2, 1).unwrap();
+        w.soldiers[0x182] = 1;
+        w.soldiers[0x183] = 20;
+        w.soldiers[0x179] = 5;
+        let mut sc = Screen::new(&iso, &exe, &mut w).unwrap();
+        let alive = sc.faces[..1024].to_vec();
+        w.soldiers[0x183] = 0;
+        sc.update_faces(&iso, &exe, &w).unwrap();
+        assert!(sc.alive[0] && sc.faces[..1024] == alive[..], "hp 0 in the fall: the alive face stays");
+        panel::note_dead_face(0);
+        sc.update_faces(&iso, &exe, &w).unwrap();
+        let mut skull = alive.clone();
+        panel::load_face(&iso, &panel::panel_data(&iso, &exe).unwrap(), 5, 2, &mut skull).unwrap();
+        assert!(!sc.alive[0] && sc.faces[..1024] == skull[..], "after death_show: the last morph frame");
+        // A loud death: the morph frame 0 is in the buffer; the next frame's update keeps it.
+        let mut sc = Screen::new(&iso, &exe, &mut w).unwrap();
+        panel::note_dead_face(0);
+        sc.morph_frame(&iso, &exe, &w, 0, 0).unwrap();
+        let f0 = sc.faces[..1024].to_vec();
+        sc.update_faces(&iso, &exe, &w).unwrap();
+        assert!(sc.faces[..1024] == f0[..] && f0 != skull, "the morph frame 0 stays");
     }
 
     #[test]

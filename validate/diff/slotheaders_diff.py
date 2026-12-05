@@ -83,7 +83,7 @@ try:
                 name = r.randbytes(r.randrange(27)).replace(b"\0", b"A")
                 files[k] = struct.pack("<H", day) + name.ljust(26, b"\0") + r.randbytes(r.randrange(40))
         for f in os.listdir(tmp):
-            os.remove(os.path.join(tmp, f))
+            (shutil.rmtree if os.path.isdir(os.path.join(tmp, f)) else os.remove)(os.path.join(tmp, f))  # KEPT/ (#93)
         for k, b in files.items():
             open(os.path.join(tmp, f"GAME{k}.SAV"), "wb").write(b)
         e.uc.mem_write(rt(DAYS), r.randbytes(20))

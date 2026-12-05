@@ -10,6 +10,9 @@ MouseSetPos, rename, and the game: NewGameInit + PlayLoop. The port: ja1f_menu_r
 which files exist at the end, g_difficulty and the quick-save byte at each game start. The tape's end stops both.
 Not compared: pixels (gate_new_game), the Continue prompt at the program start, the black fade before Set Difficulty
 (the screen is black: the port does not run it), the intro and sound calls of START NEW GAME (filmcue, gate_music).
+--extra goahead (#70 row 54, extra X09): the original runs the 1.15m NewGameSetup bytes (4 rows: GO AHEAD at y 140;
+caves 0x58C85, 0x59D1B, 0x2117E, address helper dword 0x10E71), the port has extra X09 on; the tapes also point at
+the fourth row. Level 3 starts a game with difficulty 3 (NewGameInit makes it Go Ahead: newgame_diff --extra goahead).
 Exits 1 on mismatch.
 """
 import ctypes, os, random, shutil, sys, tempfile
@@ -22,7 +25,10 @@ from unicorn.x86_const import UC_X86_REG_ESP  # noqa: E402
 argv = sys.argv[1:]
 LIB = argv[argv.index("--lib") + 1] if "--lib" in argv else os.path.join(ROOT, "port", "ja1front", "target", "release",
                                                                          "libja1front.so")
-args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] != "--lib")]
+EXTRA = argv[argv.index("--extra") + 1] if "--extra" in argv else None
+if EXTRA not in (None, "goahead"):
+    raise SystemExit("menu_diff: --extra only knows goahead")
+args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] not in ("--lib", "--extra"))]
 ncases = int(args[0]) if args else 500
 dump = args[1] if len(args) > 1 else os.path.join(ROOT, "build", "mem_tac60.bin")
 if not os.path.exists(dump):
@@ -34,6 +40,10 @@ PORT.ja1f_menu_run.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_int, ctypes.c_vo
 
 e = Emu(dump=dump, fast=True)
 rt = e.rt
+if EXTRA:
+    e.put_115m(only=[(0x4F548, 0x4F898), (0x2117E, 0x2118B), (0x59D1B, 0x59D29), (0x58C85, 0x58CBF), (0x10E71, 0x10E75)])
+    PORT.ja1_extras_set.argtypes = [ctypes.c_uint64]
+    PORT.ja1_extras_set(1 << 8)
 MX, MY, MB, DIFF = 0x229D00, 0x229D04, 0x229CF4, 0x22A0CC
 st = {}
 
@@ -186,14 +196,15 @@ def point():
     if c == 2:
         return r.choice([59, 60, 250, 251]), r.randrange(43, 110)
     if c <= 4:
-        return r.randrange(125, 196), r.choice([80, 90, 100, 110, 120]) + r.choice([-1, 0, 2, 6, 12, 13])
+        return r.randrange(125, 196), r.choice([80, 90, 100, 110, 120] + ([140, 140] if EXTRA else [])) + \
+            r.choice([-1, 0, 2, 6, 12, 13])
     if c == 5:
         return r.choice([124, 125, 195, 196]), r.choice([85, 95, 105, 115, 125])
     return r.randrange(320), r.randrange(200)
 
 
 tmp = tempfile.mkdtemp(prefix="menu_diff")
-bad = cases = games = exits = polls = 0
+bad = cases = games = exits = polls = go = 0
 first = None
 for case in range(ncases):
     for lo, b in snap:
@@ -249,7 +260,10 @@ for case in range(ncases):
             b.append(l)
     polls += st["pos"]
     games += a.count("game")
+    go += sum(1 for g_ in st["game_o"] if g_.startswith("game 3 "))
     exits += a.count("exit")
+    # Insert #14729 part 3: the original renames QICKSTRT.SAV to GAME0.SAV; the port copies it (the source stays).
+    renamed = "rename" in a
     # The black fade after START NEW GAME: only the original runs it.
     a2 = []
     for i, l in enumerate(a):
@@ -266,12 +280,13 @@ for case in range(ncases):
         j = next((j for j in range(min(len(a), len(b))) if a[j] != b[j]), min(len(a), len(b)))
         errs.append(f"line {j}: orig {a[max(0, j - 3):j + 3]} port {b[max(0, j - 3):j + 3]}")
     have = (os.path.exists(os.path.join(d, "GAME0.SAV")), os.path.exists(os.path.join(d, "QICKSTRT.SAV")))
-    if have != (st["game0"], st["qs"]):
+    if have != (st["game0"], st["qs"] or renamed):
         errs.append(f"files orig {st['game0'], st['qs']} port {have}")
     if errs:
         bad += 1
         if bad <= 5:
             print(f"case {case} cont {cont} tape {tape[:12]}: {errs}")
 shutil.rmtree(tmp, ignore_errors=True)
-print(f"menu_diff: {ncases} cases, {polls} polls, {games} games, {exits} exits, {bad} mismatches")
-sys.exit(1 if bad or games < ncases // 10 or exits < ncases // 10 else 0)
+print(f"menu_diff{' --extra ' + EXTRA if EXTRA else ''}: {ncases} cases, {polls} polls, {games} games"
+      f"{f' ({go} Go Ahead)' if EXTRA else ''}, {exits} exits, {bad} mismatches")
+sys.exit(1 if bad or games < ncases // 10 or exits < ncases // 10 or (EXTRA and go < ncases // 50) else 0)

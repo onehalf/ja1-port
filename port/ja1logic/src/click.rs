@@ -5,7 +5,6 @@ use super::damage::get8;
 use super::search::{px, py, s16, step, world_dist};
 use super::{op, run, Ai, Ja1Host, Ja1World, NONE, NO_SLOT};
 
-const ITEM_TYPES_LEN: usize = 136 * 12;
 const CLASS_LEN: usize = 256;
 const GROUND_LEN: usize = 200 * 12;
 
@@ -40,7 +39,7 @@ impl Ai {
     // ---- small definitions (click.md "Conventions") ----
     /// Byte b of item type it; SPEC GAP: an item type of 136 and up (or a null table) reads as 0.
     fn c_item(&self, it: u8, b: usize) -> u8 {
-        get8(unsafe { (*self.w).item_types }, ITEM_TYPES_LEN, it as i64 * 12 + b as i64)
+        get8(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), it as i64 * 12 + b as i64)
     }
     fn c_t1_class(&self, b: u8) -> u8 {
         get8(unsafe { (*self.w).t1_class }, CLASS_LEN, b as i64)
@@ -233,7 +232,7 @@ impl Ai {
         let mut walk = false;
         let dist = world_dist(s16(self.rd16(0x116) as i32), s16(self.rd16(0x118) as i32), px(tile), py(tile));
         if dist > reach as i16 as i32 {
-            if it == 0 || (it > 0x23 && it != 0x5D) || range == 1 {
+            if it == 0 || (it > 0x23 && !crate::perks::is_rock(it)) || range == 1 { // Insert #14788: is_rock
                 walk = true;
                 if it != 0 {
                     self.wr8(0x1A6, it);
@@ -363,7 +362,9 @@ impl Ai {
         match it {
             0 => {
                 if tile == me {
-                    self.c_use(tile, Use { cost: 4, sound: Some(0), task: 0xFF, anim: 0xB, reset: 0, face: None }, &mut done);
+                    // Mod merc_perks (Insert #15515 part 6): Jimmy's In and Out pick-up AP (1.13b 4).
+                    let cost = crate::perks::in_out_pickup_ap(self.rd8(0x179), self.rd8(0x192)) as u8;
+                    self.c_use(tile, Use { cost, sound: Some(0), task: 0xFF, anim: 0xB, reset: 0, face: None }, &mut done);
                 } else {
                     let d = self.face_point(tile);
                     if self.tile_standable(tile) < 0 {
@@ -424,7 +425,8 @@ impl Ai {
                 }
                 finish(done)
             }
-            0x14 | 0x16 | 0x18 | 0x1A | 0x1C | 0x1D | 0x5D => {
+            // Insert #14788: the baseball (mod) throws as a rock.
+            x if matches!(x, 0x14 | 0x16 | 0x18 | 0x1A | 0x1C | 0x1D) || crate::perks::is_rock(x) => {
                 let c = self.c_action_ap(tile);
                 if self.c_ap_check(c, 0) {
                     let d = self.face_point(tile);
@@ -593,12 +595,12 @@ impl Ai {
         if self.anim_col(a, 1) == 0 {
             return -4;
         }
-        // 2.
-        let it = self.rd8(0);
+        // 2. (Body Slam Part A, Insert #14664: It's empty hand = the Knife, count 1.)
+        let it = self.hand_item();
         if !(1..=0x10).contains(&it) && self.c_item(it, 2) != 0x95 {
             return -6;
         }
-        if self.rd8(1) == 0 {
+        if self.rd8(1) == 0 && it == self.rd8(0) {
             return -5;
         }
         // 3.
@@ -676,7 +678,8 @@ impl Ai {
         if c < 0 {
             let m = self.s8(0x190);
             let p = if m > 0 { m / 2 + 0x14 } else { 0x14 };
-            if self.random(0x64) < p {
+            // Mod merc_perks, Boss's Fix the Unfixable Rank II (Insert #15515 part 4): the clear needs no roll.
+            if crate::perks::boss_unjam(self.rd8(0x179), self.rd8(0x192)) || self.random(0x64) < p {
                 self.wr8(1, (-c) as u8);
                 self.call(op::ITEM_PANEL, &[slot, 0, 1]);
                 self.call(op::CRY, &[self.rd8(0x179) as i32, -1, 1, 1, 1]);

@@ -9,6 +9,9 @@ holds nothing. The original runs AssignScreen? 0x4891C in Unicorn (input polls 0
 until the script ends. The port = port/ja1front ja1f_assign_panel. Compared: the screen and the panel buffer, team
 slots 0..8, the selected slot, the store view, current record, top type, shown types, V, the loader result and the
 last mouse move. Exits 1 on any mismatch.
+--extra arrows (#70 row 40, extra X08 ARROWS): the original runs the 1.15m AssignScreen key bytes (0x48A2F -> cave
+0x199BC, the address helper 0x8AC7D and its dword 0x10E71), the port extra X08; the script also holds extended keys
+(arrows and a few others, own random stream) that kbhit 0x5616C / getch 0x560F4 hand out after their poll.
 """
 import ctypes, os, random, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,7 +25,9 @@ import assign_fuzz as fz             # noqa: E402
 argv = sys.argv[1:]
 LIB = argv[argv.index("--lib") + 1] if "--lib" in argv else os.path.join(ROOT, "port", "ja1front", "target", "release",
                                                                          "libja1front.so")
-args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] != "--lib")]
+args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] not in ("--lib", "--extra"))]
+EXTRA = argv[argv.index("--extra") + 1].split(",") if "--extra" in argv else []
+assert all(x == "arrows" for x in EXTRA), EXTRA
 ncases = int(args[0]) if args else 300
 dump = args[1] if len(args) > 1 else os.path.join(ROOT, "build", "mem_tac60.bin")
 PORT = None
@@ -53,6 +58,11 @@ def pic(name):
 
 
 e = Emu(dump=dump, fast=True)
+if EXTRA:
+    e.put_115m(only=[(0x48A2F, 0x48A35), (0x199BC, 0x199F3), (0x10E71, 0x10E75)])
+if PORT:
+    PORT.ja1_extras_set.argtypes = [ctypes.c_uint64]
+    PORT.ja1_extras_set(1 << 7 if EXTRA else 0)
 
 
 def load(em, eax, edx, ebx, ecx):
@@ -78,7 +88,9 @@ def poll(em, *_):
         em.stop_reason = "script end"
         em.uc.emu_stop()
         return 0
-    x, y, b = st["ev"][j]
+    x, y, b = st["ev"][j][:3]
+    if len(st["ev"][j]) > 3:
+        st["keys"] += [0, st["ev"][j][3]]
     e.w32(e.rt(MOUSE_X), x)
     e.w32(e.rt(MOUSE_Y), y)
     e.w8(e.rt(BUTTONS), b)
@@ -92,9 +104,11 @@ def mouse_to(em, eax, edx, *_):
     return 0
 
 
-for a in (0x67BF0, 0x673AC, 0x67E18, 0x67E30, 0x67478, 0x47AE4, 0x5C8A0, 0x5C880, 0x5616C, 0x28698, 0x5C900,
+for a in (0x67BF0, 0x673AC, 0x67E18, 0x67E30, 0x67478, 0x47AE4, 0x5C8A0, 0x5C880, 0x28698, 0x5C900,
           0x6742C, 0x67444):
     e.stub(e.rt(a), lambda em, *_: 0)
+e.stub(e.rt(0x5616C), lambda em, *_: 1 if st.get("keys") else 0)     # kbhit: a scripted key waits
+e.stub(e.rt(0x560F4), lambda em, *_: st["keys"].pop(0) if st.get("keys") else 0)   # getch: 0, then the scan code
 def tip(em, *_):
     st["tip"] = st.get("tip", 0) + 1
     if os.environ.get("PANEL_V"): print("tip at poll", st["polls"], st["ev"])
@@ -164,6 +178,8 @@ def busy(x, y):
     return any(a <= x <= c and b <= y <= d for a, b, c, d in rects)
 r = random.Random(int(os.environ.get("PANEL_SEED", 1)))
 edge = random.Random(2)
+keyr = random.Random(8)                      # --extra: own stream for the keys
+KEYS = [0x4B, 0x4D, 0x48, 0x50]   # arrows only: another key runs the hover in the same pass (a tooltip, not modelled)
 bad = 0
 outcomes = {}
 for i in range(ncases):
@@ -246,8 +262,17 @@ for i in range(ncases):
         ev += [(x, y, 1), (x, y, 0)] + ([(x, y, 0)] if kind.startswith("b1") else [])
         if kind == "face":
             break
+        while EXTRA and keyr.random() < 0.5:     # keys after this press, the mouse where it is
+            scan = keyr.choice(KEYS)
+            presses.append((-1 - (0x80 | scan), 0))
+            kinds.append(f"key{scan:02x}")
+            while True:                          # the mouse on nothing (no tooltip in the idle polls)
+                kx, ky = keyr.randrange(320), keyr.randrange(200)
+                if not busy(kx, ky):
+                    break
+            ev += [(kx, ky, 0, scan), (kx, ky, 0)]
     st.clear()
-    st.update(polls=0, ev=ev, warp=None)
+    st.update(polls=0, ev=ev, warp=None, keys=[])
     try:
         e.call(e.rt(0x4891C), max_steps=80_000_000)
         print(f"case {i}: the original returned")
@@ -299,5 +324,5 @@ for i in range(ncases):
                 break
 if os.environ.get("PANEL_V"):
     print("outcomes:", sorted(outcomes.items()))
-print(f"assign_panel_diff: {ncases} cases, {bad} mismatches" + ("" if PORT else " (original only)"))
+print(f"assign_panel_diff{' --extra ' + ','.join(EXTRA) if EXTRA else ''}: {ncases} cases, {bad} mismatches" + ("" if PORT else " (original only)"))
 sys.exit(1 if bad else 0)

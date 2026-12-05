@@ -6,7 +6,9 @@ use super::pay::{merc_leaves, team_compact};
 use super::{Ai, Ja1Host, Ja1World, REC};
 
 const SOLDIERS_LEN: usize = 48 * REC;
-const PROFILES_LEN: usize = 64 * 0x5A;
+fn profiles_len() -> usize {
+    crate::profile_table() * 0x5A
+}
 const ACCOUNTS_LEN: usize = 0xA8;
 const RAISE_VOICE: i32 = 295;
 const RAISE_ASK: i32 = 296;
@@ -44,13 +46,13 @@ impl Ctx {
         put16(unsafe { (*self.w).soldiers }, SOLDIERS_LEN, k as i64 * REC as i64 + off as i64, v)
     }
     fn prof(&self, p: i32, off: usize) -> u8 {
-        get8(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * 0x5A + off as i64)
+        get8(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * 0x5A + off as i64)
     }
     fn prof_put(&self, p: i32, off: usize, v: u8) {
-        put8(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * 0x5A + off as i64, v)
+        put8(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * 0x5A + off as i64, v)
     }
     fn prof16_put(&self, p: i32, off: usize, v: u16) {
-        put16(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * 0x5A + off as i64, v)
+        put16(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * 0x5A + off as i64, v)
     }
     fn acc(&self, off: usize) -> i32 {
         get8(unsafe { (*self.w).accounts }, ACCOUNTS_LEN, off as i64) as i32
@@ -141,7 +143,7 @@ impl Ctx {
         let mut k = 0i32;
         while k < 8 && self.s(k, IN_CUR_SECTOR) != 0 {
             let p = self.s(k, PROFILE_ID) as i32;
-            if self.s(k, HP) == 0 || p >= 60 {
+            if self.s(k, HP) == 0 || !crate::is_aim_merc(p) {
                 k += 1;
                 continue;
             }

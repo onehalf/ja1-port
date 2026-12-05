@@ -71,9 +71,21 @@ pub fn continue_box(iso: &str, exe: &str, q: (&[u8], &str)) -> Result<Vec<Vec<u8
 
 /// DeleteDaySaves 0x37FF0: each day file of the folder `dir`, if it is there.
 pub fn delete_day_files(dir: &std::path::Path) {
+    // #93 Insert #14904 item 2c: an AUTO keep of the set before the delete (port only; no QUICK.SAV = none).
+    crate::quickkeep::auto_keep(dir, crate::quickkeep::Reason::Delete);
+    // #93 (Insert #14813 item 4): any case of the name (a `quick.sav` from a DOS or Windows copy), and QUICK.STS (the
+    // day stats side file of QUICK.SAV, dayloop.rs) goes too. Only files of `dir`: never a file of another game folder.
+    let gone = |p: std::path::PathBuf| {
+        let _ = std::fs::remove_file(crate::iso::any_case(&p));
+    };
     for f in DAY_FILES {
-        let _ = std::fs::remove_file(dir.join(f));
+        gone(dir.join(f));
+        // #43 dg_mercs: the side file goes with its save (none is there with the mod off).
+        gone(crate::dgsave::side_path(&dir.join(f)));
+        gone(crate::perksave::side_path(&dir.join(f)));
+        gone(crate::daylog::side_path(&dir.join(f)));
     }
+    gone(dir.join(crate::dayloop::QUICK_STS));
 }
 
 /// The base of the soldier records' +0x90 value in the file: the anim-script table 0x106C18 at the place where DOS/4GW
@@ -600,6 +612,63 @@ const DAY_BLOCKS: [(usize, usize, usize); 8] = [
     (0x0A41C, 21558, 61),
     (0x0A459, 21619, 30),
 ];
+/// #93 QUICK SAVES rows (Insert #14904 item 4): what `./t savefile` prints of a save (tools/savefile.py summary).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SaveSum {
+    pub day: u16,
+    /// g_balance (0x229FC4).
+    pub funds: i32,
+    /// g_curSector (0x22A039) + 1, None for 0xFF.
+    pub sector: Option<u8>,
+    /// The nicknames (+0x16E, 9 bytes) of the merc slots 0..7 with hpMax (+0x184) set.
+    pub team: Vec<String>,
+}
+
+/// The day-save image of the blocks a QUICK.SAV holds (DAY_BLOCKS, as `restore` builds it; the other bytes 0).
+fn day_image(q: &[u8]) -> Option<Vec<u8>> {
+    if q.len() < FIXED {
+        return None;
+    }
+    let mut d = vec![0u8; SAVE_FIXED_END];
+    d[0..2].copy_from_slice(&q[0..2]);
+    for &(o, s, n) in &DAY_BLOCKS {
+        d[s..s + n].copy_from_slice(&q[o..o + n]);
+    }
+    Some(d)
+}
+
+/// The summary of a day save (`quick` false: DAY.SAV, OFFICE.SAV, GAMEn.SAV) or of a QUICK.SAV, read at the day-save
+/// offsets of world.rs load_save (day = bytes 0..1, the accounts block 20684 + 0x24 = funds, cur_sector 20837, soldiers 28).
+pub fn summary(b: &[u8], quick: bool) -> Option<SaveSum> {
+    let d = if quick { day_image(b)? } else { b.get(..SAVE_FIXED_END)?.to_vec() };
+    let team = (0..8)
+        .map(|k| &d[28 + 0x200 * k..28 + 0x200 * (k + 1)])
+        .filter(|s| s[0x184] != 0)
+        .map(|s| s[0x16E..0x177].iter().take_while(|&&c| c != 0).map(|&c| c as char).collect())
+        .collect();
+    let cur = d[20837];
+    Some(SaveSum {
+        day: u16::from_le_bytes([d[0], d[1]]), // bytes 0..1, as games.rs summary and tools/savefile.py
+        funds: i32::from_le_bytes(d[20720..20724].try_into().unwrap()),
+        sector: (cur != 0xFF).then_some(cur.wrapping_add(1)),
+        team,
+    })
+}
+
+/// The right cell of a QUICK SAVES row (mock v3 Q1): `D2 S39 14,875` (no sector: `D2 - 14,875`).
+pub fn row_cell(s: &SaveSum) -> String {
+    let n = s.funds.unsigned_abs().to_string();
+    let mut g = String::new();
+    for (i, c) in n.chars().enumerate() {
+        if i > 0 && (n.len() - i) % 3 == 0 {
+            g.push(',');
+        }
+        g.push(c);
+    }
+    let sec = s.sector.map_or("-".to_string(), |x| format!("S{}", x));
+    format!("D{} {} {}{}", s.day, sec, if s.funds < 0 { "-" } else { "" }, g)
+}
+
 /// Block 67 (the playing theme) and the soldiers' pointer bytes.
 const THEME: usize = 0x0C9C8;
 
@@ -667,7 +736,24 @@ pub fn write(w: &World, theme: i16) -> Vec<u8> {
 
 /// `write` with the unmodelled bytes = `fill`.
 pub(crate) fn write_fill(w: &World, theme: i16, fill: u8) -> Vec<u8> {
+    write_fill_in(w, theme, fill, crate::uirevamp::logic_wide())
+}
+
+/// Mod `ui_revamp` (Insert #15017 rule 5, saves): with the logic view on (`wide`) the file gets the 1.13b view
+/// `uirevamp::save_view` (224 x 168 round the view's centre, on tile corners, in the sector) and a mode 2 or 3 view
+/// goes to mode 1, so the save loads with the mod off. A 1.13b view of mode 0 or 1 comes out the same.
+pub(crate) fn mod_save_view(c: &mut World) {
+    (c.view_x, c.view_y, c.view_w, c.view_h) = crate::uirevamp::save_view((c.view_x, c.view_y, c.view_w, c.view_h));
+    if c.opt_onscreen > 1 {
+        c.opt_onscreen = 1;
+    }
+}
+
+fn write_fill_in(w: &World, theme: i16, fill: u8, wide: bool) -> Vec<u8> {
     let mut c = w.clone();
+    if wide {
+        mod_save_view(&mut c);
+    }
     // Step 3: the current sector's file from the tiles and the ground items.
     if let Some(slot) = c.tmp_files.get_mut(c.cur_sector as usize) {
         *slot = Some(crate::host::make_tmp_file(&w.tiles, &w.ground_items));
@@ -682,7 +768,7 @@ pub(crate) fn write_fill(w: &World, theme: i16, fill: u8) -> Vec<u8> {
     block5(&mut c, &mut f[0x0A0B2..0x0A0B2 + 854], true);
     walk(&mut c, &mut f, true);
     f[THEME..THEME + 2].copy_from_slice(&theme.to_le_bytes());
-    fixed_state(w, &mut f);
+    fixed_state(&c, &mut f);
     // The tail: the sector files and the item stash as in the day save, then the replay log.
     f.extend_from_slice(&s[SAVE_FIXED_END..]);
     for r in w.replay_log.iter().take(0xFFFF) {
@@ -732,8 +818,69 @@ pub fn restore(w: &mut World, jagged: &[u8], q: &[u8]) -> Result<i16, String> {
 mod tests {
     use super::*;
 
+    /// Insert #14904 item 7: the Rust summary equals `tools/savefile.py` (day, funds, current sector, team; its
+    /// output of 2026-11-29 as literals: no shell-out in port/) on 3 real quick saves, 2 day saves and a quick save
+    /// with changed bytes (day 9, funds -1234, sector index 40, slot 7 hpMax 0); the row cell format.
+    #[test]
+    fn summary_matches_savefile_py() {
+        assert_eq!(row_cell(&SaveSum { day: 2, funds: 14875, sector: Some(39), team: vec![] }), "D2 S39 14,875");
+        assert_eq!(row_cell(&SaveSum { day: 12, funds: -500, sector: None, team: vec![] }), "D12 - -500");
+        assert_eq!(row_cell(&SaveSum { day: 1, funds: 1234567, sector: Some(1), team: vec![] }), "D1 S1 1,234,567");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build");
+        let all = "Grunty, Hector, Tex, It, Vinny, Hurl, Beth, Larry";
+        let cases: [(&str, bool, (u16, i32, u8, &str)); 5] = [
+            ("QUICK_t10.SAV", true, (2, 19200, 59, all)),
+            ("QUICK_t2.SAV", true, (2, 19200, 59, all)),
+            ("QUICK_s59start.SAV", true, (2, 19200, 59, all)),
+            ("DAY_day3.SAV", false, (3, 16335, 60, all)),
+            ("DAY_fight48.SAV", false, (1, 19200, 49, all)),
+        ];
+        let Ok(mut m) = std::fs::read(root.join("QUICK_t2.SAV")) else { return };
+        let mut n = 0;
+        for (name, quick, (day, funds, sec, team)) in cases {
+            let Ok(b) = std::fs::read(root.join(name)) else { continue };
+            let s = summary(&b, quick).unwrap();
+            assert_eq!((s.day, s.funds, s.sector, s.team.join(", ")), (day, funds, Some(sec), team.to_string()), "{name}");
+            n += 1;
+        }
+        assert_eq!(n, 5);
+        m[0..2].copy_from_slice(&9u16.to_le_bytes());
+        m[0xA0B2 + 36..0xA0B2 + 40].copy_from_slice(&(-1234i32).to_le_bytes());
+        m[0xA0B2 + 153] = 40;
+        m[2 + 7 * 0x200 + 0x184] = 0;
+        let s = summary(&m, true).unwrap();
+        assert_eq!((s.day, s.funds, s.sector, s.team.join(", ")), (9, -1234, Some(41), "Grunty, Hector, Tex, It, Vinny, Hurl, Beth".into()));
+        assert_eq!(row_cell(&s), "D9 S41 -1,234");
+        assert_eq!(summary(&m[..1000], true), None, "a short QUICK.SAV");
+    }
+
     /// Restore each of the original's quick saves on a loaded world, write it again: every byte of the fixed part
     /// that a world field holds comes back, and the tail is the same.
+    /// Insert #15017 rule 5, saves: a quick save of a wide logic view holds the 1.13b view round its centre (mode 1),
+    /// and a 1.13b view gives the same bytes with the mod switch on or off.
+    #[test]
+    fn mod_save_view_is_113b() {
+        let (exe, jag, save) = crate::world::tests::files(&[]);
+        let mut w = World::from_files(&exe, &jag, &save).unwrap();
+        (w.view_x, w.view_y, w.view_w, w.view_h, w.opt_onscreen) = (304, 350, 224, 168, 1);
+        assert!(write_fill_in(&w, 3, 0, true) == write_fill_in(&w, 3, 0, false));
+        // A 28 x 24 tile view from tile (12, 19): centre tile (26, 31) -> the 14 x 12 view from (19, 25).
+        (w.view_x, w.view_y, w.view_w, w.view_h, w.opt_onscreen) = (192, 266, 448, 336, 2);
+        let mut c = w.clone();
+        mod_save_view(&mut c);
+        assert_eq!((c.view_x, c.view_y, c.view_w, c.view_h, c.opt_onscreen), (304, 350, 224, 168, 1));
+        let wide = write_fill_in(&w, 3, 0, true);
+        assert!(wide == write_fill_in(&c, 3, 0, false), "the file = the 1.13b world's file");
+        assert!(wide != write_fill_in(&w, 3, 0, false), "off: the file keeps the world's view");
+        // The view window block (SetViewWindow 0x24880) says 14 x 12 tiles from (48, 14).
+        let i32_at = |o: usize| i32::from_le_bytes(wide[o..o + 4].try_into().unwrap());
+        assert_eq!((i32_at(0xE0D2 + 8), i32_at(0xE0D2 + 12), i32_at(0xE0D2 + 16)), (14, 12, 48));
+        // The whole sector view (896 x 784) clamps onto the sector: centre tile (28, 28) -> (21, 22).
+        (c.view_x, c.view_y, c.view_w, c.view_h) = (0, 0, 896, 784);
+        mod_save_view(&mut c);
+        assert_eq!((c.view_x, c.view_y), (16 * 21, 14 * 22));
+    }
+
     #[test]
     fn original_files_round_trip() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

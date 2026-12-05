@@ -19,6 +19,12 @@ them only with `JA1_EVENTS=1`). The recorder also keeps `DIR/day<N>.SAV`, a copy
 per game start (`new game`, `continue`, `quick continue`, `save FILE`). It only reads the world:
 validate/record_diff.py runs one script with and without it and compares saves, world, stdout and event lines.
 
+Insert #15332 part 2: with the event log mod on (`event_log`, `JA1_EVENT_LOG=1`) and no `JA1_RECORD_DIR`, the
+recorder writes only `events.log`, into the game folder of the play (the save folder: `saves/<GAME>/`, MAIN =
+`saves/`; a script writes it only with `JA1_SAVE_DIR`). No day copies, no meta.txt. Lines are only appended. The
+file holds every kind, `ev rnd` included (about 0.2 MB for a quiet day, 0.7 MB for a day with a 15-turn fight;
+#107 c15405). record_diff step 6 and mods_diff run c check it.
+
 ## Names
 
 - `merc K`: slot 0..7 (the player's mercs).
@@ -49,13 +55,16 @@ validate/record_diff.py runs one script with and without it and compares saves, 
 | `ev reload A rounds N` | the empty gun in A's main hand has N rounds again (Reload: a clip from a pocket) |
 | `ev walk A F -> T` / `ev walk A F -> T water` | at the end of a turn (or of the fight, or of the run): A moved from tile F to tile T; `water` = T has move code 5000 or 3600 |
 | `ev wave sector S enemies N` | the enemy count of sector S (0..60) goes up to N, and no enemies left a sector in the same clock minute |
-| `ev day N` | the day counter of the world changes to N (sunrise) |
+| `ev day N sector S` | the day counter of the world changes to N (sunrise); S = current sector (255 = none yet, as at each sunrise before the landing) |
+| `ev enter sector S` | a sector entry or traverse setup ran (host.rs enter_sector / setup_sector); S = the new current sector. Written at the next poll (Insert #15332 part 3: the SECTOR divider of the log window) |
+| `ev load K day N` | a load: K = `quick` (Quick Restore), `day` (Restore Game), `continue` (Continue, Continue last day); N = the loaded world's day. Written at the first poll after the load |
 | `ev clock H:MM` | the game clock (as the wristwatch shows it, 12-hour) before the first of the day clock lines below in a new clock minute |
 | `ev move src S -> D enemies N` | an enemy move (strategic.md Enemy moves): N enemies left S and came into D in the same clock minute (outside a fight and a sector battle) |
 | `ev battle sector S guards G tappers T enemies E mines M` | a sector battle (strategic.md Sector battles) of sector S; the counts at its start (op 332 (0)), M = the mines of the sector record (+0xAF); printed at its result message (op 335) |
 | `ev battle end sector S guards G tappers T enemies E owned O` | the end of that battle (op 332 (8)): the counts after it and the owned bit |
 | `ev gained sector S` / `ev lost sector S` | the owned bit (flags bit 0) of sector S (0..59) turns on or off |
 | `ev quit guards N tappers M` | natives quit (strategic.md Natives quit, op 261): N guards (the guard message), M tappers (the drop of the tappers of all sectors; the game's own tapper message shows the guard count, issue #2 row 13) |
+| `ev say A quote Q tile T turn N` / `... near D` | host op 54 merc_message: soldier A shows merc message (DAY quote) Q at its tile T; N = the turn count of `ev turn`. Q = 4 (a nervous merc alone, update.rs ActiveFrame step 3) adds `near D` = the op 124 NearestMerc answer that call used (Insert #14308). DAY 4 also comes from a sector trigger tile or a sensed mine (FireSectorTrigger 0x19F30, every merc's "this area looks dangerous" line): then `near` is 5 or less (the nervous check asked op 124 and did not fire) or missing (merc not nervous). #84 |
 | `ev wage W` | the native wage (Day accounts +0x54) changes to W |
 
 The day clock lines (from `ev day` on) compare the sector table of the first world buffer of the run between polls,

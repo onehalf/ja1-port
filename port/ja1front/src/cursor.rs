@@ -1,6 +1,6 @@
 //! The tactical tile cursor (docs/spec/cursor.md).
 use crate::panel::Font;
-use crate::render::PITCH;
+use crate::render::pitch;
 use crate::sprite::Px;
 use crate::host::{Ja1Host, Ja1World};
 
@@ -55,6 +55,20 @@ pub fn clear_marks_before_quote(c: &mut CursorState) {
     c.wobble_dy = 0;
     c.ap = 0;
     c.tile = 0xC41;
+}
+
+/// the maintainer 12-04 (after Insert #15791): a pointer jump of 1.13b that the port leaves out (op 146 of EndTurn? when
+/// ui_revamp drops the warp, op 157 with port fix P19) ran the next mouse step on the jump's tile, and the tile change
+/// of hover step 3 took away the AP box and the path. `jump` = the tile of the left-out jump, `now` = the tile under the
+/// pointer (None = off the map). When they differ, the box goes now (AP number 0, cursor tile 0xC41), and the next
+/// step at the pointer starts the hover again, as the move back from the jump's place did in 1.13b. True = cleared.
+pub fn jump_left_out(c: &mut CursorState, jump: Option<i32>, now: Option<i32>) -> bool {
+    if jump == now {
+        return false;
+    }
+    c.ap = 0;
+    c.tile = 0xC41;
+    true
 }
 
 impl Default for CursorState {
@@ -115,7 +129,7 @@ pub struct CursorEnv<'a> {
 }
 
 fn put(buf: &mut [u8], x: i32, y: i32, v: u8) {
-    let off = y as i64 * PITCH as i64 + x as i64;
+    let off = y as i64 * pitch() as i64 + x as i64;
     if off >= 0 && (off as usize) < buf.len() {
         buf[off as usize] = v;
     }
@@ -153,8 +167,8 @@ pub fn text(buf: &mut [u8], f: &Font, table0: &mut [u8; 256], s: &[u8], mut x: i
             return; // the two table bytes stay changed
         }
         let mut w = f.widths[c as usize] as i32;
-        if (x as u32).wrapping_add(w as u32) > PITCH as u32 {
-            w = PITCH - x;
+        if (x as u32).wrapping_add(w as u32) > pitch() as u32 {
+            w = pitch() - x;
         }
         let gx = f.x_of(c as usize) as i32;
         for j in 0..f.height as i32 {
@@ -175,7 +189,7 @@ pub fn text(buf: &mut [u8], f: &Font, table0: &mut [u8; 256], s: &[u8], mut x: i
             }
         }
         x += w;
-        if x > PITCH - 1 {
+        if x > pitch() - 1 {
             break;
         }
     }
@@ -197,6 +211,298 @@ fn draw_sprite(buf: &mut [u8], sprites: &[Vec<Px>], n: usize, x: i32, y: i32) {
     }
 }
 
+/// Insert #14169 `qol_keys` (JA1_QOL_KEYS, default on): the quick keys that 1.13b does not have, read once.
+pub fn qol_keys_on() -> bool {
+    crate::config::live::get("qol_keys", || crate::config::read::qol_keys(std::env::var("JA1_QOL_KEYS").ok().as_deref()))
+}
+
+/// Insert #14362 `middle_click`: true = a middle click on a face centres the view only (no select); false (default) =
+/// select + centre. Read at each click (live switch).
+pub fn middle_centre_only() -> bool {
+    crate::config::live::get("middle_click", || crate::config::read::middle_click(std::env::var("JA1_MIDDLE_CLICK").ok().as_deref()))
+}
+
+// ---- #74 mod `aim_chance` (Insert #13869 todo 1; port mod, not in the original, default off) ----
+/// The hit chance label of the combat aim step: (tile << 32) | ja1_aim_preview result; -1 = none. Set when the aim
+/// step starts and at each right click (Hover::aim_label_update), read by cursor_sprite. A static, not a CursorState
+/// field: the cursor state is a C layout that QUICK.SAV and the test interface carry.
+static AIM_LABEL: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+/// The `aim_chance` setting (JA1_AIM_CHANCE = 1), read once.
+pub fn aim_chance_on() -> bool {
+    crate::config::live::get("aim_chance", || crate::config::read::aim_chance(std::env::var("JA1_AIM_CHANCE").ok().as_deref()))
+}
+
+/// #81 mod `item_ping` (Insert #14210; not 1.13b): key R rings every seen ground item in the view for 2 s of real
+/// time, and while R is down. Front-end state only: no world byte, no random number, no game time.
+pub fn item_ping_on() -> bool {
+    crate::config::live::get("item_ping", || crate::config::read::item_ping(std::env::var("JA1_ITEM_PING").ok().as_deref()))
+}
+
+/// The ping's real-time length after the last R press (Insert #14210 todo 2).
+pub const PING_MS: u128 = 2000;
+
+struct Ping {
+    start: Option<crate::dostime::Instant>,
+    down: bool,
+}
+
+static PING: std::sync::Mutex<Ping> = std::sync::Mutex::new(Ping { start: None, down: false });
+
+/// Key R (mod on), `down` = press (false = release): true when a ping starts. Only in the tactical normal view (opt_onscreen != 0, not the overview),
+/// with no item on the cursor, not during round_lock; pause and compress take the key first (tactkeys::route).
+pub fn ping_key(w: &crate::world::World, down: bool) -> bool {
+    let mut p = PING.lock().unwrap_or_else(|e| e.into_inner());
+    if !down {
+        p.down = false;
+        return false;
+    }
+    // A key repeat while R is down starts nothing new (the ring stays while R is down).
+    if p.down || !item_ping_on() || w.opt_onscreen == 0 || w.held[0] != 0 || w.update.round_lock != 0 {
+        return false;
+    }
+    (p.start, p.down) = (Some(crate::dostime::Instant::now()), true);
+    true
+}
+
+/// The ping phase 0..4 when the rings show, else None. `game` = the game's mark_phase while a game mark is up (the rings
+/// pulse in step with it); with no game mark up, a front-end copy of the 100 ms clock (mark_phase is only read).
+pub fn ping_phase(game: Option<i8>) -> Option<i8> {
+    let p = PING.lock().unwrap_or_else(|e| e.into_inner());
+    let ms = p.start?.elapsed().as_millis();
+    if !p.down && ms >= PING_MS {
+        return None;
+    }
+    Some(game.unwrap_or(((ms / 100) % 5) as i8))
+}
+
+/// The log line of a ping start: the view and each ringed tile with the screen place of its ring sprite (the view's
+/// back buffer starts 16 px left of and 14 px below the screen origin of these coordinates).
+pub fn ping_report(w: &crate::world::World) -> String {
+    let t = ping_tiles(&w.tiles, &w.ground_items, (w.view_x, w.view_y, w.view_w, w.view_h));
+    let list: Vec<String> = t.iter().map(|(t, x, y)| format!("{}@{},{}", t, x + 16, y - 14)).collect();
+    format!("item ping on view {} {} tiles {}", w.view_x, w.view_y, list.join(" "))
+}
+
+/// The tiles that get a ping ring: window tiles (the tile mark's place and window test) with a seen ground item
+/// (byte 6 = g < 200, s8 ground_items[12 g + 6] > 0: the ground pass rule, tactical_map.md "Ground items"); unseen (0)
+/// and hidden (0xFF) items get none. Each entry: tile, ring x, ring y.
+pub fn ping_tiles(tm: &[u8], ground: &[u8], view: (i32, i32, i32, i32)) -> Vec<(i32, i32, i32)> {
+    let (vx, vy, vw, vh) = view;
+    let mut out = Vec::new();
+    for t in 0..3136i32 {
+        let Some(&g) = tm.get(t as usize * 8 + 6) else { break };
+        if g >= 200 || ground.get(12 * g as usize + 6).is_none_or(|&b| b as i8 <= 0) {
+            continue;
+        }
+        let (mut x, mut y) = (16 * (t % 56) - vx + 32, 14 * (t / 56) - vy + 28);
+        if tm[t as usize * 8 + 1] != 0 {
+            x -= 3;
+            y -= 3;
+        }
+        if x > 16 && y > 14 && x < vw + 32 && y < vh + 28 {
+            out.push((t, x, y));
+        }
+    }
+    out
+}
+
+/// The `%` glyph of the label (JA_SMALL.FNT has none that reads as one): 4 x 7, #74 "Rules for the build"; it lives in
+/// the font 0 extras table (glyphs.rs, Insert #14228), shared with the #73 stat card's HIT-N% rows.
+pub use crate::glyphs::pct_pixels;
+/// Width of the `%` glyph.
+pub const PCT_W: i32 = crate::glyphs::W;
+
+/// Label colours (tactical palettes): white = clear path, yellow = trees or a window lower it, red `--` = blocked;
+/// shadow 0xFE as the AP number.
+const LABEL_WHITE: u8 = 0xFF;
+const LABEL_YELLOW: u8 = 0x20;
+const LABEL_RED: u8 = 0xC2;
+
+/// The label text and colour of a ja1_aim_preview result: shown = roll x path / 100, rounded to the nearest (the #74
+/// mock: 71 x 32 shows 23); None = no preview.
+pub fn aim_label_text(r: i32) -> Option<(Vec<u8>, u8, bool)> {
+    if r < 0 {
+        return None;
+    }
+    let (roll, path) = (r >> 8, r & 0xFF);
+    Some(match path {
+        0 => (b"--".to_vec(), LABEL_RED, false),
+        100 => (roll.to_string().into_bytes(), LABEL_WHITE, true),
+        _ => (((roll * path + 50) / 100).to_string().into_bytes(), LABEL_YELLOW, true),
+    })
+}
+
+/// The label state for the script report: (tile, roll, path), None = no label.
+pub fn aim_label_report() -> Option<(i32, i32, i32)> {
+    let v = AIM_LABEL.load(std::sync::atomic::Ordering::Relaxed);
+    (v >= 0).then(|| ((v >> 32) as i32, (v as i32) >> 8, v as i32 & 0xFF))
+}
+
+/// Draw the label under the reticule at sprite place (sx, sy): centred on the AP number, digits 11 rows below it.
+fn aim_label(buf: &mut [u8], env: &mut CursorEnv, st: &CursorState, sx: i32, sy: i32) {
+    let v = AIM_LABEL.load(std::sync::atomic::Ordering::Relaxed);
+    if v < 0 || (v >> 32) as i32 != st.tile {
+        return;
+    }
+    let Some((s, fg, pct)) = aim_label_text(v as i32) else { return };
+    let (px, x) = label_pixels(env.font0, &s, pct);
+    // Centred on the AP number (x sx + 9 - mode); the font's top row 14 rows below the sprite place (font 0 text
+    // draws one row above its y: the AP number's y is sy + 4, its top row sy + 3).
+    let (left, top) = aim_label_place(&px, sx + 9 - st.mode as i32 - x / 2, sy, env.view_w, env.view_h);
+    outlined(buf, pitch(), &px, left, top, fg);
+}
+
+/// Insert #14408: the place (left, top) of label pixels `px` (outline 1 pixel around them) for a reticule at sprite
+/// place row `sy`, centred at `left`. Under the reticule (top sy + 14) when its bottom outline row stays in the view
+/// (back buffer rows 28 .. 28 + view_h - 1, columns 32 .. 32 + view_w - 1), else above it: the bottom outline row 2
+/// rows above sy. Then moved sideways only as far as needed to keep the outline inside the view.
+pub fn aim_label_place(px: &[(i32, i32)], left: i32, sy: i32, view_w: i32, view_h: i32) -> (i32, i32) {
+    let (Some(maxj), Some(mini), Some(maxi)) =
+        (px.iter().map(|p| p.1).max(), px.iter().map(|p| p.0).min(), px.iter().map(|p| p.0).max())
+    else {
+        return (left, sy + 14);
+    };
+    let mut top = sy + 14;
+    if top + maxj + 1 > 28 + view_h - 1 {
+        top = sy - 3 - maxj;
+    }
+    let mut left = left;
+    if left + maxi + 1 > 32 + view_w - 1 {
+        left = 32 + view_w - 2 - maxi;
+    }
+    if left + mini - 1 < 32 {
+        left = 33 - mini;
+    }
+    (left, top)
+}
+
+/// The #74 label look (also #86 action_chance): font 0 glyph pixels of `s` (sheet value 0xFF; the font's own shadow
+/// pixels 0xFE are left out), then the % glyph when `pct`; (0, 0) = the font's top-left. Returns the pixels and the
+/// width.
+pub fn label_pixels(f: &Font, s: &[u8], pct: bool) -> (Vec<(i32, i32)>, i32) {
+    let mut px: Vec<(i32, i32)> = Vec::new();
+    let mut x = 0;
+    for &b in s {
+        if b == b'%' {   // JA_SMALL.FNT's own % reads as an X: the #74 glyph (#86 labels have it inside the line)
+            px.extend(pct_pixels().map(|(i, j)| (x + i, j + AIM_GLYPH_DY)));
+            x += PCT_W;
+            continue;
+        }
+        let c = b as usize - 0x20;
+        let (w, gx) = (f.widths.get(c).copied().unwrap_or(0) as i32, f.x_of(c) as i32);
+        for j in 0..f.height as i32 {
+            for i in 0..w {
+                if f.sheet.get(j as usize * f.pitch + (gx + i) as usize) == Some(&0xFF) {
+                    px.push((x + i, j));
+                }
+            }
+        }
+        x += w;
+    }
+    if pct {
+        px.extend(pct_pixels().map(|(i, j)| (x + i, j + AIM_GLYPH_DY)));
+        x += PCT_W;
+    }
+    (px, x)
+}
+
+/// Insert #14180: the label glyph pixels `px` at (left, top) with a full 1-pixel outline in 0xFE (all 8 neighbours of
+/// each glyph pixel, then the glyph pass on top in `fg`), so the label stays legible on a white wall too. `pitch` =
+/// the buffer's row length (the back buffer 384, a 320 screen).
+pub fn outlined(buf: &mut [u8], pitch: i32, px: &[(i32, i32)], left: i32, top: i32, fg: u8) {
+    let mut put = |x: i32, y: i32, v: u8| {
+        let off = y as i64 * pitch as i64 + x as i64;
+        if off >= 0 && (off as usize) < buf.len() {
+            buf[off as usize] = v;
+        }
+    };
+    for &(i, j) in px {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if (dx, dy) != (0, 0) {
+                    put(left + i + dx, top + j + dy, 0xFE);
+                }
+            }
+        }
+    }
+    for &(i, j) in px {
+        put(left + i, top + j, fg);
+    }
+}
+/// The % glyph's top row against the font's top row (the #74 mock).
+const AIM_GLYPH_DY: i32 = 0;
+
+// ---- Body Slam Part A (Insert #14664, mod merc_perks): the fist cursor ----
+/// True while the selected soldier is It with an empty hand (perks::fist_hand); set by the hover and the weapon
+/// cursor, read by cursor_sprite. A static for the same reason as AIM_LABEL.
+static FIST_CURSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn set_fist(wd: &Ja1World, s: usize) {
+    let on = ja1logic::perks::fist_hand(s, rec_byte(wd, s, 0x179), rec_byte(wd, s, 0), false);
+    FIST_CURSOR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The fist picture (a front-end picture, no game file): 11 x 9 pixels from (3, 3), the place of the hand cursor
+/// (sprite 413 + 0x94). `E` = the fill colour of the matching hand picture, `s` = 0x6F (the hand's dark edge).
+const FIST: [&[u8; 11]; 9] = [
+    b"..EsEsEsEs.",
+    b".EEsEsEsEEs",
+    b".EEsEsEsEEs",
+    b"EEEEEEEEEEs",
+    b"EEssssEEEEs",
+    b".EEEEEEEEEs",
+    b"..EEEEEEEs.",
+    b"...EEEEEEs.",
+    b"....EEEEEs.",
+];
+
+/// The hand picture that gives the fist its colour, for knife picture `p` (cursor table bytes): the knife 150 ->
+/// the hand 148, the red knife 118 -> the red hand 119, out of range 169 -> 167. None = not a knife picture.
+pub fn fist_colour_from(p: u8) -> Option<u8> {
+    match p {
+        150 => Some(148),
+        118 => Some(119),
+        169 => Some(167),
+        _ => None,
+    }
+}
+
+/// The fist pixels (x, y, colour) for knife picture `p` with the hand sprites of the bank.
+pub fn fist_pixels(sprites: &[Vec<Px>], p: u8) -> Option<Vec<(i32, i32, u8)>> {
+    let hand = sprites.get(413 + fist_colour_from(p)? as usize)?;
+    let fill = hand.iter().map(|q| q.val).find(|&v| v != 0x6F)?;
+    let mut out = Vec::new();
+    for (y, row) in FIST.iter().enumerate() {
+        for (x, &c) in row.iter().enumerate() {
+            match c {
+                b'E' => out.push((3 + x as i32, 3 + y as i32, fill)),
+                b's' => out.push((3 + x as i32, 3 + y as i32, 0x6F)),
+                _ => {}
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Sprite 413 + p, or the fist when FIST_CURSOR is set and p is a knife picture.
+fn draw_cursor_pic(buf: &mut [u8], sprites: &[Vec<Px>], p: u8, x: i32, y: i32) {
+    draw_cursor_pic_fist(buf, sprites, p, x, y, FIST_CURSOR.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+/// draw_cursor_pic with the fist flag given (unit tests: other test threads set FIST_CURSOR through set_fist).
+fn draw_cursor_pic_fist(buf: &mut [u8], sprites: &[Vec<Px>], p: u8, x: i32, y: i32, fist: bool) {
+    if fist {
+        if let Some(px) = fist_pixels(sprites, p) {
+            for (i, j, v) in px {
+                put(buf, x + i, y + j, v);
+            }
+            return;
+        }
+    }
+    draw_sprite(buf, sprites, 413 + p as usize, x, y);
+}
+
 /// cursor.md "Cursor sprite" with offset (dx, dy).
 pub fn cursor_sprite(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, st: &mut CursorState, dx: i16, dy: i16) {
     let x = 16 * (st.tile % 56) - env.view_x + 32;
@@ -216,9 +522,12 @@ pub fn cursor_sprite(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, s
         let k = st.value as usize * 2 + (st.out_of_range != 0) as usize;
         let p = env.table.get(k).copied().unwrap_or(0);
         let (sx, sy) = (x + dx as i32, y + dy as i32);
-        draw_sprite(buf, sprites, 413 + p as usize, sx, sy);
+        draw_cursor_pic(buf, sprites, p, sx, sy);
         if st.ap != 0 && st.combat != 0 {
             text(buf, env.font0, &mut env.table0, &ap_text(st.ap), sx + 9 - mode, sy + 4, true, fg, sh, true);
+            if st.value == 0x9C {
+                aim_label(buf, env, st, sx, sy);
+            }
         }
     } else {
         let (mut p, mut ox, mut oy) = (st.value, dx, dy);
@@ -228,10 +537,27 @@ pub fn cursor_sprite(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, s
             (st.wobble_dx, st.wobble_dy) = (ox, oy);
         }
         let (sx, sy) = (x + ox as i32, y + oy as i32);
-        draw_sprite(buf, sprites, 413 + p as usize, sx, sy);
+        // The red blink draws picture `value` itself: 0x96 = 150 is the knife picture too.
+        draw_cursor_pic(buf, sprites, p, sx, sy);
         if st.ap != 0 && st.combat != 0 && p != 0xA4 {
             text(buf, env.font0, &mut env.table0, &ap_text(st.ap), sx + 9 - mode, sy + 4, true, fg, sh, true);
+            if p == 0x9C {
+                aim_label(buf, env, st, sx, sy);
+            }
         }
+    }
+}
+
+/// cursor.md "Hover" step 5.2 after the start test: the door wobble count of one hover step (mode 1 holds it).
+/// Port fix P24 (#2 row 68): 1.13b counts on past 0 and reaches the "not started" value -1000 after 155 steps
+/// (550 - 155 x 10), so the door picture starts again: with the mouse still on a door the cursor swaps between the
+/// door and the mode picture (UseItemAt 0x1EA42..0x1EAE7). The fix stops the count at 0 or below (the door picture
+/// stays off until the mouse leaves the door).
+pub fn wobble_count(wobble: i32, mode: u8) -> i32 {
+    if mode == 1 || (ja1logic::fanfix::port_on(24) && wobble <= 0) {
+        wobble
+    } else {
+        wobble - 10
     }
 }
 
@@ -264,7 +590,7 @@ pub fn target_mark(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, st:
 /// cursor.md "Cursor pass": steps 1 and 2 (over the map), the soldier and tile marks (with the soldier records and
 /// the tile map in `marks`), then the tile marker.
 pub fn cursor_pass(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, st: &mut CursorState,
-                   marks: Option<(&[u8], &[u8])>) {
+                   marks: Option<(&[u8], &[u8])>, ground: Option<&[u8]>) {
     if st.tactical_on == 0 || st.overlay_up != 0 {
         return;
     }
@@ -279,6 +605,15 @@ pub fn cursor_pass(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, st:
         }
         if st.view_tile != 0xC41 {
             tile_mark(buf, sprites, env, st, tm);
+        }
+        // #81 item_ping (not 1.13b): after the game's marks, before the tile marker.
+        if let Some(gi) = ground.filter(|_| item_ping_on()) {
+            let up = st.shown_slot < 0x40 || st.spotted < 0x40 || st.view_tile != 0xC41;
+            if let Some(ph) = ping_phase(up.then_some(st.mark_phase)) {
+                for (_, x, y) in ping_tiles(tm, gi, (env.view_x, env.view_y, env.view_w, env.view_h)) {
+                    draw_sprite(buf, sprites, (413 + 0xBB + ph as i32) as usize, x, y);
+                }
+            }
         }
     }
     if st.marker_tile != 0xC41 {
@@ -392,6 +727,37 @@ fn cursor_steps(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, st: &m
     }
 }
 
+// ---- Insert #14260 mod `item_hand` (not 1.13b; default slow): when the pick-up hand shows over a ground item ----
+/// The `item_hand` setting (JA1_ITEM_HAND, ja1.cfg item_hand; read once): 0 = 1.13b (the hand after 200 hover
+/// steps), 1 = slow (also 500 ms of game time on the same tile), 2 = off (never in walk mode).
+pub fn item_hand() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| crate::config::read::item_hand(std::env::var("JA1_ITEM_HAND").ok().as_deref()))
+}
+/// The slow wait in ms of game time (10 ms per game tick, the same in the window and in a script).
+pub const HAND_MS: i32 = 500;
+thread_local! {
+    /// The slow hand's wait: ms left on this tile; 0 = due; -1 = shown (or no count).
+    static HAND_LEFT: std::cell::Cell<i32> = const { std::cell::Cell::new(-1) };
+}
+/// Start the slow wait again (a new cursor tile, or the end of a confirm wait: where 1.13b starts the item timer).
+pub fn hand_restart() {
+    HAND_LEFT.with(|c| c.set(HAND_MS));
+}
+/// `ms` of game time passed with the mouse on the map (Play::pass, before its hover steps).
+pub fn hand_clock(ms: i32) {
+    HAND_LEFT.with(|c| if c.get() > 0 { c.set((c.get() - ms).max(0)) });
+}
+/// The value of the hand in hover step 9 after the 1.13b item timer ran out: `item_hand` 0 = at once, 1 = when the
+/// slow wait is due (then once per tile), 2 = never. `left` = the slow wait (HAND_LEFT); returns (show, new left).
+pub fn hand_shows(mode: u8, left: i32) -> (bool, i32) {
+    match mode {
+        0 => (true, left),
+        1 if left == 0 => (true, -1),
+        _ => (false, left),
+    }
+}
+
 /// cursor.md "Hover": the hover state (C layout: the test interface passes it as it is).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -485,7 +851,7 @@ const REC: usize = 512;
 /// The table 0x964EC, 10 bytes per word. SetSpeakerName has no range test: the word number is the low byte of hp / 15, so
 /// hp 105..119 and 120..127 read the next table (FAINT, DEFINITE), and hp -15..-128 (numbers 248..255) reads into the item
 /// name table at 0x96E9C (bytes of the exe, cut at their 10-byte steps). No game path is known to write such an hp.
-fn health_word(k: usize) -> &'static [u8] {
+pub(crate) fn health_word(k: usize) -> &'static [u8] {
     const WORDS: [&[u8]; 9] = [b"DYING", b"CRITICAL", b"WOUNDED", b"POOR", b"HEALTHY", b"STRONG", b"EXCELLENT", b"FAINT", b"DEFINITE"];
     const PAST: [&[u8]; 8] = [b"   ", b" Ammo   ", b"etonator     ", b"   ", b"n       ", b"niper Scope  ", b"e  ", b"Of Steel"];
     if k >= 248 { PAST[k - 248] } else { WORDS[k] }
@@ -511,6 +877,17 @@ fn anim_word_of(wd: &Ja1World, r: usize) -> u16 {
     unsafe { *wd.soldiers.add(i) as u16 | (*wd.soldiers.add(i + 1) as u16) << 8 }
 }
 
+/// The main hand (type, condition) for the item rules: It's empty hand is the Knife at condition 100 (Body Slam
+/// Part A, Insert #14664, mod merc_perks); the record keeps the empty hand.
+fn hand_of(wd: &Ja1World, s: usize) -> (u8, u8) {
+    let ty = rec_byte(wd, s, 0);
+    if ja1logic::perks::fist_hand(s, rec_byte(wd, s, 0x179), ty, false) {
+        (ja1logic::perks::FIST_AS, 100)
+    } else {
+        (ty, rec_byte(wd, s, 2))
+    }
+}
+
 fn item_byte(wd: &Ja1World, ty: u8, k: usize) -> u8 {
     if wd.item_types.is_null() {
         return 0;
@@ -532,9 +909,10 @@ pub fn weapon_cursor_state(st: &mut CursorState, w: *mut Ja1World, s: usize) {
     let (g, o) = (rec_byte(wd, s, 0x1B2), rec_byte(wd, s, 0x1B4));
     let water = g >= 0x6C && o != 0x1C && o != 0x1F;
     let anim = anim_word_of(wd, s);
-    let ty = rec_byte(wd, s, 0);
+    set_fist(wd, s);
+    let (ty, cond) = hand_of(wd, s);
     if rec_byte(wd, s, 0x183) as i8 as i32 > 14 && !water && anim > 3
-        && (rec_byte(wd, s, 2) as i8 as i32 > 9 || (item_byte(wd, ty, 7) == 0 && item_byte(wd, ty, 9) == 0))
+        && (cond as i8 as i32 > 9 || (item_byte(wd, ty, 7) == 0 && item_byte(wd, ty, 9) == 0))
     {
         st.value = item_byte(wd, ty, 2);
     } else {
@@ -707,7 +1085,11 @@ impl<'a> Hover<'a> {
         self.rs(self.sel(), 0x183)
     }
     fn hand_kind(&self) -> u8 {
-        self.it(self.rb(self.sel(), 0), 2)
+        self.it(self.hand().0, 2)
+    }
+    /// The selected soldier's hand (type, condition): hand_of (It's fist = the Knife).
+    fn hand(&self) -> (u8, u8) {
+        hand_of(self.wd(), self.sel())
     }
     fn ground_item(&self, t: i32) -> bool {
         let i = self.tb(t, 6) as usize;
@@ -857,6 +1239,7 @@ impl<'a> Hover<'a> {
         if t != self.st.tile {
             self.hs.ap_timer = 800;
             self.hs.item_timer = 2000;
+            hand_restart();
             if self.st.mode == 1 {
                 self.st.value = 0x8E;
             }
@@ -875,6 +1258,7 @@ impl<'a> Hover<'a> {
 
     /// The step (cursor.md "Hover" steps 1-10).
     pub fn step(&mut self, t: i32) {
+        set_fist(self.wd(), self.sel());
         if !self.common(t) {
             return;
         }
@@ -896,14 +1280,25 @@ impl<'a> Hover<'a> {
             self.st.wobble = -1000;
         }
         // 9.
+        // Insert #14260 item_hand (not 1.13b unless 0): slow = the hand waits for the 500 ms of game time too (checked
+        // on each step after the item timer ran out, once per tile); off = the hand never shows in walk mode. A click
+        // before the hand walks onto the tile (cursor.md "Mode 0 or 1" step 4); Ctrl (mode 3) is not touched.
+        let hand = item_hand();
         if self.st.mode == 1 && self.hs.item_timer > 0 {
             self.hs.item_timer -= 10;
             if self.hs.item_timer <= 0 {
                 self.hs.item_timer = 0;
-                if self.ground_item(t) {
+                if hand == 0 && self.ground_item(t) {
                     self.st.value = 0x94;
                     self.st.ap = 0;
                 }
+            }
+        } else if hand == 1 && self.st.mode == 1 && self.hs.item_timer == 0 {
+            let (show, left) = hand_shows(hand, HAND_LEFT.with(|c| c.get()));
+            if show && self.ground_item(t) {
+                HAND_LEFT.with(|c| c.set(left));
+                self.st.value = 0x94;
+                self.st.ap = 0;
             }
         }
         // 10.
@@ -1076,9 +1471,10 @@ impl<'a> Hover<'a> {
                 let low = |k: i32| self.tb(k, 3) <= 0x50;
                 if low(t) || (d == -2 && low(t - 112)) || (d != -2 && low(t - 1)) {
                     self.st.wobble = 550;
+                    eprintln!("cursor door picture {}", t);
                 }
-            } else if self.st.mode != 1 {
-                self.st.wobble -= 10;
+            } else {
+                self.st.wobble = wobble_count(self.st.wobble, self.st.mode);
             }
         } else {
             let t3 = self.tb(t, 3);
@@ -1137,6 +1533,7 @@ pub fn confirm_end(a: Answer, tile: i32, cursor_tile: &mut i32, item_timer: &mut
     *cursor_tile = 0xC41;
     if a != Answer::Escape {
         *item_timer = 2000;
+        hand_restart();
     }
     false
 }
@@ -1155,6 +1552,43 @@ pub enum ClickWait {
     Hold(Hold),
     /// The confirm of a posture (right step 3.3); the hold goes on after it.
     Posture(Hold),
+}
+
+/// #80 mod `hold_actions`: the Up action of a hold (Hover::up_action).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpAction {
+    /// Off the map: no action.
+    None,
+    /// A ground item: the hand click (pick up).
+    PickUp,
+    /// A door with a lock pick, a crowbar or a key in hand: the mode 2 click.
+    Tool,
+    /// A door: the door cursor click.
+    Door,
+    /// An object (a tile no one can stand on): the hand click.
+    Use,
+    /// An enemy with a gun in hand: the mode 2 click.
+    Aim,
+    /// Another merc: select.
+    Select,
+    /// Else: walk with Shift (sneak).
+    Sneak,
+}
+
+impl UpAction {
+    /// The word of the hint box's Up row.
+    pub fn word(self) -> &'static str {
+        match self {
+            UpAction::None => "",
+            UpAction::PickUp => "Pick up",
+            UpAction::Tool => "Use on door",
+            UpAction::Door => "Door",
+            UpAction::Use => "Use",
+            UpAction::Aim => "Shoot",
+            UpAction::Select => "Select",
+            UpAction::Sneak => "Sneak",
+        }
+    }
 }
 
 /// The state of a right button hold (cursor.md "Clicks", right step 3).
@@ -1238,6 +1672,7 @@ thread_local! {
 }
 
 extern "C" {
+    fn ja1_aim_preview(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, aim: i32) -> i32;
     fn ja1_click(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, item: i32) -> i32;
     fn ja1_click_detector(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32) -> i32;
     fn ja1_reload(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> i32;
@@ -1245,6 +1680,7 @@ extern "C" {
     fn ja1_move_order(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, marker: i32, sneak: i32, byte177: i32,
                       alt: i32, squad: i32) -> i32;
     fn ja1_move_gate(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32) -> i32;
+    fn ja1_perk_sight(w: *mut Ja1World, h: *const Ja1Host);
     fn ja1_turn(w: *mut Ja1World, h: *const Ja1Host, slot: i32, d: i32, ticks: i32) -> i32;
     fn ja1_anim_set(w: *mut Ja1World, h: *const Ja1Host, slot: i32, code: i32, keep: i32, reset: i32);
     fn ja1_direction(x1: i32, y1: i32, x2: i32, y2: i32) -> i32;
@@ -1363,7 +1799,7 @@ impl<'a> Hover<'a> {
     /// +0x1C2 is 1..16, store the tile's occupant in +0x1C2 and the target in +0x1F7 / +0x1BE / +0xDC.
     fn target_memory(&mut self, t: i32) {
         let s = self.sel();
-        if !(1..=16).contains(&self.rb(s, 0)) {
+        if !(1..=16).contains(&hand_of(self.wd(), s).0) {
             return;
         }
         let o = self.occupant(t);
@@ -1384,8 +1820,19 @@ impl<'a> Hover<'a> {
         }
     }
     /// "Fire".
+    /// #74: work out the hit chance label for the aim step (aim = shown AP - shot cost); nothing with the setting off.
+    fn aim_label_update(&mut self, cost: i32) {
+        if !aim_chance_on() {
+            return;
+        }
+        let (s, t) = (self.sel() as i32, self.st.tile);
+        let r = unsafe { ja1_aim_preview(self.w, self.h, s, t, (self.st.ap - cost).max(0)) };
+        let v = if r < 0 { -1 } else { ((t as i64) << 32) | r as i64 };
+        AIM_LABEL.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn fire(&mut self, t: i32, out: &mut ClickOut) {
-        let ty = self.rb(self.sel(), 0) as i32;
+        let ty = self.hand().0 as i32;
         let r = if ty == 0x4D {
             let slot = self.sel() as i32;
             match self.lib(LibCall::ClickDetector { slot, tile: t }) {
@@ -1617,8 +2064,8 @@ impl<'a> Hover<'a> {
                 if in_cur == 0 || hp < 15 || !(4..=0x31).contains(&a) || self.st.value == 0xA1 {
                     return out;
                 }
-                let ty = self.rb(s, 0);
-                if self.rs(s, 2) < 10 && self.it(ty, 9) != 0 {
+                let (ty, cond) = hand_of(self.wd(), s);
+                if (cond as i8 as i32) < 10 && self.it(ty, 9) != 0 {
                     out.status = Some("Can't use that!".into());
                     return out;
                 }
@@ -1627,13 +2074,29 @@ impl<'a> Hover<'a> {
                     self.fire(t, &mut out);
                     return out;
                 }
-                if self.rb(s, 1) == 0 && self.lib(LibCall::Reload { slot: s as i32 }) == 1 {
+                // (Body Slam Part A: It's fist = the Knife with count 1, no reload.)
+                if self.rb(s, 1) == 0 && ty == self.rb(s, 0) && self.lib(LibCall::Reload { slot: s as i32 }) == 1 {
                     self.lib(LibCall::Message { slot: s as i32, quote: 5, near: 0x40 });
                     self.wb(s, 0x1CD, 1);
                     return out;
                 }
                 let u = self.r16(s, 0xD0);
-                if self.rb(s, 0x19C) == 3 && u != 0xC41 && u != t {
+                // Extra X10 fixed_perks (Insert #14271 todo 3): the fire block uses the modded lock; a shot at the
+                // locked soldier (wherever he stands) goes.
+                if ja1logic::perks::lock_rule_mod() {
+                    let rec: Vec<u8> = (0..0x200).map(|o| self.rb(s, o)).collect();
+                    let target = ja1logic::ai::perk_target(s);
+                    // Insert #15215: the merc's own Sight line to the target, checked now.
+                    // SAFETY: valid world and host.
+                    unsafe { ja1_perk_sight(self.w, self.h) };
+                    if ja1logic::ai::relentless_lock_mod(&rec, target, |o| self.rs(o, 0x183), |_| ja1logic::ai::perk_sees(s), |o| self.r16(o, 0x114),
+                                                         ja1logic::ai::tile_distance)
+                        && target != Some(self.occupant(t) as usize)
+                    {
+                        self.lib(LibCall::Message { slot: s as i32, quote: 8, near: 0x40 });
+                        return out;
+                    }
+                } else if self.rb(s, 0x19C) == 3 && u != 0xC41 && u != t {
                     let q = self.occupant(u);
                     if q < 0x40 && self.rs(q as usize, 0x183) > 0 {
                         self.lib(LibCall::Message { slot: s as i32, quote: 8, near: 0x40 });
@@ -1678,6 +2141,7 @@ impl<'a> Hover<'a> {
                 self.st.ap_fg = if left == self.st.ap || cost < self.st.ap { 0xC2 } else { 0xFF };
                 let m = (cost + 4) as i8 as i32;
                 self.wb(s, 0x1FD, 0);
+                self.aim_label_update(cost);
                 out.wait = Some(ClickWait::Aim { cost, max: if left < m { left } else { m } });
             }
             _ => {
@@ -1814,7 +2278,7 @@ impl<'a> Hover<'a> {
             return out;
         }
         // Step 4.
-        if !g.turn && !g.look && !g.posture && self.st.mode != 0 && self.rb(s, 0) != 0 && self.s_hp() > 14 {
+        if !g.turn && !g.look && !g.posture && self.st.mode != 0 && hand_of(self.wd(), s).0 != 0 && self.s_hp() > 14 {
             self.st.mode += 1;
             if self.st.mode > 2 {
                 self.st.mode = 1;
@@ -1830,6 +2294,126 @@ impl<'a> Hover<'a> {
         }
         self.range_test();
         out.ended = Some(g);
+        out
+    }
+
+    /// #80 mod `hold_actions` (Insert #14193 todo 2; not 1.13b): the release of a hold moved Right. With no turn, no
+    /// look and no posture in the hold it runs the posture yes path of right step 3.3 with no question (value 0x8F on
+    /// T, then the confirm's yes: Set anim 7 / 6 or Not enough AP (S, 2)), then the end poll of step 3.4, so the
+    /// cursor and the mode are as after the 1.13b yes. It needs anim word >= 4 and no water (as 3.3); else the hold
+    /// ends with no action and no mode switch. A hold with a turn, a look or a posture ends as a plain release.
+    pub fn hold_right(&mut self, g: Hold, y: i32) -> ClickOut {
+        if g.turn || g.look || g.posture || g.check || g.left_wait {
+            return self.hold_poll(g, false, false, y);
+        }
+        let s = self.sel();
+        if self.anim_word(s) >= 4 && !self.in_water(s) {
+            self.st.value = 0x8F;
+            self.st.tile = g.tile;
+            let o = self.answer(ClickWait::Posture(g), Answer::Left(g.tile));
+            if let Some(ClickWait::Hold(g2)) = o.wait {
+                let mut e = self.hold_poll(g2, false, false, y);
+                e.status = o.status.or(e.status);
+                return e;
+            }
+            return o;
+        }
+        self.range_test();
+        ClickOut { ended: Some(g), ..Default::default() }
+    }
+
+    /// #80 mod `hold_actions` (Insert #14193 todo 2; not 1.13b): the Up action of a hold on T, first match (the
+    /// order of the Insert). Items, doors and objects need a tile with no living soldier on it (a hand click on a
+    /// soldier's tile only gives message 0xE). None = off the map (Insert #14198 todo 8: no action there).
+    pub fn up_action(&self, t: i32) -> UpAction {
+        if !(0..3136).contains(&t) || self.w.is_null() {
+            return UpAction::None;
+        }
+        let s = self.sel();
+        let o = self.occupant(t);
+        let alive = |o: u8| o < 0x30 && self.rs(o as usize, 0x183) > 0;
+        // The selected merc's own tile counts as free (a hold there is the posture question unless in water).
+        let free = !alive(o) || o as usize == s;
+        let d = self.tile_standable(t);
+        if free && self.ground_item(t) {
+            return UpAction::PickUp;
+        }
+        // combat.md "The door effect": lock pick 0x4C, crowbar 0x76, keys 0x57 / 0x58 (Using a key).
+        if free && d < 0 && matches!(self.rb(s, 0), 0x4C | 0x76 | 0x57 | 0x58) {
+            return UpAction::Tool;
+        }
+        if free && d < 0 {
+            return UpAction::Door;
+        }
+        // The 1.13b hover shows 0xB5 there (empty tile step 5, d = 0) and a click makes the hand: the object use.
+        if free && d == 0 {
+            return UpAction::Use;
+        }
+        // An enemy (slot 0x28 and above, combat.md Use cost) with a gun in hand (kind 0x92, the circle cursor:
+        // cursor.md cursor values; sector_start.md "kind = 0x92 (gun)").
+        if (0x28..0x30).contains(&o) && alive(o) && self.hand_kind() == 0x92 {
+            return UpAction::Aim;
+        }
+        if o < 8 && o as usize != s && alive(o) {
+            return UpAction::Select;
+        }
+        UpAction::Sneak
+    }
+
+    /// #80 mod `hold_actions` (Insert #14193 todo 2; not 1.13b): the release of a hold moved Up runs the Up action on
+    /// the press tile T through the 1.13b click that does it (cursor.md "Clicks", left steps): PickUp / Door / Use =
+    /// left 3.3 in mode 1 with the hand (0x94) or door (0xA4) value, the hold being the confirm (no second click, no
+    /// item hover delay); Tool / Aim = the mode 2 click (left 2; the aim wait of a fight stays); Select = left 3.5;
+    /// Sneak = Walk with Shift. No step 4 mode switch: the click sets the mode. A hold with a turn, a look or a
+    /// posture ends as a plain release; off the map the hold ends with no action.
+    pub fn hold_up(&mut self, g: Hold, y: i32) -> ClickOut {
+        if g.turn || g.look || g.posture || g.check || g.left_wait {
+            return self.hold_poll(g, false, false, y);
+        }
+        let t = g.tile;
+        let a = self.up_action(t);
+        self.st.value = g.saved;
+        let mut out = match a {
+            UpAction::None => ClickOut::default(),
+            UpAction::PickUp | UpAction::Door | UpAction::Use => {
+                let s = self.sel();
+                self.st.mode = 1;
+                self.st.value = if a == UpAction::Door { 0xA4 } else { 0x94 };
+                // As left_click: the common start (no spotted slot, no shown slot) and the marks go.
+                // SAFETY: valid world.
+                unsafe { ((*self.w).spotted, (*self.w).shown_slot, (*self.w).view_tile) = (0x40, 0x40, 0xC41) };
+                self.hide_marks_force();
+                if self.rb(s, 0x182) != 0 && self.s_hp() > 14 {
+                    self.wb(s, 0x1B0, 0);
+                    self.hand_click(t);
+                }
+                ClickOut::default()
+            }
+            UpAction::Tool | UpAction::Aim => {
+                self.st.mode = 2;
+                self.weapon_cursor();
+                self.left_click(t)
+            }
+            UpAction::Select => {
+                self.st.mode = 1;
+                self.mode_cursor();
+                self.left_click(t)
+            }
+            UpAction::Sneak => {
+                self.st.mode = 1;
+                self.mode_cursor();
+                let keep = self.shift;
+                self.shift = true;
+                let o = self.left_click(t);
+                self.shift = keep;
+                o
+            }
+        };
+        eprintln!("hold action up {:?} tile {}", a, t);
+        self.range_test();
+        if out.wait.is_none() {
+            out.ended = Some(g);
+        }
         out
     }
 
@@ -1859,6 +2443,7 @@ impl<'a> Hover<'a> {
                     }
                     self.st.ap_fg = if self.st.ap == max { 0xC2 } else { 0xFF };
                     self.st.ap_shadow = 0xFE;
+                    self.aim_label_update(cost);
                     out.wait = Some(wait);
                 }
                 Answer::Escape => {
@@ -1950,6 +2535,130 @@ fn isqrt_fix(n: i64, mut g: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::PITCH;
+
+    /// the maintainer 12-04: a left-out pointer jump to another tile (or off the map) takes the AP box away and makes the next
+    /// step start the hover again; a jump to the pointer's own tile changes nothing (1.13b did the same step there).
+    #[test]
+    fn a_left_out_jump_clears_the_ap_box() {
+        let mut c = CursorState { ap: 10, tile: 1592, ..Default::default() };
+        assert!(!jump_left_out(&mut c, Some(1592), Some(1592)));
+        assert_eq!((c.ap, c.tile), (10, 1592));
+        assert!(jump_left_out(&mut c, Some(3137), Some(1592)));
+        assert_eq!((c.ap, c.tile), (0, 0xC41));
+        let mut c = CursorState { ap: 7, tile: 1592, ..Default::default() };
+        assert!(jump_left_out(&mut c, None, Some(1592)));
+        assert_eq!((c.ap, c.tile), (0, 0xC41));
+    }
+
+    /// Body Slam Part A: the fist takes the fill colour of the matching hand picture; other pictures have no fist.
+    #[test]
+    fn fist_takes_the_hand_colours() {
+        let mut sprites = vec![Vec::new(); 413 + 182];
+        let hand = |v: u8| vec![Px { row: 2, col: 11, val: 0x6F }, Px { row: 3, col: 8, val: v }];
+        sprites[413 + 148] = hand(0xE9);
+        sprites[413 + 119] = hand(0x72);
+        sprites[413 + 167] = hand(0x01);
+        for (p, fill) in [(150u8, 0xE9u8), (118, 0x72), (169, 0x01)] {
+            let px = fist_pixels(&sprites, p).unwrap();
+            assert_eq!(px.len(), 81);
+            assert!(px.iter().all(|&(x, y, v)| (3..14).contains(&x) && (3..12).contains(&y) && (v == fill || v == 0x6F)));
+            assert_eq!(px.iter().filter(|q| q.2 == 0x6F).count(), 22);
+        }
+        assert!(fist_pixels(&sprites, 148).is_none());
+        // draw_cursor_pic: the fist at (x + 3.., y + 3..) for a knife picture while FIST_CURSOR is on; the bank
+        // sprite 413 + p otherwise (the hand 148: pixel row 3 col 8 = 0xE9)
+        let at = |b: &[u8], x: i32, y: i32| b[(y * PITCH as i32 + x) as usize];
+        // (the flag is passed, not FIST_CURSOR: other test threads store it through set_fist; flaky 2026-11-27..29)
+        let mut b = vec![0u8; PITCH as usize * 200];
+        draw_cursor_pic_fist(&mut b, &sprites, 150, 100, 50, true);
+        let mut c = vec![0u8; PITCH as usize * 200];
+        draw_cursor_pic_fist(&mut c, &sprites, 148, 100, 50, true);
+        let mut d = vec![0u8; PITCH as usize * 200];
+        draw_cursor_pic_fist(&mut d, &sprites, 148, 100, 50, false);
+        assert_eq!((at(&b, 105, 53), at(&b, 106, 53), at(&b, 104, 53), at(&b, 113, 54)), (0xE9, 0x6F, 0, 0x6F), "fist");
+        assert_eq!(b.iter().filter(|&&v| v != 0).count(), 81);
+        assert_eq!((at(&c, 108, 53), at(&c, 111, 52)), (0xE9, 0x6F), "not a knife picture: the bank sprite");
+        assert_eq!(c, d);
+    }
+
+    /// Insert #14408: in each view mode a label for a reticule on the last view row (and at both side edges) lies
+    /// inside the view with its outline; a reticule in the middle keeps the old place (sy + 14, centred).
+    #[test]
+    fn aim_label_stays_in_the_view() {
+        let px: Vec<(i32, i32)> = (0..20).flat_map(|i| (0..6).map(move |j| (i, j))).collect();   // 20 x 6 label
+        for mode in [0u8, 2, 3] {
+            for small in [false, true] {
+                let (cols, rows, _, _) = crate::viewmode::window(mode, small);
+                let (vw, vh) = (cols * 16, rows * 14);
+                for tx in [0, cols / 2, cols - 1] {
+                    for ty in [0, rows / 2, rows - 1] {
+                        let (sx, sy) = (32 + 16 * tx, 28 + 14 * ty);
+                        let (l, t) = aim_label_place(&px, sx + 9 - 10, sy, vw, vh);
+                        assert!(l - 1 >= 32 && l + 20 <= 32 + vw - 1, "mode {mode} col {tx}: x {l}");
+                        assert!(t - 1 >= 28 && t + 6 <= 28 + vh - 1, "mode {mode} row {ty}: y {t}");
+                        if ty == rows / 2 && tx == cols / 2 {
+                            assert_eq!((l, t), (sx - 1, sy + 14), "mode {mode}: middle moved");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// #81 Insert #14210 proof: the ping picks only window tiles whose ground entry is seen (s8 +6 > 0); unseen (0),
+    /// hidden (0xFF), g = 200 and tiles outside the window get no ring; an object tile keeps the -3,-3 shift.
+    #[test]
+    fn ping_picks_seen_window_items() {
+        let mut tm = vec![0u8; 3136 * 8];
+        for t in 0..3136 {
+            tm[t * 8 + 6] = 200;
+        }
+        let mut gi = vec![0u8; 200 * 12];
+        // (tile, ground entry, seen byte)
+        let rows = [(2 * 56 + 3, 0usize, 1u8), (2 * 56 + 4, 1, 0), (2 * 56 + 5, 2, 0xFF), (3 * 56 + 3, 3, 2), (40 * 56 + 40, 4, 1)];
+        for &(t, g, v) in &rows {
+            tm[t * 8 + 6] = g as u8;
+            gi[12 * g + 6] = v;
+        }
+        tm[(2 * 56 + 6) * 8 + 6] = 200; // g = 200: no entry
+        tm[(3 * 56 + 3) * 8 + 1] = 0x80; // an object on the tile
+        let view = (0, 0, 224, 168);
+        let got = ping_tiles(&tm, &gi, view);
+        assert_eq!(got, vec![(2 * 56 + 3, 16 * 3 + 32, 14 * 2 + 28), (3 * 56 + 3, 16 * 3 + 29, 14 * 3 + 25)]);
+        // The view moved onto tile (40, 40): only that one.
+        let got = ping_tiles(&tm, &gi, (16 * 36, 14 * 36, 224, 168));
+        assert_eq!(got.iter().map(|r| r.0).collect::<Vec<_>>(), [40 * 56 + 40]);
+    }
+
+    /// Insert #14180: on a white wall (a buffer of 0xFF) every non-glyph neighbour of a label glyph pixel is the dark
+    /// 0xFE; the glyphs keep their colour; nothing more than 1 pixel round the glyphs changes.
+    #[test]
+    fn aim_label_outline_on_white() {
+        let px: Vec<(i32, i32)> = pct_pixels().chain([(0, 0), (1, 1), (-3, 2)]).collect();
+        let mut buf = vec![0xFFu8; PITCH as usize * 40];
+        let (left, top, fg) = (50, 10, LABEL_YELLOW);
+        outlined(&mut buf, PITCH, &px, left, top, fg);
+        let at = |x: i32, y: i32| buf[(y * PITCH + x) as usize];
+        for &(i, j) in &px {
+            assert_eq!(at(left + i, top + j), fg);
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if !px.contains(&(i + dx, j + dy)) {
+                        assert_eq!(at(left + i + dx, top + j + dy), 0xFE, "glyph ({}, {}) neighbour ({}, {})", i, j, dx, dy);
+                    }
+                }
+            }
+        }
+        let near = |x: i32, y: i32| px.iter().any(|&(i, j)| (x - left - i).abs() <= 1 && (y - top - j).abs() <= 1);
+        for y in 0..40 {
+            for x in 0..PITCH {
+                if !near(x, y) {
+                    assert_eq!(at(x, y), 0xFF, "pixel ({}, {}) changed", x, y);
+                }
+            }
+        }
+    }
 
     struct Fixture {
         w: Box<Ja1World>,
@@ -2148,6 +2857,59 @@ mod tests {
         let (w, h) = (f.w.as_mut() as *mut Ja1World, &f.h as *const Ja1Host);
         assert!(slot_on_screen(w, h, 0));
         assert!(!slot_on_screen(w, h, 8));
+    }
+
+    /// #98 Insert #15017 tests: OnScreen 0x1FC34 with a full-sector view (the widest logic view of rule 5) gives the
+    /// mode 0 result (every merc on screen); the 1.13b mode 1 view (224 x 168 at 0, 0) does not hold a merc at the far
+    /// corner.
+    #[test]
+    fn on_screen_full_sector_view_is_mode_0() {
+        let mut f = fixture();
+        let set = |f: &mut Fixture, k: usize, off: usize, v: u16| {
+            let b = v.to_le_bytes();
+            (*f.sol(k, off), *f.sol(k, off + 1)) = (b[0], b[1]);
+        };
+        // Merc k at tile pixel (x, y): x 0..880, y 0..770 (tile < 56 = first row: y not shifted).
+        let spots = [(0u16, 0u16, 0u16), (440, 392, 1500), (880, 770, 3135), (16, 700, 3000)];
+        for (k, &(x, y, t)) in spots.iter().enumerate() {
+            set(&mut f, k, 0x114, t);
+            set(&mut f, k, 0x116, x);
+            set(&mut f, k, 0x118, y);
+        }
+        let (w, h) = (f.w.as_mut() as *mut Ja1World, &f.h as *const Ja1Host);
+        let all = |w| (0..spots.len() as u8).map(|k| slot_on_screen(w, h, k)).collect::<Vec<_>>();
+        let mode0 = all(w);
+        assert_eq!(mode0, vec![true; spots.len()]);
+        (f.w.opt_onscreen, f.w.view_x, f.w.view_y, f.w.view_w, f.w.view_h) = (1, 0, 0, 16 * 56, 14 * 56);
+        let w = f.w.as_mut() as *mut Ja1World;
+        assert_eq!(all(w), mode0);
+        (f.w.view_w, f.w.view_h) = (224, 168);
+        let w = f.w.as_mut() as *mut Ja1World;
+        assert_eq!(all(w), vec![true, false, false, false]);
+    }
+
+    /// Port fix P24 (#2 row 68): with the mouse still on a door (the hover step runs on), 1.13b's wobble count
+    /// reaches -1000 and the door picture (wobble > 0) starts again; with P24 it shows once.
+    #[test]
+    fn the_door_picture_does_not_come_back_with_p24() {
+        let shows = |mask: u64| {
+            ja1logic::fanfix::port_set(mask);
+            let (mut w, mut starts) = (-1000, 0);
+            for _ in 0..1000 {
+                if w == -1000 {
+                    w = 550;
+                    starts += 1;
+                } else {
+                    w = wobble_count(w, 2);
+                }
+            }
+            assert_eq!(wobble_count(550, 1), 550);
+            starts
+        };
+        let old = ja1logic::fanfix::port_mask();
+        let (off, on) = (shows(0), shows(1 << 23));
+        ja1logic::fanfix::port_set(old);
+        assert_eq!((off, on), (7, 1));
     }
 
     fn hover<'a>(f: &'a mut Fixture, st: &'a mut CursorState, hs: &'a mut HoverState, gv: &'a [u8; 256]) -> Hover<'a> {

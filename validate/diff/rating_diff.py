@@ -1,7 +1,7 @@
 """Differential test: the performance rating and the win variables (ending.md "The performance rating", "Game end"
 win sequence step 1).
 
-usage: .venv/bin/python validate/diff/rating_diff.py [ncases=2000] [DUMP] [--port] [--lib SO] [-v]
+usage: .venv/bin/python validate/diff/rating_diff.py [ncases=2000] [DUMP] [--port] [--extra] [--lib SO] [-v]
 The original: PerformanceRating? 0x62EB4 runs in Unicorn on tac60 (FindSquadItem? 0x61528, CalcLedgerAll 0x51178 and
 sprintf_ run for real); its result (the score, low byte), the text in g_textBuf 0xEBAC0 and the world after it are
 kept. The win variables: WinGameSequence? 0x5F2F8 runs up to 0x5F3A7 (after v3, before
@@ -31,6 +31,11 @@ PORT = "--port" in argv
 port_lib.PAY = True                  # accounts, stash_counts
 port_lib.VERDICT = True              # story 43
 VERBOSE = "-v" in argv
+# Insert #14004 extra X07 RATING (#70 row 98, 1.15 jan 08): the 1.15m PerformanceRating has no cap at 100 (0x631A9
+# jle -> jmp) and returns the 16-bit score (0x63246 movsx); the A.I.M. statistics page draws it whole (0x22FB0, not
+# masked). --extra: the original gets these 1.15m bytes (Emu.put_115m only=...), the port runs with X07 on.
+EXTRA = "--extra" in argv
+X07 = 1 << 6
 
 SOLDIERS, SECTORS, PLANTS = 0xFA958, ai.G_SECTOR_TBL9, ai.G_PLANTS
 STORY, ACC, TEXT, VARS = 0x22A040, 0x229FA0, 0xEBAC0, 0x337798
@@ -41,6 +46,12 @@ if not os.path.exists(DUMP):
     sys.exit(1)
 e = Emu(dump=DUMP, fast=True)
 rt = e.rt
+if EXTRA:
+    if not os.path.isdir(os.path.join(ROOT, "third_party", "ja115m")):
+        print("rating_diff: SKIP (no third_party/ja115m)")
+        sys.exit(0)
+    assert e.put_115m(only=[(0x631A9, 0x631AA), (0x63246, 0x63254)]) > 0, "no 1.15m bytes"
+    port_lib.extras(X07)
 e.stub_sprintf()
 
 
@@ -105,7 +116,8 @@ def original():
     e.uc.mem_write(rt(VARS), bytes(8))
     run_until(0x5F2F8, 0x5F3A7)
     v = [int.from_bytes(e.uc.mem_read(rt(VARS) + 2 * i, 2), "little", signed=True) for i in range(4)]
-    res = e.call(rt(0x62EB4)) & 0xFF
+    res = e.call(rt(0x62EB4))
+    res = (res & 0xFFFF) - ((res & 0x8000) << 1) if EXTRA else res & 0xFF
     return res, text(), v
 
 
@@ -121,7 +133,7 @@ def main():
         res, txt, v = original()
         word = txt.split(" ")[-2] if txt.startswith("Your overall performance rating is ") else "?"
         cover[f"word {word}"] += 1
-        cover[f"score {'0' if res == 0 else '100' if res == 100 else 'mid'}"] += 1
+        cover[f"score {'0' if res == 0 else '100' if res == 100 else '>100' if res > 100 else 'mid'}"] += 1
         for k in range(4):
             cover[f"v{k} {v[k]}"] += 1
         if not PORT:
@@ -157,13 +169,13 @@ def main():
                 print(f"MISMATCH case {i}: " + "; ".join(bad)[:600])
     if VERBOSE or not PORT:
         print("cover:", dict(sorted(cover.items())))
-    need = [f"word {w}" for w in WORDS] + ["score 0", "score 100", "score mid"]
+    need = [f"word {w}" for w in WORDS] + ["score 0", "score >100" if EXTRA else "score 100", "score mid"]
     need += [f"v{k} {b}" for k in range(4) for b in (0, 1)]
     missing = [k for k in need if not cover[k]]
     if missing:
         print(f"rating_diff: never reached: {missing}")
         fails += 1
-    print(f"rating_diff{' (port)' if PORT else ''}: {N} cases, {fails} mismatches")
+    print(f"rating_diff{' (port)' if PORT else ''}{' --extra' if EXTRA else ''}: {N} cases ({cover['score >100']} above 100), {fails} mismatches")
     sys.exit(1 if fails else 0)
 
 

@@ -4,10 +4,20 @@ A reimplementation of Sir-tech / Madlab's **Jagged Alliance** (DOS, 1994) in Rus
 the original `JA.EXE`. The target is the behaviour of version 1.13b (the GOG release plus the official 1.13b patch),
 the original's bugs included. It runs on Linux and Windows with SDL2.
 
-On top of the faithful port, three things are optional and off by default:
+<!-- SCREENSHOTS -->
+| | | |
+|---|---|---|
+| ![UI revamp (experimental): the minimap under MAP and the log window under LOG](docs/shots/mods/ui_revamp_map_log.png) | ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Item stats card of the Colt .45](docs/shots/mods/item_stats.png) |
+| UI revamp (experimental) | New traits | Item stats |
+| ![Event log with to-hit rolls and damage](docs/shots/mods/event_log_rolls.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) |
+| Event log | A.I.M. grid | Deadly Games mercs |
+| ![Setup sheet CHEATS](docs/shots/mods/cheats.png) | ![Setup sheet QUICK SAVES](docs/shots/mods/quick_saves.png) | ![Setup tab VIEW](docs/shots/mods/setup_tabs.png) |
+| Cheats on a quick save | Kept quick saves | Setup screen |
+
+On top of the faithful port, these things are optional and off by default (see Mods below):
 
 - **A setup screen** for the play settings: mouse, window size, fullscreen, scanlines, sound, subtitles, films.
-- **Fixes**: the 70 bug fixes of the unofficial 1.15m fan patch, rewritten as port code, plus 23 fixes of our own.
+- **Fixes**: the 75 bug fixes of the unofficial 1.15m fan patch, rewritten as port code, plus 27 fixes of our own.
 - **The A.I.M. grid**, the port's first mod: all mercs on one page, with a sort and a filter.
 
 **You need your own copy of the game.** This repository holds no game files. The port reads the data from your
@@ -41,7 +51,7 @@ get no answer. Fork it and take it further: that is the point of publishing it.
 Saves go to `saves/` beside the program, so unpack the archive into a folder you can write to (not
 `Program Files`).
 
-Where the port looks for the game: [docs/playing.md](docs/playing.md). Keys and mouse per screen:
+Where the port looks for the game: [docs/PLAYER.md](docs/PLAYER.md). Keys and mouse per screen:
 [docs/keys.md](docs/keys.md).
 
 ## Setup screen
@@ -49,7 +59,8 @@ Where the port looks for the game: [docs/playing.md](docs/playing.md). Keys and 
 Start `setup.bat` (Windows) or `setup.sh` (Linux), or `ja1-port --setup`. The setup screen is a switch box in the
 style of the game's office: click a switch to change it (right click = back), pull the red lever (or press Enter)
 to play, Esc quits. The settings go to `ja1.cfg` beside the program ([ja1.cfg.example](ja1.cfg.example) lists
-them); you can also edit that file by hand.
+them); you can also edit that file by hand. The options sit on 6 tabs: SETUP, CONTROLS, VIEW, INFO, RULES and
+CAMPAIGN. The SETUP tab holds these switches:
 
 | Switch | What it does |
 | --- | --- |
@@ -59,8 +70,8 @@ them); you can also edit that file by hand.
 | Music, Mute away | music on or off; no sound while another window has the focus |
 | Subtitles | always show the text of speech |
 | Title films, Intro film | Sir-tech logo, title and credits at the start; the island film at a new game |
-| Fixes | Off, 1.15m or All (next section) |
-| A.I.M. grid | the A.I.M. mod (below) |
+
+The other tabs hold the mods (see Mods below). Fixes (Off, 1.15m or All, next section) heads tab RULES.
 
 ## Fixes
 
@@ -68,11 +79,11 @@ By default the port plays 1.13b exactly, bugs included ([docs/original_bugs.md](
 **Fixes** switch (`fixes` in `ja1.cfg`) has three levels:
 
 - **Off**: the game as Sir-tech made it.
-- **1.15m**: 70 fixes (F01..F70) that copy the unofficial **Jagged Alliance 1.15m** patch by **DarzaR**, with bugs
+- **1.15m**: 75 fixes (F01..F75) that copy the unofficial **Jagged Alliance 1.15m** patch by **DarzaR**, with bugs
   found by DarzaR and **MitchShudlem** ([GOG forum thread](https://www.gog.com/forum/jagged_alliance_series/ja1_unofficial_115_patch)).
   Examples: bandages help a wounded merc instead of hurting him, timed explosives work in compressed time, unseen
   enemies no longer block or show through a move order, and several lock-ups in the enemies' turn are gone.
-- **All**: 1.15m plus 23 fixes of this project (P01..P23) for bugs that 1.15m leaves, found in the reverse
+- **All**: 1.15m plus 27 fixes of this project (P01..P27) for bugs that 1.15m leaves, found in the reverse
   engineering. Examples: a Ctrl-click in the inventory screen no longer scrambles a merc, the save name line no
   longer crashes on arrow keys, the End-turn key can no longer freeze the enemies' turn.
 
@@ -87,7 +98,20 @@ at a time: 24 faces per page, a **SORT** menu (number, name, salary or any skill
 **FILTER** menu (all, not away, can hire now, each with its count). Cells mark mercs on the team, on assignment,
 dead, away, or asking for more money. A click on a face opens the original merc page; PREV / NEXT there follow the
 grid's order, and the A.I.M. title goes back to the grid. Hiring, prices and saves stay the original's. Details:
-[docs/playing.md](docs/playing.md#aim-grid-mod).
+[docs/README-dev.md](docs/README-dev.md#aim-grid-mod).
+
+## Mods
+
+Every mod is a setup switch and is off by default, except Quick keys, Help card and Item voice. The dev page in the package
+(`README-dev.md`) describes each mod, and `NEW_TRAITS.md` lists the trait rules. Each line names the setup tab.
+
+- **Keys and clicks** (CONTROLS): Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup.
+- **Tactical view** (VIEW): UI revamp (experimental), Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises.
+- **Cards and boxes** (INFO): Help card, A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Item voice, Task chance.
+- **Rules** (RULES): Fixes, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover.
+- **Campaign** (CAMPAIGN): New Game+ (a fourth level), New traits and Joke traits (new rules for 21 mercs), Traits.
+- **Deadly Games** (CAMPAIGN): DG mercs, DG voices and DG faces, from your own copy of Jagged Alliance: Deadly Games.
+- **Games, quick saves, cheats** (SETUP, GAME plate): several save folders, kept quick saves and cheats on a quick save.
 
 ## Optional: the official 1.13b patch
 
@@ -128,7 +152,7 @@ without a window for tests (`--script`, `--serve`, `--world`, `--enter`, `--png`
 | [`labels.csv`](labels.csv), [`defs/`](defs) | names and comments for `JA.EXE` addresses; struct layouts, typed globals, function signatures |
 | [`tools/`](tools), `t` | the RE tools: LE loader, disassembler, Ghidra project builder, Unicorn emulator, live bridge to DOSBox-X, and Python copies of original routines for the diff tests (not the port) |
 | [`validate/`](validate/README.md) | the diff tests (original in Unicorn vs Python copy vs Rust port; `--fan` against the 1.15m exe, `--pfix` against the original with a port fix patched in) and the DOSBox-X scripts that make their memory dumps |
-| [`docs/`](docs) | [original bugs](docs/original_bugs.md), [keys](docs/keys.md), [playing](docs/playing.md), [story bytes](docs/story_map.md), [fight event log](docs/events.md) |
+| [`docs/`](docs) | [original bugs](docs/original_bugs.md), [keys](docs/keys.md), [player page](docs/PLAYER.md), [all mods in detail](docs/README-dev.md), [new traits](docs/mods/new_traits.md), [story bytes](docs/story_map.md), [fight event log](docs/events.md) |
 
 ## Continue the work
 
@@ -144,8 +168,8 @@ Most of the reverse engineering, code and tests were written by AI coding agents
 - **Codex** (OpenAI): scoping, code review, bug fixes.
 - **DeepSeek** (run locally): agent runs on the local loop.
 
-The 1.15m fixes copy the work of **DarzaR** (author of the unofficial 1.15 patch) and **MitchShudlem** (bug finder
-for 1.15m): see [THIRD_PARTY.md](THIRD_PARTY.md).
+The 1.15m fixes and the New Game+ level (1.15m's GO AHEAD) copy the work of **DarzaR** (author of the unofficial
+1.15 patch) and **MitchShudlem** (bug finder for 1.15m): see [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Legal
 

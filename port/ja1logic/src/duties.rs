@@ -1,12 +1,11 @@
 //! Morning duties (docs/spec/strategic.md "Morning duties"; C interface in docs/spec/port_api.md "Strategic
 //! entry points"): `ja1_morning_duties`. A child module of `ai`; host op 281 `practice` and the host random go
 //! through `Ai`. Bytes are unsigned unless stated; sums are i32 with wrap-around; divisions truncate toward 0.
-use super::damage::{get8, put8};
+use super::damage::{get16, get8, put16, put8};
 use super::{Ai, Ja1Host, Ja1World, REC};
 
 const SOLDIERS_LEN: usize = 48 * REC;
 const ITEM: i64 = 12;
-const ITEM_TYPES_LEN: usize = 136 * 12;
 const PRACTICE: i32 = 281;
 
 // soldier record offsets (defs/types.toml "soldier").
@@ -64,7 +63,7 @@ impl Ctx {
         }
     }
     fn itype(&self, t: u8, off: i64) -> u8 {
-        get8(unsafe { (*self.w).item_types }, ITEM_TYPES_LEN, t as i64 * 12 + off)
+        get8(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), t as i64 * 12 + off)
     }
 
     fn need(&self, k: i32) -> i32 {
@@ -106,10 +105,23 @@ impl Ctx {
         med.min(cap)
     }
 
+    /// Doctor duty of merc k: the medical supply points used.
     fn doctor(&self, k: i32) -> i32 {
+        // Mod merc_perks (Insert #15515 part 1, Lazarus Rank II): Needle heals 3/2 of the points for the same
+        // supplies; (n, d) = (1, 1) for any other merc and with the mod off.
+        let (n, d) = crate::perks::lazarus_aid_scale(k as usize, self.s(k, 0x179), self.s(k, LEVEL));
+        let healed = self.doctor_heal(k, n, d);
+        if n == d { healed } else { (healed * d + n - 1) / n }
+    }
+
+    /// Doctor duty of merc k: the health points healed (budget x n / d).
+    fn doctor_heal(&self, k: i32, n: i32, d: i32) -> i32 {
         let mut a = self.budget(k);
         if a == 0 {
             return 0;
+        }
+        if a > 0 {
+            a = a * n / d;
         }
         let mut own = 0i32;
         if a < 0 && self.si(k, HP_MAX) < self.si(k, HP) {
@@ -216,46 +228,26 @@ impl Ctx {
         let b0 = Self::pl(k, 0);
         let t = if self.rd(b0) == 0x4B { self.rd(b0 + 2) as i8 as i32 } else { 0 };
         let mut p = t.wrapping_mul(v) / 100;
+        // Mod merc_perks (#76 Insert #14891): Speck's Steady Hands (Rank III) repairs x 3 / 2, after the tool kit factor.
+        if crate::perks::steady_hands(self.si(k, 0x179) as u8, self.si(k, 0x19C) as u8, lvl as u8) {
+            p = p * crate::perks::HANDS_REPAIR.0 / crate::perks::HANDS_REPAIR.1;
+        }
         if p == 0 {
             return;
         }
         let mut done = 0i32;
-        for i in [1usize, 7, 8, 9, 10, 11] {
-            let b = Self::pl(k, i);
-            let ty = self.rd(b);
-            if self.itype(ty, 9) == 0 {
-                continue;
-            }
-            let q = self.rd(b + 1) as i8 as i32;
-            if q < 0 && p >= 2 {
-                self.wr(b + 1, q.wrapping_neg() as u8);
-                done += 2;
-                p -= 2;
-            }
-            let mut n = 100 - self.rd(b + 2) as i8 as i32;
-            if n < 0 && p < 0 {
-                return self.stop_point();
-            }
-            while n != 0 && p != 0 {
-                n -= 1;
-                done += 1;
-                p -= 1;
-                self.wr(b + 2, self.rd(b + 2).wrapping_add(1));
-            }
-            if self.itype(ty, 6) > 1 && self.rd(b + 1) as i8 as i32 > 1 {
-                let last = self.rd(b + 1) as i8 as i32 - 2;
-                for c in 0..=last {
-                    let o = b + 8 + c as i64;
-                    let mut n = 100 - self.rd(o) as i8 as i32;
-                    if n < 0 && p < 0 {
-                        return self.stop_point();
-                    }
-                    while n != 0 && p != 0 {
-                        self.wr(o, self.rd(o).wrapping_add(1));
-                        n -= 1;
-                        done += 1;
-                        p -= 1;
-                    }
+        // Fix the Unfixable Rank III: Boss's repair goes to condition 110 (own and team places), never past it.
+        let top = crate::perks::repair_top(self.s(k, 0x179), lvl as u8);
+        if !self.fix_places(k, &mut p, &mut done, top) {
+            return self.stop_point();
+        }
+        // Mod merc_perks, Boss's Fix the Unfixable (Insert #15515 part 4, design #109 c15387): the points left go to
+        // the places of the other team mercs, team order, same place order and steps.
+        let boss = crate::perks::team_repair(self.s(k, 0x179));
+        if boss {
+            for j in (0..8).filter(|&j| j != k && self.si(j, HP) > 0) {
+                if !self.fix_places(j, &mut p, &mut done, top) {
+                    return self.stop_point();
                 }
             }
         }
@@ -263,6 +255,10 @@ impl Ctx {
             return;
         }
         self.practice(k, 7, done, 0);
+        // Fix the Unfixable: Boss's tool kit does not wear (step 4 skipped, no random drawn).
+        if boss {
+            return;
+        }
         let r = self.random(100);
         if r < done && self.rd(b0 + 2) as i8 as i32 > 10 {
             let x = self.random(done / 15 + 1);
@@ -272,6 +268,57 @@ impl Ctx {
                 (0..ITEM).for_each(|j| self.wr(b0 + j, 0));
             }
         }
+    }
+
+    /// Repair steps 2a..2c on places 1, 7..11 of soldier j with the points p (strategic.md "Repair"); false = a
+    /// stop point (n and p both negative). `top` = the condition the main item goes to: 100 (1.13b) or Boss's
+    /// Rank III 110; with the mod on a condition already past `top` stays as it is (no wrap past 127).
+    fn fix_places(&self, j: i32, p: &mut i32, done: &mut i32, top: i32) -> bool {
+        for i in [1usize, 7, 8, 9, 10, 11] {
+            let b = Self::pl(j, i);
+            let ty = self.rd(b);
+            if self.itype(ty, 9) == 0 {
+                continue;
+            }
+            let q = self.rd(b + 1) as i8 as i32;
+            if q < 0 && *p >= 2 {
+                self.wr(b + 1, q.wrapping_neg() as u8);
+                *done += 2;
+                *p -= 2;
+            }
+            let mut n = top - self.rd(b + 2) as i8 as i32;
+            if n < 0 && *p < 0 {
+                return false;
+            }
+            // Rank III items above 100 exist only with the mod on: then no merc's repair wraps them (1.13b adds points
+            // past 127, strategic.md "Repair"). Mod off: the 1.13b loop.
+            if n < 0 && crate::perks::merc_perks_on() {
+                n = 0;
+            }
+            while n != 0 && *p != 0 {
+                n -= 1;
+                *done += 1;
+                *p -= 1;
+                self.wr(b + 2, self.rd(b + 2).wrapping_add(1));
+            }
+            if self.itype(ty, 6) > 1 && self.rd(b + 1) as i8 as i32 > 1 {
+                let last = self.rd(b + 1) as i8 as i32 - 2;
+                for c in 0..=last {
+                    let o = b + 8 + c as i64;
+                    let mut n = 100 - self.rd(o) as i8 as i32;
+                    if n < 0 && *p < 0 {
+                        return false;
+                    }
+                    while n != 0 && *p != 0 {
+                        self.wr(o, self.rd(o).wrapping_add(1));
+                        n -= 1;
+                        *done += 1;
+                        *p -= 1;
+                    }
+                }
+            }
+        }
+        true
     }
 
     fn train(&self, k: i32) {
@@ -290,6 +337,44 @@ impl Ctx {
             // 1.15m 0x4B614: +0x192 -> +0x18F) takes it from the explosives skill.
             2 => self.practice(k, 6, amt(if crate::fanfix::on(2) { EXPLOSIVES } else { LEVEL }, 12), 1),
             _ => {}
+        }
+    }
+
+    /// Mod merc_perks (Insert #15515 part 8): Beth's Eager Student, Watch and Learn. After her day ON DUTY (duty 0, in
+    /// the team) each of MED, MRK and DEX in which a teammate ON DUTY (duty 0, in the team, alive) has WATCH_GAP more
+    /// gets TRAIN practice (flag 1), half at Rank I (perks::watch_learn).
+    fn watch_and_learn(&self, k: i32) {
+        let p = self.s(k, 0x179);
+        if !crate::perks::merc_perks_on() || p != crate::perks::BETH || self.s(k, IN_CUR_SECTOR) == 0 {
+            return;
+        }
+        for (stat, off, m) in crate::perks::WATCH_STATS {
+            let teacher = (0..8).filter(|&j| {
+                j != k && self.s(j, IN_CUR_SECTOR) != 0 && self.s(j, DUTY) == 0 && self.si(j, HP) > 0
+            }).map(|j| self.si(j, off)).max();
+            let n = crate::perks::watch_learn(p, self.s(k, LEVEL), self.si(k, off), teacher, m);
+            if n > 0 {
+                self.practice(k, stat, n, 1);
+            }
+        }
+    }
+
+    /// Mod merc_perks (Insert #15515 part 8): Beth's Eager Student, downside Benched. After her day on REST duty her
+    /// positive progress in AGI..MRK goes to 0 (perks::benched); the stat changes run later in the morning.
+    fn bench(&self, k: i32) {
+        let row = self.s(k, SLOT) as i64;
+        if !crate::perks::merc_perks_on() || row > 7 {
+            return;
+        }
+        let (prog, len) = (unsafe { (*self.w).stat_progress }, 8 * 0x12);
+        let mut v = [0i16; 9];
+        for (i, x) in v.iter_mut().enumerate() {
+            *x = get16(prog, len, row * 0x12 + 2 * i as i64) as i16;
+        }
+        if crate::perks::benched(self.s(k, 0x179), self.s(k, DUTY), &mut v) {
+            for (i, x) in v.iter().enumerate() {
+                put16(prog, len, row * 0x12 + 2 * i as i64, *x as u16);
+            }
         }
     }
 
@@ -314,7 +399,13 @@ impl Ctx {
         }
         for k in 0..8 {
             match self.s(k, DUTY) {
-                0 | 7 => self.practice(k, 1, 100 - self.si(k, HP_MAX), 0),
+                0 | 7 => {
+                    self.practice(k, 1, 100 - self.si(k, HP_MAX), 0);
+                    if self.s(k, DUTY) == 0 {
+                        self.watch_and_learn(k);
+                    }
+                }
+                1 => self.bench(k),
                 2 => self.train(k),
                 3 => {
                     let total = self.med_points(k);

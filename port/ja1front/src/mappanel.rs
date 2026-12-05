@@ -390,4 +390,15 @@ mod arg_tests {
         assert_eq!(draw_processing("", "", &acc, &pl, &se, &mut short_scr), Err(crate::E_ARG));
         assert_ne!(draw_processing("", "", &acc, &pl, &se, &mut scr), Err(crate::E_ARG));
     }
+
+    /// ReplayScreenInit? 0x64274: dead mercs, dead allies + dead npcs, enemy deaths, and the day's changes of
+    /// g_sectorsOwned (+0x74), g_treesOwned (+0x18), g_treesWorkable (+0x14) against the day-start copies.
+    #[test]
+    fn replay_day_values() {
+        let mut acc = vec![0u8; 0xA8];
+        acc[0x74..0x78].copy_from_slice(&0x0102_0309i32.to_le_bytes());
+        acc[0x18..0x1C].copy_from_slice(&40i32.to_le_bytes());
+        acc[0x14..0x18].copy_from_slice(&(-3i32).to_le_bytes());
+        assert_eq!(replay_day(&acc, [1, 2, 5, 7, 0x0102_0300, 45, 2]), [1, 7, 7, 9, -5, -5]);
+    }
 }

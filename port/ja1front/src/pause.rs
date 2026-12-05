@@ -88,9 +88,52 @@ pub fn clock(bb: &mut [u8], ts: &Tileset, font0: &crate::panel::Font, table0: &m
     crate::cursor::text(bb, font0, table0, s.as_bytes(), x + 5, y + 27, false, 1, 0, true);
 }
 
+/// The clock's size (2 columns of 16, 4 rows of 14).
+pub const CLOCK_W: i32 = 32;
+pub const CLOCK_H: i32 = 56;
+
+/// #98 mod ui_revamp, Insert #15732 B22 (the maintainer: "P key no longer shows the blinking watch"): the clock as a
+/// `CLOCK_W` x `CLOCK_H` card (rows of `CLOCK_W`; index 0 = clear), drawn by `clock` at (0, 0) of an empty back buffer.
+/// The wide canvas replaces the 1.13b window, so the clock that the 1.13b view draws at (32, 28) never shows there.
+pub fn clock_card(iso: &str, exe: &str, tileset: u8, hour: i8, minute: i8) -> Result<Vec<u8>, i32> {
+    let c = crate::common(iso)?;
+    let t = crate::tileset_data(iso, tileset)?;
+    let pd = crate::panel::panel_data(iso, exe)?;
+    let pitch = crate::render::PITCH;
+    let mut bb = vec![0u8; (pitch * CLOCK_H) as usize];
+    let mut table0 = c.remap[0];
+    clock(&mut bb, &t, &pd.fonts[0], &mut table0, 0, 0, hour, minute);
+    Ok((0..CLOCK_H).flat_map(|y| bb[(y * pitch) as usize..(y * pitch + CLOCK_W) as usize].to_vec()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::Pause;
+
+    /// mutant hardening 2026-12-04: the card is the clock's 32 x 56 corner of the back buffer, every drawn pixel.
+    #[test]
+    fn clock_card_holds_the_whole_clock() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !(iso.exists() && exe.exists()) {
+            return;
+        }
+        let (iso, exe) = (iso.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned());
+        let card = super::clock_card(&iso, &exe, 0, 10, 45).unwrap();
+        assert_eq!(card.len(), (super::CLOCK_W * super::CLOCK_H) as usize);
+        let c = crate::common(&iso).unwrap();
+        let t = crate::tileset_data(&iso, 0).unwrap();
+        let pd = crate::panel::panel_data(&iso, &exe).unwrap();
+        let mut bb = vec![0u8; (crate::render::PITCH * super::CLOCK_H) as usize];
+        let mut table0 = c.remap[0];
+        super::clock(&mut bb, &t, &pd.fonts[0], &mut table0, 0, 0, 10, 45);
+        let drawn = |v: &[u8]| v.iter().filter(|&&b| b != 0).count();
+        assert!(drawn(&card) > 100);
+        assert_eq!(drawn(&card), drawn(&bb), "a drawn pixel outside the card");
+        let p = crate::render::PITCH as usize;
+        assert_eq!(&card[..32], &bb[..32]);
+        assert_eq!(&card[32 * 55..], &bb[55 * p..55 * p + 32]);
+    }
 
     #[test]
     fn lock_owns_only_a_free_lock() {

@@ -176,12 +176,33 @@ fn check(w: *mut Ja1World, h: *const Ja1Host, slot: i32, dir: i32, out: &mut [i1
             }
         }
     }
+    // Mod merc_perks (Insert #15515 part 7): Doc's No One Left Behind refuses the leave; he says DAY 17.
+    if let Some(d) = left_behind_doc(&a) {
+        a.call(op::MERC_MESSAGE, &[d as i32, 0x11, 0x40, 0, 1]);
+        return -1;
+    }
     // 6.
     let c = unsafe { (*w).cur_sector } as i32;
     out[0] = (t + dt) as i16;
     out[1] = (c + ds) as i16;
     out[2] = kind as i16;
     1
+}
+
+/// Triage, No One Left Behind: the slot of Doc when he holds the team in the sector (perks::left_behind over the
+/// mercs 0..7 that are in the sector and alive).
+fn left_behind_doc(a: &Ai) -> Option<usize> {
+    if !crate::perks::merc_perks_on() {
+        return None;
+    }
+    let slots: Vec<usize> = (0..8usize).filter(|&k| a.rd8_of(k, 0x182) != 0 && a.rd8_of(k, 0x138) != 0).collect();
+    let team: Vec<crate::perks::SectorMerc> = slots.iter().map(|&k| crate::perks::SectorMerc {
+        profile: a.rd8_of(k, 0x179),
+        hp: a.rd8_of(k, 0x183) as i8,
+        bleeding: a.rd8_of(k, 0x186) == 1,
+        kit: (0..12usize).any(|i| matches!(a.rd8_of(k, 12 * i), 0x49 | 0x4A)),
+    }).collect();
+    crate::perks::left_behind(&team).map(|i| slots[i])
 }
 
 /// Traverse out (dest): the steps before the new map.

@@ -20,9 +20,16 @@ mkdir -p dist build
 stage() {   # stage DIR BINARY
   rm -rf "$1"; mkdir -p "$1"
   cp "$2" "$1/"
-  cp README.md LICENSE THIRD_PARTY.md ja1.cfg.example "$1/"
-  cp docs/playing.md docs/keys.md docs/original_bugs.md "$1/"
-  mkdir -p "$1/game" && cp game/README.txt "$1/game/"
+  cp LICENSE THIRD_PARTY.md ja1.cfg.example "$1/"
+  cp docs/PLAYER.md "$1/README.md"
+  cp docs/README-dev.md "$1/README-dev.md"
+  cp docs/mods/new_traits.md "$1/NEW_TRAITS.md"
+  cp docs/keys.md docs/original_bugs.md "$1/"
+  mkdir -p "$1/game" "$1/saves" "$1/logs" "$1/help" "$1/dgconvert"
+  cp game/README.txt "$1/game/"
+  cp docs/help/*.tsv "$1/help/"
+  # Deadly Games converter (the setup converts by itself; this is the Python route for an installer-only copy)
+  for f in dgconvert.py dgswap.py datarc.py common.py le.py isofs.py; do cp "tools/$f" "$1/dgconvert/"; done
 }
 
 case $WHAT in
@@ -32,7 +39,7 @@ linux)
   B=build/target-linux/release/ja1-port
   N=ja1-port-$VERSION-linux-x86_64
   stage "build/$N" "$B"
-  cp scripts/install-from-gog.sh scripts/setup.sh "build/$N/"
+  cp scripts/install-from-gog.sh scripts/setup.sh scripts/dgconvert.sh "build/$N/"
   tar -C build -czf "dist/$N.tar.gz" "$N"
   echo "dist/$N.tar.gz"
   ;;
@@ -51,7 +58,7 @@ windows)
   B=build/target-windows/x86_64-pc-windows-gnu/release/ja1-port.exe
   N=ja1-port-$VERSION-windows-x86_64
   stage "build/$N" "$B"
-  cp scripts/setup.bat "build/$N/"
+  cp scripts/setup.bat scripts/dgconvert.bat "build/$N/"
   rm -f "dist/$N.zip"
   if command -v zip >/dev/null; then (cd build && zip -qr "../dist/$N.zip" "$N")
   else (cd build && python3 -m zipfile -c "../dist/$N.zip" "$N"); fi

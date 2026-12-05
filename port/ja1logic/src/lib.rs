@@ -2,9 +2,97 @@
 //! Slice 2b: `ai::search` (the search procedures, library ops of port_api.md).
 pub mod ai;
 pub mod fanfix;
+pub mod perks;
 pub mod sector;
 pub mod trace;
 use std::panic::catch_unwind;
+
+/// Records in the original's profile table (`Ja1World.profiles`, 0x5A B each): LoadNewProfEdt reads 64 x 0x5A
+/// (types.toml struct.profile). The byte reads past the ground entries (ai.rs ground_at) keep this length.
+pub const PROFILE_TABLE_ORIG: usize = 64;
+/// Records with the mod `dg_mercs` on: ids 0..63 as in the original, 64..66 zero, 67..76 the mod mercs
+/// (EDT/NEWPROF.EDT of a tools/dgconvert.py folder holds 77 records).
+pub const PROFILE_TABLE_DG: usize = 77;
+
+/// The record count of `Ja1World.profiles`: 64 (the original), 77 with the mod `dg_mercs` on. Every PROFILES_LEN
+/// and the world's profile table use it, so the diff tests (mod off) pass the original's 64 records.
+pub fn profile_table() -> usize {
+    if dg_mercs_on() {
+        PROFILE_TABLE_DG
+    } else {
+        PROFILE_TABLE_ORIG
+    }
+}
+
+/// Bytes of `Ja1World.stat_changed` (10 marks per profile id, the original 640 B at 64 profiles): 640, 770 with
+/// the mod `dg_mercs` on, so the morning marks of ids 67..76 are kept (the original table would drop them).
+pub fn stat_changed_len() -> usize {
+    profile_table() * 10
+}
+
+/// #43 mod `dg_mercs`: the first and last profile id of the 10 Deadly Games mercs (tools/dgconvert.py).
+pub const DG_FIRST: i32 = 67;
+pub const DG_LAST: i32 = 76;
+/// #43 the maintainer ruling (Insert #13986): the DG merc Hamous (id 68) is not in the game; Hamous stays the JA1 guide 61.
+/// Id 68 keeps its place in 67..76 (the other ids, the `.DGM` side file and DGGREED.DAT keep theirs) as a zero record.
+pub const DG_EMPTY: i32 = 68;
+
+/// A mod merc id of `dg_mercs`: 67..76 but the empty 68 (9 mercs).
+pub fn dg_merc_id(p: i32) -> bool {
+    (DG_FIRST..=DG_LAST).contains(&p) && p != DG_EMPTY
+}
+
+/// #43 mod `dg_mercs` switch: env JA1_DG_MERCS = "1" (the front end's config::dg_mercs_on reads the same), once per
+/// process. Off (the diff tests, default play): every rule keeps the original.
+pub fn dg_mercs_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("JA1_DG_MERCS").ok().as_deref() == Some("1"))
+}
+
+/// The merge kind 1 chance (inventory.md merge kind 1): mechanical - (100 - dexterity) / 2, raw (#85 STEEL preview).
+pub fn merge_chance(mech: i32, dex: i32) -> i32 {
+    ai::inventory::merge_chance(mech, dex)
+}
+
+/// An A.I.M. merc: the original's `profile < 60` test (60..63 native guides, 64 guard / enemy, 65 / 66 other natives);
+/// with the mod on also the mod mercs 67..76 but 68 (#43 c13865 trap: `p >= 60` means native in the code).
+pub fn is_aim_merc(p: i32) -> bool {
+    aim_merc_rule(p, dg_mercs_on())
+}
+
+/// A profile id with a record in the profile table and a voice bank (SNDS/<id>): the original's `profile < 0x40`
+/// tests (blast cry, fall cry, ja1_merc_join's 0..63); with the mod on also the mod mercs 67..76 (SNDS/67..76 from
+/// tools/dgconvert.py). 64 (guard / enemy) and 65 / 66 stay out.
+pub fn has_profile(p: i32) -> bool {
+    has_profile_rule(p, dg_mercs_on())
+}
+
+fn has_profile_rule(p: i32, dg: bool) -> bool {
+    (0..0x40).contains(&p) || (dg && dg_merc_id(p))
+}
+
+fn aim_merc_rule(p: i32, dg: bool) -> bool {
+    p < 60 || (dg && dg_merc_id(p))
+}
+
+#[cfg(test)]
+mod aim_merc_tests {
+    /// Mod off: every byte value gives the original `p < 60`. Mod on: only the 10 ids 67..76 change (A.I.M. mercs).
+    #[test]
+    fn only_dg_ids_change() {
+        assert!((0..256).all(|p| super::aim_merc_rule(p, false) == (p < 60)));
+        let changed: Vec<i32> = (0..256).filter(|&p| super::aim_merc_rule(p, true) != (p < 60)).collect();
+        assert_eq!(changed, (67..=76).filter(|&p| p != 68).collect::<Vec<_>>());
+    }
+
+    /// has_profile: mod off = the original `0 <= p < 0x40` for every byte value; mod on adds only 67..76.
+    #[test]
+    fn has_profile_only_dg_ids_change() {
+        assert!((-128..256).all(|p| super::has_profile_rule(p, false) == (0..0x40).contains(&p)));
+        let changed: Vec<i32> = (-128..256).filter(|&p| super::has_profile_rule(p, true) != (0..0x40).contains(&p)).collect();
+        assert_eq!(changed, (67..=76).filter(|&p| p != 68).collect::<Vec<_>>());
+    }
+}
 use std::slice;
 
 const W: i32 = 56;
@@ -124,7 +212,12 @@ pub fn step_ap(code: u16, sneak: u8, b177: u8, alt: u8) -> i32 {
     if code == WALL { return 100; }
     // SPEC GAP: any nonzero sneak/alt/byte177 counts as set.
     let base: i32 = (if sneak != 0 { 2 } else if b177 != 0 { 3 } else { 0 }) + (if alt != 0 { 1 } else { 0 });
-    let extra = match code {
+    (base + step_extra(code)) as i8 as i32
+}
+
+/// The ground part of StepApCost 0x39B30 (the move code's extra AP; the wall 25500 is not in it: step_ap gives 100).
+pub fn step_extra(code: u16) -> i32 {
+    match code {
         1000 | 1500 | 25300 | 25400 => 2,
         1200 => 3,
         1201 | 1600 => 4,
@@ -133,8 +226,7 @@ pub fn step_ap(code: u16, sneak: u8, b177: u8, alt: u8) -> i32 {
         5000 => 7,
         3600 => 8,
         _ => 0,
-    };
-    (base + extra) as i8 as i32
+    }
 }
 
 #[derive(Clone, Copy)]

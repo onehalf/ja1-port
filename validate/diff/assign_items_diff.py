@@ -28,7 +28,12 @@ LIB = argv[argv.index("--lib") + 1] if "--lib" in argv else os.path.join(ROOT, "
 import pfix                          # noqa: E402  #71 --pfix 5: the empty-store press fix on both sides
 PFIX = pfix.parse(argv)
 P05 = PFIX is not None and 5 in PFIX
-args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] != "--lib")]
+args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] not in ("--lib", "--fan"))]
+# --fan 71 (#70 F71, rows 32 + 48): the original runs the 1.15m AssignScreen vest bytes (0x497F4 jne target, 0x4981C..,
+# 0x49891 -> silent vest cave 0x19A1E, MsgVestNotEmpty DL runs), the port fan fix F71.
+FAN = [int(x.strip().lstrip("Ff")) for x in argv[argv.index("--fan") + 1].split(",")] if "--fan" in argv else None
+FAN_RUNS = {71: [(0x497F4, 0x497F5), (0x4981C, 0x4983F), (0x49891, 0x49899), (0x19A1E, 0x19A45), (0x4A7D3, 0x4A7E0),
+                 (0x4A7F2, 0x4A7FE)]}
 ncases = int(args[0]) if args else 300
 dump = args[1] if len(args) > 1 else os.path.join(ROOT, "build", "mem_tac60.bin")
 MAXREC, MAXLOG = 256, 256
@@ -64,6 +69,28 @@ def pic(name):
 
 
 e = Emu(dump=dump, fast=True)
+if FAN is not None:
+    e.put_115m(only=[r_ for f_ in FAN for r_ in FAN_RUNS[f_]])
+if PORT:
+    _m = sum(1 << (f_ - 1) for f_ in FAN or [])
+    PORT.ja1_fan_fixes_set.argtypes = [ctypes.c_uint64]
+    PORT.ja1_fan_fixes_set(_m & (2 ** 64 - 1))
+    PORT.ja1_fan_fixes_set_hi.argtypes = [ctypes.c_uint64]
+    PORT.ja1_fan_fixes_set_hi(_m >> 64)
+# --goahead (#70 row 51, extra X09 Go Ahead): a camouflage kit gives 2 days. Original: the 1.15m bytes of the
+# AssignScreen site 0x4926D (`mov bl,2; call 0x54A70; adc [s+0x1B1], bl`), the call sent to a scratch copy of the
+# test helper 0x54A70 (that address holds live 1.13b code, see inv_diff --goahead), save byte 0x22A1FA = 3; port:
+# ja1_go_ahead_set(1).
+GOAHEAD = "--goahead" in argv
+if GOAHEAD:
+    e.put_115m(only=[(0x4926D, 0x49280)])
+    _helper = e.alloc(b"\x80\x3D" + struct.pack("<I", e.rt(0x22A1FA)) + b"\x02\xC3")
+    e.w32(e.rt(0x49275) + 1, _helper - (e.rt(0x49275) + 5))
+    e.w8(e.rt(0x22A1FA), 3)
+    if PORT:
+        PORT.ja1_go_ahead_set(1)
+GA_RNG = random.Random(5151)              # --goahead: own stream (the plain cases stay)
+F71_RNG = random.Random(7171)             # --fan 71: own stream (the plain cases stay)
 if PFIX is not None:
 
     class _FrontFixes:                    # the port side is libja1front: its own copy of the fix masks
@@ -401,7 +428,17 @@ for i in range(ncases):
         if vest < 0x40 and vest != k:         # MsgVestNotEmpty? 0x4A7BC stops the move when the owner's pockets hold items
             for q in range(7, 12):
                 sol[vest * 0x200 + 12 * q] = 0
+    if FAN and 71 in FAN and F71_RNG.random() < 0.5:   # #70 F71: the merc's own vest pockets all empty
+        for q in range(7, 12):
+            sol[k * 0x200 + 12 * q] = 0
+    ga_case = None
+    if GOAHEAD and GA_RNG.random() < 0.4:      # --goahead: a camouflage kit on a place, picked up, then the body press
+        ga_case = GA_RNG.choice([0, 1, 2, 3, 4, 5, 7, 8])
+        sol[k * 0x200 + 12 * ga_case:k * 0x200 + 12 * ga_case + 12] = bytes(
+            [0x47, 1, GA_RNG.choice([100, 40, 21, 20, 5])] + [0] * 9)
     shift, ctrl = int(r.random() < 0.3), int(r.random() < 0.15)
+    if ga_case is not None:
+        shift = ctrl = 0
     if stack_case and r2.random() < 0.7:
         shift = 1
     answer = r.choice([0, 1])
@@ -454,6 +491,10 @@ for i in range(ncases):
         if vest_case and len(kinds) < 2:
             qx, qy = PLACES[6 if kinds else 0]
             x, y = qx + 2, qy + 2
+        if ga_case is not None and len(kinds) < 2:
+            kind = "place" if not kinds else "body"
+            qx, qy = PLACES[ga_case] if not kinds else (161 + GA_RNG.randrange(39), 48 + GA_RNG.randrange(37))
+            x, y = (qx + 2, qy + 2) if not kinds else (qx, qy)
         if kind == "rplace":                  # the right button's place rectangles (13 places)
             qx, qy = PLACES[r.randrange(13)]
             x, y = r.randint(qx, qx + 41), r.randint(qy, qy + 15)
@@ -580,5 +621,5 @@ if PORT and ncases:                           # the stop point (strategic.md): a
                 bad += 1
 if os.environ.get("ITEMS_V"):
     print("outcomes:", sorted(outcomes.items()), "log kinds:", sorted(logkinds.items()), "spec gaps:", gaps)
-print(f"assign_items_diff: {ncases} cases, {bad} mismatches" + ("" if PORT else " (original only)"))
+print(f"assign_items_diff{' --fan ' + ','.join(map(str, FAN)) if FAN else ''}{' --goahead' if GOAHEAD else ''}: {ncases} cases, {bad} mismatches" + ("" if PORT else " (original only)"))
 sys.exit(1 if bad else 0)

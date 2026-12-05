@@ -9,7 +9,9 @@ use super::{Ai, Ja1Host, Ja1World, REC};
 
 const SOLDIERS_LEN: usize = 48 * REC;
 const PROFILE: i64 = 0x5A;
-const PROFILES_LEN: usize = 64 * 0x5A;
+fn profiles_len() -> usize {
+    crate::profile_table() * 0x5A
+}
 const ACCOUNTS_LEN: usize = 0xA8;
 const TERMINATIONS: i64 = 0x9C;
 const NON_PAYMENTS: i64 = 0xA1;
@@ -39,6 +41,8 @@ const PD_BALLOON: i32 = 277;
 const PD_END: i32 = 278;
 const PD_FACE_FRAME: i32 = 279;
 const PD_PANEL_SHOW: i32 = 280;
+/// Host op 289 (AimComplainQuote 0x44D28): merc k says PST quote q (member -1 = no name).
+const MERC_QUOTE: i32 = 289;
 
 struct Stop;
 type R<T> = Result<T, Stop>;
@@ -108,6 +112,15 @@ impl Pd {
             if self.balance() >= 0 || size == 0 || (size == 1 && self.first_guide() == 0) {
                 break;
             }
+            // Mod merc_perks, Boss's Demanding (Insert #15515 part 4, design #109 c15387): when the dialog would
+            // open, a live Boss in the sector leaves first with PST quote 4, paid nothing (as a dismiss), then the
+            // stop test runs again for the rest of the team.
+            if first {
+                if let Some(k) = self.demanding() {
+                    self.dismiss(k, 13 + 37 * k, true);
+                    continue;
+                }
+            }
             // 2.
             if first {
                 self.call(PD_MESSAGE, &[0]);
@@ -159,7 +172,7 @@ impl Pd {
                     if !self.mouse_in(x0, 20, x0 + 27, 44) {
                         continue;
                     }
-                    if self.sb(k, PROFILE_ID) >= 60 {
+                    if !crate::is_aim_merc(self.sb(k, PROFILE_ID) as i32) {
                         self.call(MOUSE_OFF, &[]);
                         self.call(PD_MESSAGE, &[2]);
                         self.call(MOUSE_SHOW, &[]);
@@ -171,7 +184,7 @@ impl Pd {
                         self.call(MOUSE_SHOW, &[]);
                         continue;
                     }
-                    self.dismiss(k, x0);
+                    self.dismiss(k, x0, false);
                     dismissed = true;
                     break;
                 }
@@ -188,7 +201,7 @@ impl Pd {
                 if self.sb(k, IN_CUR_SECTOR) == 0 {
                     break;
                 }
-                if self.sb(k, PROFILE_ID) < 60 {
+                if crate::is_aim_merc(self.sb(k, PROFILE_ID) as i32) {
                     self.call(PD_FACE_FRAME, &[k]);
                 }
             }
@@ -197,14 +210,27 @@ impl Pd {
         Ok(0)
     }
 
-    fn dismiss(&self, k: i32, x0: i32) {
+    /// Demanding: the slot of a live Boss in the sector with the mod on, else None.
+    fn demanding(&self) -> Option<i32> {
+        (0..8).take_while(|&k| self.sb(k, IN_CUR_SECTOR) != 0)
+            .find(|&k| self.sb(k, HP) as i8 > 0 && crate::perks::boss_demanding(self.sb(k, PROFILE_ID)))
+    }
+
+    /// A merc leaves unpaid: the dialog's dismiss of slot k (face at x0), or with `boss` Boss's Demanding leave (his
+    /// PST quote 4 through op 289 in place of the pay quote; the rest as the dismiss).
+    fn dismiss(&self, k: i32, x0: i32, boss: bool) {
         let p = self.sb(k, PROFILE_ID);
         let alive = self.sb(k, HP) as i8 > 0;
         // Fan fix F63 (#70 row 65): 1.15m PayDayDialog? 0x453C1..0x45456 swaps the two cases: the unpaid live merc
         // leaves a debt (profile +0x3E = salary, terminations + 1); a dead merc's family gets CorpseGrudge? 0x46548
         // (as a refused corpse export) and Merc leaves runs with status 0.
         let fan = crate::fanfix::on(63);
-        if alive {
+        if boss {
+            self.call(MERC_QUOTE, &[k, crate::perks::BOSS_LEAVE_QUOTE, -1, 0]);
+            if !self.opt_step_text() {
+                self.call(QUOTE_END, &[0x25]);
+            }
+        } else if alive {
             unsafe { (*self.w).voice_test = 1 };
             self.call(PD_QUOTE, &[p as i32]);
             if !self.opt_step_text() {
@@ -215,7 +241,7 @@ impl Pd {
         }
         if alive == fan {
             let s2 = get16(unsafe { (*self.w).soldiers }, SOLDIERS_LEN, k as i64 * REC as i64 + SALARY2 as i64);
-            put16(unsafe { (*self.w).profiles }, PROFILES_LEN, p as i64 * PROFILE + 0x3E, s2);
+            put16(unsafe { (*self.w).profiles }, profiles_len(), p as i64 * PROFILE + 0x3E, s2);
             self.acc_inc(TERMINATIONS);
         }
         let status = if fan && !alive {

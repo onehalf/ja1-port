@@ -117,9 +117,17 @@ pub(super) fn day_clock(w: *mut Ja1World, h: *const Ja1Host, n: i32) -> i32 {
     }
     // 4. Enemy waves.
     let p = 5 * WAVE_PERIOD[diff(w)];
-    if WAVE_DAY[diff(w)] < wm(w).day && wm(w).day_minutes % p == 0 {
-        let s = ai.call(op::ENEMY_PICK, &[]) as u8;
-        arrivals = arrivals.wrapping_add(ai.call(op::ENEMY_MOVE, &[s as i32]) as u8);
+    // #70 extra X09 Go Ahead, 1.15m: rows 54 (0x1F856 -> cave 0x2116F: the wave day limit is 0, waves from day 1)
+    // and 53 (0x1F874 -> 0x1F823: every 240 minutes a move from sector index 0 instead of the wave pick).
+    let ga = crate::fanfix::go_ahead();
+    let wave_day = if ga { 0 } else { WAVE_DAY[diff(w)] };
+    if wave_day < wm(w).day {
+        if ga && wm(w).day_minutes % 240 == 0 {
+            arrivals = arrivals.wrapping_add(ai.call(op::ENEMY_MOVE, &[0]) as u8);
+        } else if wm(w).day_minutes % p == 0 {
+            let s = ai.call(op::ENEMY_PICK, &[]) as u8;
+            arrivals = arrivals.wrapping_add(ai.call(op::ENEMY_MOVE, &[s as i32]) as u8);
+        }
     }
     if wm(w).cur_sector == 0 && wm(w).day_minutes % p == 0 {
         arrivals = arrivals.wrapping_add(ai.call(op::ENEMY_MOVE, &[0]) as u8);

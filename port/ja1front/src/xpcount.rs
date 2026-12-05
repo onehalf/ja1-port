@@ -140,7 +140,7 @@ mod tests {
     /// Op 286 waits only what is left of the stat pause (25 ms fast): 10 ms gone -> at most 15 ms more.
     #[test]
     fn pause_waits_the_rest() {
-        let t = std::time::Instant::now().checked_sub(std::time::Duration::from_millis(10)).unwrap();
+        let t = crate::dostime::Instant::now().checked_sub(std::time::Duration::from_millis(10)).unwrap();
         let mut v = XpView { panel: vec![], bg: vec![], screen: vec![], fast: true, timer: Some(t), shows: 0, clicks: 0 };
         let mut w = None;
         v.op("", "", 286, &[], &[], &mut || false, &mut |o| {
@@ -205,7 +205,7 @@ pub struct XpView {
     pub bg: Vec<u8>,
     pub screen: Vec<u8>,
     pub fast: bool,
-    timer: Option<std::time::Instant>,
+    timer: Option<crate::dostime::Instant>,
     pub shows: usize,
     pub clicks: usize,
 }
@@ -238,7 +238,7 @@ impl XpView {
                 if esc() && !self.fast {
                     self.fast = true;
                 }
-                self.timer = Some(std::time::Instant::now());
+                self.timer = Some(crate::dostime::Instant::now());
                 None
             }
             283 => {

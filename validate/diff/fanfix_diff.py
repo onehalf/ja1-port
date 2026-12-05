@@ -38,6 +38,11 @@ P = os.path.join(ROOT, "third_party", "ja115m")
 XRA_113B, XRA_115M = (os.path.join(P, "patch", d, "DAT", "XRA.DAT") for d in ("JA113B", "JA115"))
 REC, TPL = 0x2E98, 0x200
 F = lambda n: 1 << (n - 1)
+# Insert #14004 extra X06 HEALTHY (#70 row 55): the 1.15m switch HEALTHY clears bit 0 of 0x91463, so the F06 sites run
+# the 1.13b sums again. Round 3 of each F06 part: switch 0 vs the port with F06 AND X06 on (= F06 off).
+# --plant-healthy: X06 off in round 3 (the proof that it catches).
+XH = 1 << 5
+R6 = ((1, F(6), 0), (0, 0, 0), (0, F(6), XH))
 
 
 def part_xra():
@@ -103,9 +108,10 @@ def part_maxap(n=1500):
                     e.w8(base + o, rng.choice([rng.randrange(1, 101), rng.randrange(256)]))
             bufs["soldiers"][k * 0x200:(k + 1) * 0x200] = e.uc.mem_read(base, 0x200)
             bandaged += h < mh and e.r8(base + 0x185) < mh - h
-            for sw, mask in ((1, F(6)), (0, 0)):
+            for sw, mask, ex in R6:
                 e.w8(e.rt(0x91463), sw)
                 port_lib.fan_fixes(0 if plant else mask)
+                port_lib.extras(0 if "--plant-healthy" in sys.argv else ex)
                 want = e.call(e.rt(0x56210), base) & 0xFF
                 got = port_lib.ai_run("max_ap", bufs, scalars, k, lambda q: 0, lambda op, a: (0, None)) & 0xFF
                 cases += 1
@@ -117,6 +123,7 @@ def part_maxap(n=1500):
             e.uc.mem_write(base, keep)
             bufs["soldiers"][k * 0x200:(k + 1) * 0x200] = keep
     port_lib.fan_fixes(0)
+    port_lib.extras(0)
     print(f"CASES maxap={cases}")
     print(f"maxap: {cases} MercMaxAP calls on {len(dumps)} dumps ({bandaged} with a bandage), {bad} mismatches")
     return bad
@@ -155,9 +162,10 @@ def part_melee(n=1500):
                 e.w8(sold + a * 0x200, rng.choice([0x0F, 0x10]))
                 bufs["soldiers"][a * 0x200] = e.r8(sold + a * 0x200)
             aim = rng.randrange(5)
-            for sw, mask in ((1, F(6)), (0, 0)):
+            for sw, mask, ex in R6:
                 e.w8(e.rt(0x91463), sw)
                 port_lib.fan_fixes(0 if plant else mask)
+                port_lib.extras(0 if "--plant-healthy" in sys.argv else ex)
                 ops = []
                 got = port_lib.ai_run("melee_chance", bufs, scalars, a, lambda q: 0,
                                       lambda op, x: (ops.append(op), (0, None))[1], fallback=(b, aim)) & 0xFF
@@ -183,6 +191,7 @@ def part_melee(n=1500):
                 e.uc.mem_write(sold + k * 0x200, keep[k])
                 bufs["soldiers"][k * 0x200:(k + 1) * 0x200] = keep[k]
     port_lib.fan_fixes(0)
+    port_lib.extras(0)
     print(f"CASES melee={cases}")
     print(f"melee: {cases} MeleeChance calls on {len(dumps)} dumps ({nonzero} with a knife or fist, {divs} divide faults skipped), {bad} mismatches")
     return bad
@@ -199,7 +208,8 @@ def part_tile_chance(name, addr, n=1500, part=None, fid=0, sites=()):
     plant = "--plant" in sys.argv
     dumps = sorted(glob.glob(os.path.join(ROOT, "build", "mem_fight2*.bin")))[:3]
     rng = random.Random(8)
-    bad = cases = hurt = 0
+    rng_d0 = random.Random(0xD0)
+    bad = cases = hurt = same = 0
     for path in dumps:
         e = Emu(dump=path, fast=True)
         olds = [bytes(e.uc.mem_read(e.rt(lo), k)) for lo, k in sites]
@@ -235,8 +245,12 @@ def part_tile_chance(name, addr, n=1500, part=None, fid=0, sites=()):
             tile = e.r16(sold + b * 0x200 + 0x114)
             if fid == 43 and rng.random() < 0.5:
                 tile = rng.randrange(0xC40)               # far tiles: the scope term needs distance > 150
+            if name == "throw_chance" and rng_d0.random() < 0.5:
+                e.w16(base + 0xD0, tile)                  # target = last target tile (+10 term), own stream
+                bufs["soldiers"][a * 0x200:(a + 1) * 0x200] = e.uc.mem_read(base, 0x200)
+                same += 1
             aim = rng.randrange(5)
-            for sw, mask in (((1, F(fid)), (0, 0)) if fid else ((1, F(6)), (0, 0))):
+            for sw, mask, ex in (((1, F(fid), 0), (0, 0, 0)) if fid else R6):
                 if fid:
                     for (lo, _k), old, new in zip(sites, olds, news):
                         e.uc.mem_write(e.rt(lo), new if sw else old)
@@ -244,6 +258,7 @@ def part_tile_chance(name, addr, n=1500, part=None, fid=0, sites=()):
                 else:
                     e.w8(e.rt(0x91463), sw)
                 port_lib.fan_fixes(0 if plant else mask)
+                port_lib.extras(0 if "--plant-healthy" in sys.argv else ex)
                 got = port_lib.ai_run(name, bufs, scalars, a, lambda q: 0, lambda op, x: (0, None),
                                       fallback=(tile, aim)) & 0xFFFFFFFF
                 want = e.call(e.rt(addr), base, tile, aim) & 0xFFFFFFFF
@@ -258,14 +273,81 @@ def part_tile_chance(name, addr, n=1500, part=None, fid=0, sites=()):
             e.uc.mem_write(base, keep)
             bufs["soldiers"][a * 0x200:(a + 1) * 0x200] = keep
     port_lib.fan_fixes(0)
+    port_lib.extras(0)
     part = part or ('aim' if name == 'chance_to_hit' else 'throw')
     print(f"CASES {part}={cases}")
-    print(f"{part} {name}: {cases} calls on {len(dumps)} dumps ({hurt} {dict(throw89='bandaged', aim93='goggles/scope', throw93='goggles').get(part, 'wounded')} shooters), "
+    print(f"{part} {name}: {cases} calls on {len(dumps)} dumps ({hurt} {dict(throw89='bandaged', aim93='goggles/scope', throw93='goggles').get(part, 'wounded')} shooters, {same} at the last target tile), "
           f"{bad} mismatches")
     return bad
 
 
-PARTS = {"xra": part_xra, "maxap": part_maxap, "melee": part_melee,
+AIM_X03 = [(0x56831, 0x56836), (0x21141, 0x2116F), (0x3528D, 0x352F6), (0x42760, 0x42770)]
+
+
+def part_aim_x03(n=1500):
+    """Extra X03 AIM (#70 row 56, Insert #14004): ChanceToHit 0x56630 with the 1.15m AIM bytes (AIM_X03: site
+    0x56831 -> cave 0x21141, side / sight test 0x3528D, switch test 0x42760) vs the port's ja1_chance_to_hit with X03
+    on (switch byte 0x91463 bit 2) and off (bit clear, mask 0). Fuzz: shooter as in part aim, the target's AP at
+    sector entry +0x139, AP left +0x1A5, moved +0x1F2, and the shooter's sight byte of the target (1 or other).
+    --plant: the port runs with X03 off in the switch-on round."""
+    import glob
+    import random
+    import ai  # noqa: E402
+    from emu import Emu  # noqa: E402
+    plant = "--plant" in sys.argv
+    dumps = sorted(glob.glob(os.path.join(ROOT, "build", "mem_fight2*.bin")))[:3]
+    rng = random.Random(56)
+    bad = cases = unseen = 0
+    for path in dumps:
+        e = Emu(dump=path, fast=True)
+        e.put_115m(only=AIM_X03)
+        sold = e.rt(ai.G_SOLDIERS)
+        slots = [k for k in list(range(16)) + list(range(0x28, 0x30)) if e.r8(sold + k * 0x200 + 0x183)
+                 and e.r16(sold + k * 0x200 + 0x114) < 0xC40]
+        bufs, scalars = port_lib.world_load(e, ai)
+        for i in range(n // len(dumps)):
+            a, b = rng.sample(slots, 2)
+            base, tb = sold + a * 0x200, sold + b * 0x200
+            keep, tkeep = bytes(e.uc.mem_read(base, 0x200)), bytes(e.uc.mem_read(tb, 0x200))
+            for o in (0x18A, 0x18B, 0x18C, 0x191, 0x192, 0x1A9):
+                if rng.random() < 0.5:
+                    e.w8(base + o, rng.choice([rng.randrange(1, 101), rng.randrange(256)]))
+            e.w8(tb + 0x183, rng.choice([rng.randrange(15, 60), rng.randrange(256)]))
+            e.w8(tb + 0x139, rng.choice([0, rng.randrange(1, 26), rng.randrange(256)]))
+            e.w8(tb + 0x1A5, rng.choice([0, rng.randrange(1, 26), rng.randrange(256)]))
+            e.w8(tb + 0x1F2, rng.choice([0, rng.randrange(1, 26), rng.randrange(256)]))
+            ti = e.r8(tb + 0x17A)
+            so = 0x112 + ti if a < 0x28 <= ti else 0x13A + ti if ti < 0x28 <= a else None
+            if so is not None:
+                e.w8(base + so, rng.choice([1, 1, 0, 2, rng.randrange(256)]))
+                unseen += e.r8(base + so) != 1
+            for k, kb in ((a, base), (b, tb)):
+                bufs["soldiers"][k * 0x200:(k + 1) * 0x200] = e.uc.mem_read(kb, 0x200)
+            tile = e.r16(tb + 0x114)
+            aim = rng.randrange(5)
+            for sw, mask in ((2, 4), (0, 0)):
+                e.w8(e.rt(0x91463), sw)
+                port_lib.extras(0 if plant else mask)
+                got = port_lib.ai_run("chance_to_hit", bufs, scalars, a, lambda q: 0, lambda op, x: (0, None),
+                                      fallback=(tile, aim)) & 0xFFFFFFFF
+                want = e.call(e.rt(0x56630), base, tile, aim) & 0xFFFFFFFF
+                cases += 1
+                if got != want:
+                    bad += 1
+                    if bad <= 10:
+                        print(f"MISMATCH aim_x03 {os.path.basename(path)} {a}->{b} aim {aim} switch {sw}: "
+                              f"original {want} port {got} | +0x139 {e.r8(tb + 0x139)} sees {e.r8(base + so) if so else '-'}")
+            e.uc.mem_write(base, keep)
+            e.uc.mem_write(tb, tkeep)
+            for k, kb in ((a, keep), (b, tkeep)):
+                bufs["soldiers"][k * 0x200:(k + 1) * 0x200] = kb
+    port_lib.extras(0)
+    print(f"CASES aim_x03={cases}")
+    print(f"aim_x03 chance_to_hit: {cases} calls on {len(dumps)} dumps ({unseen} unseen targets), {bad} mismatches")
+    return bad
+
+
+PARTS = {"xra": part_xra, "aim_x03": part_aim_x03, "maxap": part_maxap, "melee": part_melee,
          "aim": lambda: part_tile_chance("chance_to_hit", 0x56630),
          "throw": lambda: part_tile_chance("throw_chance", 0x58BB0),
          "throw89": lambda: part_tile_chance("throw_chance", 0x58BB0, part="throw89", fid=42, sites=[(0x58BFE, 6)]),

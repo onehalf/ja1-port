@@ -14,7 +14,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The fixes that exist (each fix row adds its bit). `on` / "1" turns on all of them.
-pub const ALL: u128 = u128::MAX; // F01..F128 (ids F01..F70 exist; the mask has room up to F128)
+pub const ALL: u128 = u128::MAX; // F01..F128 (ids F01..F75 exist; the mask has room up to F128)
 /// The highest fix id the mask holds.
 pub const MAX_ID: u32 = 128;
 // F01 XRA.DAT spawn data (sector.rs XRA_F01; changelog 1.15x, found by DarzaR).
@@ -250,6 +250,34 @@ pub const MAX_ID: u32 = 128;
 // F70 A sneaking merc practises agility against unaware enemies once per step, not on every frame at a step point
 //     (update.rs u_active_at_point step 2; 1.15m ActiveFrame 0x1BA9F/0x1BB0C tests +0x193 first; #70 row 99; a 1.15m
 //     change with no changelog line, found in the jam115.exe bytes, patch by DarzaR).
+// F71 A vest with empty pockets counts as empty: taking it off does not tie it to the merc's pockets, and putting it
+//     on a merc whose pockets were empty unties it, so it can go into a hand slot later even after that merc fills
+//     new pockets (inventory.rs item_click + assign_place; 1.15m UseInventoryItem? 0x543AA / 0x5442E and
+//     AssignScreen 0x49825 / 0x49891 -> cave 0x19A1E = silent MsgVestNotEmpty; #70 rows 32 + 48, changelog 1.15x
+//     and 1.15y, found by DarzaR).
+// F72 (row 31): an item move in the inventory screen marks the merc's +0x130 with OR (place - 1), so a move into
+//     the hand (place 0) gives a negative mark (inventory.rs item_click; 1.15m UseInventoryItem? 0x5436D; #70 row 31,
+//     changelog 1.15y, found by DarzaR). The InvScreenRun? end that reads the mark (invscreen.rs before_screen +
+//     after_screen_fan, play.rs Session::inventory select, strips::inv_end_strip; 1.15m 0x54D50..0x54EC7, 0x54283,
+//     0x54D1C; invwrap_diff --fan 72); the drink / camouflage AP check after the cursor type test, a refusal ends the
+//     click (inventory.rs, 0x53C5E / 0x53DD6) and DrawMercBody? after a vest swap (0x54414 -> cave 0x19A45;
+//     inv_diff --port --fan 71,72). Map: #70 c13985. 0x53E1B (camouflage 2 days) is row 51, an extra (skip).
+// F73 A bleeding merc keeps bleeding after the squad enters another sector: the per-slot sector reset sets three
+//     animation words +0x1EA..+0x1EE to 1000 and keeps the bleed timer +0x1F0 (sector.rs soldier_start step 1;
+//     1.15m InitSoldierNames 0x2C03F `add eax, 8` for 0xA; #70 row 59, changelog 1.15l, found by DarzaR; live
+//     probe validate/live_fan59.py: 1.13b sets the timer to 1000 at a traverse, so the merc bleeds no more).
+// F74 Leaving the assignment screen counts the mercs on duty again before it asks "No one assigned to duty?": a
+//     selected doctor without a medical kit (or a repairman without a tool kit) goes back on duty at Leave, and
+//     1.13b still tested the old count (ja1front mapui.rs leave_assign + answer_no_duty; 1.15m AssignScreen? 0x48AE2
+//     -> 0x48B23 DrawAssignMap? + CalcLedgerAll, a NO answer goes on at the panel face release 0x491F9; #70 rows 1 +
+//     39, changelog 1.15m, found by MitchShudlem; strat_input_diff --fan 74).
+// F75 Goggles and an extended ear give their bonus only at condition 10 and up, and the bonus is counted again at
+//     once when deep water or a blast damages them (1.13b counted it only at a sector start and when the inventory
+//     closed, and goggles counted at any condition). 1.15m ArmorBonus? 0x5383C also writes the view range +0x19E;
+//     it runs after SoakItems (tail 0x8AEAB) and BlastWear (tail 0x8AEB8), in place of the inline copy + SetViewPose?
+//     in UseInventoryItem? (0x54040 / 0x54CAF) and of the view write in InitSoldierNames (0x2C57A). Port:
+//     sector::armour_bonus_115m (sector.rs soldier_start, inventory.rs skill_bonus, update.rs after the soak, blast.rs
+//     after blast wear); #70 row 94, changelog 1.15 (jan 08), found by DarzaR.
 
 // The mask in two halves: LO = F01..F64, HI = F65..F128 (no 128-bit atomic in std).
 static LO: AtomicU64 = AtomicU64::new(0);
@@ -309,6 +337,23 @@ static HI: AtomicU64 = AtomicU64::new(0);
 // P23 #2 row 65: a held click on a gear item of the A.I.M. page draws no eye frame over a dark face (DECEASED, or the
 //     stamp of a merc on the team or on assignment) (ja1front aim.rs item_click; FaceEyeFrame 0x27D64 at 0x20D6A).
 //     Test: ja1front unit test a_gear_click_draws_no_eyes_on_a_dark_face_with_p23.
+// P24 #2 row 68: the door picture of the tactical cursor (wobble 550, -10 per hover step) does not start again
+//     when the count reaches -1000, the "not started" value: in 1.13b the cursor over a door swaps between the door
+//     and the mode picture every 1.55 s while the mouse stays still (ja1front cursor.rs empty_tile step 5; UseItemAt
+//     0x1EA42..0x1EAE7). Test: ja1front unit test the_door_picture_does_not_come_back_with_p24.
+// P25 #2 row 70: every exit of the guard screen gives back the full-screen mouse limit; in 1.13b an Enter with the
+//     mouse over the map keeps (3, 3)..(312, 199) on the tactical screen and the edge scroll left, right and up stops
+//     (ja1front mapui/guard.rs guard_take_closing; GuardAssignScreen? 0x427B4 sets the limit only at 0x429E2 and
+//     0x42A51). Test: smoke_play window_guard_edge.
+// P26 #2 row 71: quote text spelling (Insert #14831 + #14836): Ivan's 30 Russian rows (AIM 257/262/263, DAY 594..626,
+//     PST 270..283) take the corrected text, and 5 English rows lose a doubled word or a misspelt word (AIM 25, PST 740,
+//     DAY 1725, PST 315, INT 53). Text only, voices unchanged (ja1front spellfix.rs, applied in aim::edt before the
+//     dg_voices overlay). Test: ja1front unit test spellfix::tests::p26_fixes_only_its_rows.
+// P27 #2 row 72: guards on the way show once on the island map. 1.13b keeps the guard screen's marks (0x229D8C)
+//     after Close, which also adds the same guards to b5, and DrawSectorMarkers? 0x419BC draws guards + b5 + mark:
+//     each guard still on the way shows twice (up to 16 markers, the row runs over the next cell or off the map).
+//     With P27 the Close clears the marks and the next guard screen's first picture draws none (ja1front
+//     mapui/guard.rs guard_take_closing, guard_open). Test: ja1front unit test guards_on_the_way_show_once_with_p27.
 static PORT: AtomicU64 = AtomicU64::new(0);
 /// Every port fix (level `all`).
 pub const PORT_ALL: u64 = u64::MAX;
@@ -432,6 +477,122 @@ pub extern "C" fn ja1_port_fixes_set(m: u64) {
 #[no_mangle]
 pub extern "C" fn ja1_port_fixes() -> u64 {
     port_mask()
+}
+
+// The extras X01..X64 (#70 kind `extra`, Insert #14004): the 1.15m command-line switches and rule changes that a
+// player turns on one by one (ja1.cfg key + setup row each, default off). They are not part of `fixes`: with every
+// extra off the port is 1.13b (or 1.13b + fixes). Bit nn-1 = Xnn.
+// X01 GEAR (#70 row 44; changelog 1.15x, found by DarzaR): an enemy that the sector start places from XRA.DAT gets
+//     its equipment roll before Replace soldier, so the roll reads its armour level +0x1B4 and not the tile object
+//     byte that Replace soldier writes there (sector.rs sector start step e; 1.15m InitXraEnemy 0x2B7CE without the
+//     call, cave 0x1995D called from 0x2F00F, switch bit 8).
+// X02 INV (#70 row 45; changelog 1.15x, found by DarzaR): that enemy keeps the helmet and vest of its XRA.DAT entry,
+//     no helmet / vest roll (sector.rs equip step 6, flag 0 only; 1.15m EquipEnemy? 0x2FFDE -> cave 0x19980 ->
+//     0x300EC, switch bit 0x10).
+// X03 AIM (#70 row 56; changelog 1.15l, found by DarzaR): chance to hit step 8 d reads the target's AP at sector
+//     entry (+0x139, written by the sector start next to +0x1A5) and not its max AP now, and takes 23 off when
+//     shooter and target are on opposite sides and the shooter does not see the target now (sees != 1): DarzaR,
+//     forum post #17: "adds small penalty to a far (outside of actual view range) shots". 1.15m ChanceToHit 0x56831
+//     -> cave 0x21141 (switch bit 2) -> 0x3528D -> 0x2115B; InitSoldierNames 0x2C2EB -> 0x4279C writes +0x139
+//     always in 1.15m, the port only with X03 on (with X03 off the byte stays 1.13b's).
+// X04 IMPACT (#70 row 29; changelog 1.15y, found by DarzaR): Projectile impact makes no noise at the hit tile (no
+//     Make noise, no Random(3) for its volume), so a hit soldier does not first hear its own hit as a nearby noise
+//     (shoot.rs projectile_impact step 1; 1.15m 0x57159 -> cave 0x48AF7, switch bit 0x20; the noise part became the
+//     subroutine 0x57166..0x571B1).
+// X05 AIR (#70 row 57; changelog 1.15l, found by DarzaR): a gas mask lowers mustard gas damage (blast kinds 8 / 9)
+//     and wears out (blast.rs blast_tile step 6; 1.15m BlastTile? 0x38850 -> cave 0x54042, switch bit 4).
+// X06 HEALTHY (#70 row 55; changelog 1.15l, found by DarzaR): brings back the 1.13b bandage rule that F06 fixes. In
+//     1.15m the switch HEALTHY clears bit 1 of 0x91463, and the F06 stubs 0x3BFCF..0x3C059 (`mov bl, 1; call 0x42760;
+//     je`) then take the 1.13b `add`. So F06 acts only with X06 off (`f06`).
+// X07 RATING (#70 row 98; changelog 1.15 jan 08, found by DarzaR): the performance rating has no cap at 100 (ending.rs
+//     rating; 1.15m PerformanceRating 0x631A9 jle -> jmp, 0x63246 returns the 16-bit score, and the A.I.M. statistics
+//     page 0x22FB0 draws it unmasked). No switch: always on in 1.15m.
+// X08 ARROWS (#70 row 40; changelog 1.15y, found by DarzaR): on the assignment screen, with a merc selected, the arrow
+//     keys act as the item panel's buttons: Left = button 10 (merc before), Right = 11 (merc after), Up = 12 (store
+//     up), Down = 13 (store down). No press sound and no pressed face (the key skips the button routine 0x67CD8).
+//     1.15m AssignScreen? 0x48A2F -> cave 0x199BC (scan codes 0x4B / 0x4D / 0x48 / 0x50, needs 0x229C38 != 0x63)
+//     -> the button switch 0x49307. No switch: always on in 1.15m. Port: assign.rs arrow_button.
+// X09 GOAHEAD (#70 row 54 + rows 28/42/43/50/51/53; changelog 1.15l..1.15z, found by DarzaR): the new-game
+//     difficulty screen gets a fourth level "GO AHEAD" (Hard plus harder rules). 1.15m NewGameSetup 0x4F6D9 (4
+//     levels) and NewGameInit 0x37A41 -> cave 0x39B07: level 3 sets bit 2 of 0x22A1FA (save byte 21286; bit 1 =
+//     quick-save mode chosen, 0x37F93 mov -> or) and the difficulty goes to 2 (Hard). The rules test the save bit
+//     (helper 0x54A70 `cmp byte [0x22A1FA], 2`: CF = not Go Ahead), so a Go Ahead game keeps them whatever the
+//     extra; the extra only offers the level. Rules done: row 50 (NewGameInit 0x37BE9: no -2 / +2 enemies by sector,
+//     every sector keeps 8), funds 7777 (0x37FC1 -> 0x594C8). Port: world.rs new_game_save, newgame.rs.
+// X10 FIXED_PERKS (Insert #14269, port mod, no fan patch): perk rule fixes. Relentless (+0x19C = 3): the lock needs a
+//     gun that can fire (rounds > 0, not jammed, condition 10+), follows the soldier shot at and needs his sight
+//     (ai::relentless_lock_mod); the hand entries stay put while it holds (ai::perk_hands_locked); a knife locks
+//     next to the target. Nervous alone (+0x19C = 4): only mercs that can act count (ai::nearest_merc_mod).
+static EXTRA: AtomicU64 = AtomicU64::new(0);
+/// Go Ahead state of the game in play (save byte 21286 bit 2; World::from_files sets it).
+static GO_AHEAD: AtomicU64 = AtomicU64::new(0);
+
+/// Is the game in play a Go Ahead game (X09; the save's bit, not the extra switch)?
+#[inline]
+pub fn go_ahead() -> bool {
+    GO_AHEAD.load(Ordering::Relaxed) != 0
+}
+
+pub fn go_ahead_set(on: bool) {
+    GO_AHEAD.store(on as u64, Ordering::Relaxed);
+}
+
+/// C interface: set the Go Ahead state (tests).
+#[no_mangle]
+pub extern "C" fn ja1_go_ahead_set(on: i32) {
+    go_ahead_set(on != 0);
+}
+/// The highest extra id.
+pub const EXTRA_MAX_ID: u32 = 64;
+/// The ja1.cfg key of each extra, X01 first (Insert #14004: one key per extra).
+pub const EXTRA_KEYS: [&str; 10] = ["gear", "inv", "aim", "impact", "air", "healthy", "rating", "arrows", "goahead", "fixed_perks"];
+
+/// Is extra `Xnn` (`id` = nn) on?
+#[inline]
+pub fn extra_on(id: u32) -> bool {
+    (1..=EXTRA_MAX_ID).contains(&id) && EXTRA.load(Ordering::Relaxed) & (1u64 << (id - 1)) != 0
+}
+
+/// F06 (the bandage rule of max AP and the gun, knife and throw chances) as it acts: on, and extra X06 HEALTHY off.
+#[inline]
+pub fn f06() -> bool {
+    on(6) && !extra_on(6)
+}
+
+pub fn extra_set(mask: u64) {
+    EXTRA.store(mask, Ordering::Relaxed);
+}
+
+pub fn extra_mask() -> u64 {
+    EXTRA.load(Ordering::Relaxed)
+}
+
+/// The mask of a JA1_EXTRAS value (tests): "" / "0" / "off" = none, else ids `X01,X02` (case ignored, a bad id is
+/// an error).
+pub fn parse_extras(s: &str) -> Result<u64, String> {
+    let s = s.trim();
+    if matches!(s.to_ascii_lowercase().as_str(), "" | "0" | "off") {
+        return Ok(0);
+    }
+    let mut m = 0u64;
+    for x in s.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        match x.strip_prefix(['X', 'x']).and_then(|d| d.parse::<u32>().ok()).filter(|n| (1..=EXTRA_MAX_ID).contains(n)) {
+            Some(n) => m |= 1u64 << (n - 1),
+            None => return Err(format!("extras: {:?} is not an extra id (X01..X{})", x, EXTRA_MAX_ID)),
+        }
+    }
+    Ok(m)
+}
+
+/// C interface: set / read the extras mask (X01 = bit 0).
+#[no_mangle]
+pub extern "C" fn ja1_extras_set(m: u64) {
+    extra_set(m);
+}
+
+#[no_mangle]
+pub extern "C" fn ja1_extras() -> u64 {
+    extra_mask()
 }
 
 #[cfg(test)]

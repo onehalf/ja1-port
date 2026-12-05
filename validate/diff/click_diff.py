@@ -25,6 +25,8 @@ library world. A left click with the mine detector 0x4D: TacticalClick's stub wi
 (the port: ja1_click_detector, cursor.rs detector_move). Exits 1 on any mismatch.
 """
 import ctypes, os, random, struct, sys
+os.environ["JA1_QOL_KEYS"] = "0"   # 1.13b input: the qol_keys switch stays off
+os.environ["JA1_ITEM_HAND"] = "0"  # 1.13b input: the pick-up hand after 200 hover steps (Insert #14260 item_hand)
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..", "..")
 sys.path[:0] = [HERE, os.path.join(ROOT, "tools")]

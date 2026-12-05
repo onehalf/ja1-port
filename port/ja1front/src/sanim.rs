@@ -50,7 +50,7 @@ pub const DAY_ARC: &str = "SANIM2.DAT";
 /// The archive `name` in `DAT/` beside JA.EXE, else on the CD.
 fn archive(iso: &str, exe: &str, name: &str) -> Result<Vec<u8>, i32> {
     let dir = Path::new(exe).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    if let Ok(d) = std::fs::read(dir.join("DAT").join(name)) {
+    if let Ok(d) = crate::datacache::read(dir.join("DAT").join(name)) {
         return Ok(d);
     }
     let mut cd = Iso::open(iso).map_err(|_| crate::E_FILE)?;
@@ -60,7 +60,7 @@ fn archive(iso: &str, exe: &str, name: &str) -> Result<Vec<u8>, i32> {
 /// Row `r` with its frames from archive `arc` (`DAY_ARC` for the day start); `number` (when given) goes as "%2d"
 /// into characters 22 and 23 of the text.
 pub fn load(iso: &str, exe: &str, arc: &str, r: i32, number: Option<i32>) -> Result<Anim, i32> {
-    let x = std::fs::read(exe).map_err(|_| crate::E_FILE)?;
+    let x = crate::datacache::read(exe).map_err(|_| crate::E_FILE)?;
     if !(0..256).contains(&r) {
         return Err(crate::E_ARG);
     }

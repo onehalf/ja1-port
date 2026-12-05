@@ -99,7 +99,7 @@ pub fn team_faces(iso: &str, exe: &str, w: &World) -> Result<Vec<u8>, i32> {
 
 /// panel.md "The travel animation", Playing: the next frame of a row is due at once for the first step, else when
 /// its frame time `ms` passed since the last step `at`.
-fn frame_due(at: Option<std::time::Instant>, ms: u32) -> bool {
+fn frame_due(at: Option<crate::dostime::Instant>, ms: u32) -> bool {
     !at.is_some_and(|t| (t.elapsed().as_millis() as u32) < ms)
 }
 
@@ -208,7 +208,7 @@ pub enum Key {
 struct MsgBox {
     saved: Vec<u8>,
     text: String,
-    since: std::time::Instant,
+    since: crate::dostime::Instant,
     /// KeyOrClick 0x67E44: the button (1 left, 2 right) whose release ends the box; 0 = none. While it is set the
     /// original polls in KeyOrClick's own loop: it reads no key and no timer.
     pressed: u8,
@@ -254,12 +254,15 @@ pub struct MapUi {
     ask_down: Option<usize>,
     /// The message boxes still to show, and the one that shows.
     boxes: std::collections::VecDeque<(String, u128)>,
+    /// #103 map desk rule 13: the desk shows; a message box draws no popup (its text goes to the desk status line),
+    /// its wait (key, press + release, time limit, the queue) stays.
+    desk: bool,
     box_up: Option<MsgBox>,
     /// The end of the sound of an assignment screen remark with a box (`sound_held`).
-    sound_until: Option<std::time::Instant>,
+    sound_until: Option<crate::dostime::Instant>,
     /// A box of an assignment screen remark shows: its end lets the rest of the voice play (`Sound::speech_stall`).
     /// The start of the box and the length of the voice: a window with no audio device has no mix position.
-    remark_box: Option<(std::time::Instant, std::time::Duration)>,
+    remark_box: Option<(crate::dostime::Instant, std::time::Duration)>,
     /// The frames drawn since the view opened, the last draw of each sector, oldest first (replayed by `redraw`).
     frames: Vec<(i32, u8)>,
     /// Every `frame` call since the view opened (sector, colour): the strategic screen's FlashSectorFrame calls,
@@ -301,7 +304,7 @@ pub struct MapUi {
     /// Keys that came while the yes row waited for a button release: KeyOrClick 0x67E44 reads none then, so they stay
     /// in the key queue and the map loop reads them after the box (StrategicScreen 0x436CB has no FlushKeys).
     kept: Vec<u8>,
-    wage_at: Option<std::time::Instant>,
+    wage_at: Option<crate::dostime::Instant>,
     /// The mouse at the start of the wage question (it comes back at the end of the box).
     wage_mouse: (i32, i32),
     /// A number field box (0 or 4) held down (strategic.md "Number field boxes").
@@ -362,6 +365,8 @@ pub struct MapUi {
     info_under: Option<Vec<u8>>,
     /// ItemInfoBox 0x26BB0: the mouse place after the move into a box with text; None = no mouse step at the end.
     info_after: Option<(i32, i32)>,
+    /// The item box on the assignment screen (Insert #14588 item 7: the STEEL preview redraws it).
+    info_box: Option<crate::iteminfo::Info>,
     /// The tooltip box (panel.md "Tooltip box"; kept for the whole game) and the lit stat row of the assignment
     /// picture (99 = none; strategic.md "Hover on the assignment screen").
     tip: crate::assign::Tooltip,
@@ -383,6 +388,9 @@ pub struct MapUi {
     guard: Option<guard::Guard>,
     /// The picture as shown (320 x 200) and its 8-bit palette.
     pub img: Vec<u8>,
+    /// #103 map desk rule 6: the island map of the last redraw with its sector frames, before the panel, a box, a
+    /// question or a balloon goes over it (the source of the SECTOR plate's 4x cell). Empty before the first redraw.
+    plain: Vec<u8>,
     /// The payroll screen at its end (host op 301 of this morning), the picture under "Not enough funds".
     pub payroll: Option<Vec<u8>>,
     pub pal: [u8; 768],
@@ -405,6 +413,8 @@ impl MapUi {
             msg: None,
             ask_down: None,
             boxes: std::collections::VecDeque::new(),
+            desk: false,
+            plain: Vec::new(),
             box_up: None,
             sound_until: None,
             remark_box: None,
@@ -459,6 +469,7 @@ impl MapUi {
             panel_down: None,
             info_under: None,
             info_after: None,
+            info_box: None,
             tip: Default::default(),
             lit: 99,
             anim: std::collections::VecDeque::new(),
@@ -561,9 +572,14 @@ impl MapUi {
     }
 
     /// True when redraw draws the held item at the mouse (the assignment screen without a box over it).
+    /// Sticky #1 Later (same class as Insert #15706 part 3, B10/B12): with ui_revamp the assignment screen is a retail
+    /// screen in the floating window; outside it the mouse has no pixel (-1, -1). There the arrow shows and the held
+    /// item waits for the pointer to come back (`invscreen::held_on_pointer`, no warp).
     pub fn item_pointer(&self, w: &World) -> bool {
-        item_pointer_of(self.guard.is_some(), self.assign.is_some(), self.assign_ask || self.fire_ask.is_some() || self.discard_ask.is_some(),
-                        w.held[0])
+        crate::invscreen::held_on_pointer(
+            item_pointer_of(self.guard.is_some(), self.assign.is_some(),
+                            self.assign_ask || self.fire_ask.is_some() || self.discard_ask.is_some(), w.held[0]),
+            self.mouse)
     }
 
     pub fn redraw(&mut self, w: &World) -> Result<(), i32> {
@@ -592,8 +608,9 @@ impl MapUi {
                 let item = (w.held[0] != 0).then_some((pic, 26, 18, 0));
                 Self::draw_question(&self.iso, &self.exe, &mut self.img, DISCARD_ASK, Some("GARBAGE.PCC"), self.ask_down,
                                     item)?;
-            } else if w.held[0] != 0 && self.box_up.is_none() {
-                // The cursor item at the mouse (as the inventory screen's frame). A held item is the pointer, so a
+            } else if w.held[0] != 0 && self.box_up.is_none() && crate::invscreen::held_on_pointer(true, self.mouse) {
+                // The cursor item at the mouse (outside the floating window, mouse -1, -1, `held_item` left the
+                // hand's corner at the picture corner: no item there, see `item_pointer`) (as the inventory screen's frame). A held item is the pointer, so a
                 // box (ShowMessage? 0x27BBE: HidePointer?) takes it away until the box ends.
                 let (c, d, inv) = (crate::common(&self.iso)?, panel::panel_data(&self.iso, &self.exe)?,
                                    crate::invdraw::inv_data(&self.iso, &self.exe)?);
@@ -615,6 +632,7 @@ impl MapUi {
         for (sec, col) in self.frames.clone() {
             island::sector_frame(&self.iso, &self.exe, sec, col, &mut self.img)?;
         }
+        self.plain.clone_from(&self.img);
         self.panel(w, None)?;
         if self.start_down {
             let (c, d) = (crate::common(&self.iso)?, panel::panel_data(&self.iso, &self.exe)?);
@@ -658,6 +676,27 @@ impl MapUi {
         self.limit_log.push(l);
     }
 
+    /// Insert #14588 item 7 (mod path only): the STEEL preview of the item box follows the mouse on the STEEL chip;
+    /// true = the box changed on the assignment screen.
+    fn steel_track(&mut self) -> Result<bool, i32> {
+        let Some(mut i) = self.info_box else { return Ok(false) };
+        if i.stats.is_none() {
+            return Ok(false);
+        }
+        let (c, d, inv) = (crate::common(&self.iso)?, panel::panel_data(&self.iso, &self.exe)?,
+                           crate::invdraw::inv_data(&self.iso, &self.exe)?);
+        let Some(on) = crate::iteminfo::steel_hover(&d.fonts, &i, &inv, self.mouse) else { return Ok(false) };
+        let Some(st) = i.stats.as_mut().filter(|st| st.steel != on) else { return Ok(false) };
+        st.steel = on;
+        let Some(screen) = self.assign_screen.as_mut() else { return Ok(false) };
+        eprintln!("steel preview {}", if on { "on" } else { "off" });
+        let mut t0 = c.remap[0];
+        let mut p = Painter { d: &d, buf: screen, table0: &mut t0, table29: panel::table29(&c) };
+        crate::iteminfo::draw(&mut p, &inv, i);
+        self.info_box = Some(i);
+        Ok(true)
+    }
+
     pub fn track(&mut self, w: &mut World, (x, y): (i32, i32)) -> Result<(), i32> {
         self.mouse = (x, y);
         if self.map_hold != 0 {
@@ -674,6 +713,9 @@ impl MapUi {
             return self.duty_poll(w);
         }
         if self.assign.is_some() {
+            if self.info_under.is_some() && self.steel_track()? {
+                return self.redraw(w);
+            }
             let hovered = self.assign_hover(w)?;
             if (w.held[0] != 0 && self.discard_ask.is_none()) || hovered {
                 return self.redraw(w);
@@ -763,6 +805,16 @@ impl MapUi {
             ja1_calc_ledger_all(&mut cw, &h);
         }
         cw.store(w);
+    }
+
+    /// The native wage box or its question / yes row is open (#103 map desk: every press goes to the map code).
+    pub fn wage_busy(&self) -> bool {
+        self.wage_edit.is_some() || self.wage_ask.is_some() || self.wage_anim.is_some()
+    }
+
+    /// The native wage box is pressed (#103 map desk: the RAISE wood shows lit).
+    pub fn wage_pressed(&self) -> bool {
+        self.wage_edit.is_some()
     }
 
     fn wage(w: &World) -> i32 {
@@ -1078,7 +1130,7 @@ impl MapUi {
             return self.leave_assign(w);
         }
         if let Some(i) = self.panel_down.take() {
-            return self.panel_button(w, i);
+            return self.panel_button(w, i, true);
         }
         if self.plants_down {
             // strategic.md "The processing plants": the left button up ends the page with the release sound
@@ -1147,6 +1199,12 @@ impl MapUi {
 
     pub fn shown(&self) -> &[u8] {
         self.anim.front().unwrap_or(&self.img)
+    }
+
+    /// #103 map desk rule 6: the island map without a box, question or balloon over it (`shown` before the first
+    /// redraw).
+    pub fn plain_map(&self) -> &[u8] {
+        if self.plain.is_empty() { self.shown() } else { &self.plain }
     }
 
     /// Queues one picture, its wait and the sound that starts with it.
@@ -1250,6 +1308,28 @@ impl MapUi {
         }
     }
 
+    /// Insert #14709 part 3 (qol_keys, not in 1.13b): one notch of the mouse wheel. On the assignment screen with a
+    /// merc selected it is a click on the store's up (`down` false) or down button: press and release sound, then
+    /// the button's action (`Store::scroll`, the same limits). The store has no page step, so Shift does nothing
+    /// more. True = the wheel acted.
+    pub fn wheel(&mut self, w: &mut World, down: bool) -> Result<bool, i32> {
+        if !crate::cursor::qol_keys_on() || !self.wheel_free() {
+            return Ok(false);
+        }
+        crate::sound::screen_button(&self.iso, &self.exe, 0);
+        crate::sound::screen_button(&self.iso, &self.exe, 1);
+        self.panel_button(w, 2 + down as usize, true)?;
+        Ok(true)
+    }
+
+    /// The wheel acts only where a click on the store buttons acts: assignment screen, a merc selected, no button
+    /// held, no question, menu or box.
+    fn wheel_free(&self) -> bool {
+        self.assign.is_some() && self.guard.is_none() && self.selected.is_some() && self.map_hold == 0
+            && !self.button_down() && self.duty_menu.is_none() && self.discard_ask.is_none() && self.fire_ask.is_none()
+            && !self.assign_ask && !self.box_shown()
+    }
+
     /// T / P / G / Enter / M / Escape, E on the assignment screen (`c` = the upper-case letter, 13 = Enter, 27 = Escape).
     pub fn key(&mut self, w: &mut World, c: u8) -> Result<Key, i32> {
         if self.guard.is_some() {
@@ -1292,6 +1372,10 @@ impl MapUi {
             } else if c == b'E' && self.selected.is_some() {
                 // strategic.md "Key E: all items into the store"
                 self.item_press(w, (-1, 0), 0)?;
+                return Ok(Key::Changed);
+            } else if let Some(i) = crate::assign::arrow_button(c).filter(|_| self.selected.is_some()) {
+                // Extra X08 ARROWS (1.15m cave 0x199BC): the arrow key runs panel button 10 + i, no sound or press.
+                self.panel_button(w, i, false)?;
                 return Ok(Key::Changed);
             }
             return Ok(Key::Nothing);
@@ -1372,7 +1456,7 @@ impl MapUi {
         self.again_keys += 1;
         match crate::balloon::again_text(&self.iso, &self.exe, w) {
             Some(a) => {
-                self.box_up = Some(MsgBox { saved: Vec::new(), text: String::new(), since: std::time::Instant::now(),
+                self.box_up = Some(MsgBox { saved: Vec::new(), text: String::new(), since: crate::dostime::Instant::now(),
                                             pressed: 0, ms: 25_000, again: Some(a) });
                 self.warp = question::prompt_warp(crate::ctlpanel::subtitles(w), self.mouse);
                 self.draw_box()?;
@@ -1446,7 +1530,7 @@ impl MapUi {
             return Ok(false);
         }
         let first = self.wage_at.is_none();
-        self.wage_at = Some(std::time::Instant::now());
+        self.wage_at = Some(crate::dostime::Instant::now());
         let mut k0 = if first { 0 } else { *k };
         if k0 >= a.shown() {
             if self.wage_go {
@@ -1614,7 +1698,9 @@ impl MapUi {
     }
 
     /// The release of panel button i (0..4 = buttons 10..14): the up face, then its action.
-    fn panel_button(&mut self, w: &mut World, i: usize) -> Result<(), i32> {
+    /// Panel button 10 + i acts; `face` = it was pressed with the mouse (the button routine 0x67CD8 leaves the up
+    /// face on the screen). A key of extra X08 skips that routine, so the face on the screen stays as it was.
+    fn panel_button(&mut self, w: &mut World, i: usize, face: bool) -> Result<(), i32> {
         let Some(k) = self.selected else { return Ok(()) };
         let (c, d, inv) = (crate::common(&self.iso)?, panel::panel_data(&self.iso, &self.exe)?,
                            crate::invdraw::inv_data(&self.iso, &self.exe)?);
@@ -1637,7 +1723,9 @@ impl MapUi {
             if i == 4 {
                 crate::assign::toggle_view(st);
             }
-            crate::assign::panel_button(&mut sp, i, false, st.v);
+            if face {
+                crate::assign::panel_button(&mut sp, i, false, st.v);
+            }
             match i {
                 0 | 1 => {
                     sel = crate::assign::other_merc(k, last, i == 1);
@@ -1697,12 +1785,13 @@ impl MapUi {
             }
         });
         let (is, under, extra, info_mouse) = crate::assign_items::window_press(pp, sp, &inv, &faces, w, is, k, at, keys,
-                                                                         answer, &mut armour);
+                                                                         answer, &mut armour, &self.pal);
         self.info_under = under;
         self.info_after = None;
-        if info_mouse {
+        self.info_box = info_mouse;
+        if let Some(ib) = info_mouse {
             // ItemInfoBox 0x260C6: every call of AssignScreen? has the mouse flag 1.
-            let moved = crate::iteminfo::mouse_open(true, self.mouse);
+            let moved = crate::iteminfo::mouse_open_for(&ib, &inv, true, self.mouse);
             if let Some(m) = moved {
                 eprintln!("assign item box mouse {} {}", m.0, m.1);
                 self.warp = Some(m);
@@ -1719,7 +1808,7 @@ impl MapUi {
                 s.speech_left()
             });
             self.message_box_ms(t.to_string(), 1000)?;
-            self.remark_box = Some((std::time::Instant::now(), voice));
+            self.remark_box = Some((crate::dostime::Instant::now(), voice));
         }
         Ok(())
     }
@@ -1834,6 +1923,23 @@ impl MapUi {
                 s[0x17E] = 0;
             }
         }
+        if ja1logic::fanfix::on(74) {
+            // F74 (#70 rows 1 + 39): 1.15m AssignScreen? 0x48AE2 -> 0x48B23 runs DrawAssignMap? 0x478A4 (the duty
+            // check of every merc, the mouse to the selected merc's name) and CalcLedgerAll 0x51178 before the
+            // test, so the question sees the new on-duty count (1.13b tests the count of the last duty change).
+            let _ = self.assign_picture(w)?;
+            if let Some(k) = self.selected {
+                let m = crate::assign::deselect_mouse(k);
+                self.warp = Some(m);
+                self.mouse = m;
+            }
+            let mut cw = Ja1World::view(w);
+            let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call,
+                              host_ops: 0 };
+            // SAFETY: as in `click`.
+            unsafe { ja1_calc_ledger_all(&mut cw, &h) };
+            cw.store(w);
+        }
         if w.team_on_duty > 0 {
             return self.close_assign(w);
         }
@@ -1863,6 +1969,23 @@ impl MapUi {
         self.assign_ask = false;
         if yes {
             return self.close_assign(w);
+        }
+        if ja1logic::fanfix::on(74) {
+            // F74: 1.15m 0x48B60 goes on at 0x491F9, the release of the panel face: the click sound, DrawAssignMap?
+            // with the slot number its loop left in 0x229C38 (the merc count: the mouse to that slot's name when it
+            // is below 8), no merc selected, then the loop.
+            crate::sound::screen_sfx(&self.iso, &self.exe, CLICK_SOUND);
+            self.selected = None;
+            let pic = self.assign_picture(w)?;
+            self.assign = Some((pic.clone(), pic));
+            self.assign_screen = None;
+            self.tip.n = 0;
+            let n = crate::assign::merc_count(&w.soldiers);
+            if n < 8 {
+                let m = crate::assign::deselect_mouse(n);
+                self.warp = Some(m);
+                self.mouse = m;
+            }
         }
         self.redraw(w)
     }
@@ -2261,12 +2384,39 @@ impl MapUi {
 
     /// True once when the wait above ended: at a button down, or at the end of the sound.
     pub fn sound_hold_over(&mut self, button_down: bool) -> bool {
-        let over = self.sound_held() && (button_down || self.sound_until.is_some_and(|t| std::time::Instant::now() >= t));
+        let over = self.sound_held() && (button_down || self.sound_until.is_some_and(|t| crate::dostime::Instant::now() >= t));
         if over {
             self.sound_until = None;
             eprintln!("assign sound wait end {}", if button_down { "button" } else { "sound" });
         }
         over
+    }
+
+    /// #103 map desk rule 13: the desk opens (`on`) or closes. A message box that shows moves with it: its popup
+    /// goes from the picture when the desk opens, and is drawn when the desk closes.
+    pub fn set_desk(&mut self, on: bool) -> Result<(), i32> {
+        if on == self.desk {
+            return Ok(());
+        }
+        self.desk = on;
+        let (x, y, bw, bh) = msgbox::SAVED;
+        match self.box_up.as_mut().filter(|b| b.again.is_none()) {
+            Some(b) if on && b.saved.len() == (bw * bh) as usize => {
+                for (k, yy) in (y..y + bh).enumerate() {
+                    let at = (yy * 320 + x) as usize;
+                    self.img[at..at + bw as usize].copy_from_slice(&b.saved[k * bw as usize..(k + 1) * bw as usize]);
+                }
+                b.saved.clear();
+                Ok(())
+            }
+            Some(_) if !on => self.draw_box(),
+            _ => Ok(()),
+        }
+    }
+
+    /// The text for the desk status line: the message box that shows (not the Say it again face box).
+    pub fn status_text(&self) -> Option<&str> {
+        self.box_up.as_ref().filter(|b| b.again.is_none()).map(|b| b.text.as_str())
     }
 
     /// A message box shows.
@@ -2306,7 +2456,7 @@ impl MapUi {
     fn next_box(&mut self) -> Result<(), i32> {
         if let Some((t, ms)) = self.boxes.pop_front() {
             eprintln!("map box {}", t);
-            self.box_up = Some(MsgBox { saved: Vec::new(), text: t, since: std::time::Instant::now(), pressed: 0, ms, again: None });
+            self.box_up = Some(MsgBox { saved: Vec::new(), text: t, since: crate::dostime::Instant::now(), pressed: 0, ms, again: None });
             self.draw_box()?;
         }
         Ok(())
@@ -2326,6 +2476,9 @@ impl MapUi {
         }
         let (x, y, bw, bh) = msgbox::SAVED;
         b.saved.clear();
+        if self.desk {
+            return Ok(());
+        }
         for yy in y..y + bh {
             let at = (yy * 320 + x) as usize;
             b.saved.extend_from_slice(&self.img[at..at + bw as usize]);
@@ -2346,7 +2499,7 @@ impl MapUi {
             let played = if ja1logic::fanfix::port_on(12) { t0.elapsed() } else { t0.elapsed().min(crate::sound::STREAM_BUFFER_TIME) };
             let left = voice.saturating_sub(played);
             eprintln!("assign sound tail {}", left.as_millis());
-            self.sound_until = Some(std::time::Instant::now() + left);
+            self.sound_until = Some(crate::dostime::Instant::now() + left);
         }
         if let Some(b) = self.box_up.take() {
             if b.again.is_some() {
@@ -2354,7 +2507,8 @@ impl MapUi {
                 return self.next_box();
             }
             let (x, y, bw, bh) = msgbox::SAVED;
-            for (k, yy) in (y..y + bh).enumerate() {
+            // A desk box saved nothing (no popup drawn).
+            for (k, yy) in (y..y + bh).enumerate().filter(|_| b.saved.len() == (bw * bh) as usize) {
                 let at = (yy * 320 + x) as usize;
                 self.img[at..at + bw as usize].copy_from_slice(&b.saved[k * bw as usize..(k + 1) * bw as usize]);
             }
@@ -2464,12 +2618,42 @@ mod tests {
         assert!(!super::item_pointer_of(false, true, true, 5));
         assert!(!super::item_pointer_of(false, true, false, 0));
     }
+
+    /// Sticky #1 Later (Insert #15706 part 3 class): the pointer outside the floating window (mouse -1, -1) shows the
+    /// arrow and redraw draws no held item (it sat clipped at the picture corner, the system arrow hidden: no pointer).
+    #[test]
+    fn the_held_item_waits_outside_the_window() {
+        let Some((mut m, mut w)) = game() else { return };
+        m.assign = Some((vec![0; 64000], vec![0; 64000]));
+        w.held[0] = 5;
+        m.mouse = (100, 100);
+        assert!(m.item_pointer(&w));
+        m.mouse = (-1, -1);
+        assert!(!m.item_pointer(&w));
+        m.mouse = (0, 0);
+        assert!(m.item_pointer(&w));
+        w.held[0] = 0;
+        assert!(!m.item_pointer(&w));
+        // redraw: with the pointer outside, the picture equals the one with no held item (before, the hand's corner
+        // stayed at the picture corner).
+        w.held[0] = 0;
+        m.mouse = (-1, -1);
+        m.redraw(&w).unwrap();
+        let out = m.img.clone();
+        w.held[0] = 5;
+        m.mouse = (0, 0);
+        m.redraw(&w).unwrap();
+        assert!(out != m.img, "no held item drawn inside");
+        m.mouse = (-1, -1);
+        m.redraw(&w).unwrap();
+        assert!(out == m.img, "the held item stays at the corner outside the window");
+    }
     use super::*;
 
     /// Ledger row c2aea50:ja1front:12905: a wage row frame waits its frame time; the first one comes at once.
     #[test]
     fn a_wage_frame_waits_its_time() {
-        let now = std::time::Instant::now();
+        let now = crate::dostime::Instant::now();
         assert!(frame_due(None, 1000));
         assert!(!frame_due(Some(now), 1000));
         assert!(!frame_due(Some(now), 500));
@@ -2615,7 +2799,7 @@ mod tests {
         let a = crate::sanim::load(&m.iso, &m.exe, WAGE_ARC, WAGE_ROWS.1, None).unwrap();
         let n = a.shown();
         assert!(n > 1);
-        let past = || Some(std::time::Instant::now() - std::time::Duration::from_secs(10));
+        let past = || Some(crate::dostime::Instant::now() - std::time::Duration::from_secs(10));
         (m.wage_anim, m.wage_go, m.wage_at) = (Some((a, 1)), true, None);
         m.ask_down = Some(1);
         assert_eq!(m.anim_step(&w), Ok(false), "a step under a held box button");
@@ -2996,7 +3180,7 @@ mod gap_minor_tests {
         assert_eq!(m.assign_last, 2);
         m.assign_last = 7;
         m.selected = Some(2);
-        m.panel_button(&mut w, 1).unwrap();
+        m.panel_button(&mut w, 1, true).unwrap();
         assert_eq!(m.selected, Some(0));
     }
 

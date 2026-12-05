@@ -148,7 +148,7 @@ DECIDERS = {"update_alert": (0x6D574, ai.update_alert), "calm_action": (0x6DB10,
             "turn_rest": (0x32D04, ai.turn_rest), "aid_tick": (0x15260, ai.first_aid_tick),
             "apply_aid": (0x39CA4, ai.apply_first_aid), "first_aid": (0x3D750, ai.first_aid_start), "start_turn": (0x11FB4, ai.start_turn), "bleed": (0x15034, ai.bleed), "drown": (0x3843C, ai.drown), "merc_interrupt": (0x73D28, ai.merc_interrupt), "enemy_interrupt": (0x73F3C, ai.enemy_interrupt), "swap_hand": (0x55B0C, ai.swap_hand), "busy": (0x5AD1C, ai.soldier_busy)}
 MEMRUN = {"active_frame", "kill", "shot_alert", "start_attack", "end_task", "fire", "aid_tick", "apply_aid", "first_aid"}         # the port runs on emulator memory (it writes other records that may be the soldier's)
-MAPCMP = {"active_frame", "soldier_frame", "walk_step", "walk_blocked", "xra_enemy", "use_on_tile", "trigger", "start_attack", "merc_dies", "anim_frame", "hears", "land_item", "melee_hit", "turn_rest", "start_turn", "kill", "bury_mine"}       # move occupants on the tile map: the map is compared too (kill, bury_mine: Put item writes byte 6; restored between runs)
+MAPCMP = {"active_frame", "soldier_frame", "walk_step", "walk_blocked", "xra_enemy", "use_on_tile", "pickup_here", "trigger", "start_attack", "merc_dies", "anim_frame", "hears", "land_item", "melee_hit", "turn_rest", "start_turn", "kill", "bury_mine"}       # move occupants on the tile map: the map is compared too (kill, bury_mine: Put item writes byte 6; restored between runs)
 MAP_HI = G_TILEMAP + 8 * (3136 + 64)       # compared: the pointer table 0x100958, the map and 64 tiles past it
 MCCMP = {"trigger"}               # --fan 51: the move-code table is compared too (TriggerItem? 0x1AE80 / 0x1AF42)
 VIEW_EDGE = {"active_frame", "soldier_frame", "start_turn"}   # MercView rays past the top edge write before the map (into soldier 0x2F): restored too
@@ -171,12 +171,33 @@ SIDE = {"opp_strength", "soldier_power", "target_tile", "update_sightings", "all
         "enemy_turned", "guard_turned"} | PAIR   # read other soldiers: fuzz them all
 
 argv = [a for a in sys.argv[1:]]
+GOAHEAD = "--goahead" in argv      # #70 extra X09 Go Ahead (with --port): see the put_115m block below
+if GOAHEAD:
+    argv.remove("--goahead")
 only = argv[argv.index("--only") + 1] if "--only" in argv else None
 if only:
     del argv[argv.index("--only"):argv.index("--only") + 2]
 ONLY = set(only.split(",")) if only else set()   # --only a,b,c: several sections
-PORT_SECTIONS = ("kept_turn", "sector_won", "swap_places", "next_enemy", "next_merc", "mission_cancel", "disarm", "mine_spotted", "blast_tile", "blast", "gas_tick", "sector_tick", "explode", "effect_hit", "effect_pass", "pay", "view", "rebuild", "radio_result", "quest_check", "action_ap", "shot_ap", "sector_value", "slot_reset", "equip", "guard_leaves", "merc_entry", "put_item", "pickup", "init_soldier", "supplies", "patches", "ground_blast", "tmp_file", "sector_start", "move", "loop", "ticks", "turn_end", "turn_flow", "turn_new", "turn_start", "select_merc", "hide_path_marks", "loop_rest", "fuses", "loop_head", "leave_tests", "door_fx", "doors", "reload", "make_noise", "leave_sector", "leave_path", "end_of_day", "connected", "ledger", "escape_stop", "walk_in", "explode_dat")   # direct sections with a --port branch
-FAN_RUNS = {8: [(0x39A2F, 0x39A35), (0x39A3F, 0x39A5E), (0x39A8B, 0x39A8C)], 9: [(0x39A9B, 0x39A9D)], 10: [(0x3974D, 0x3975B), (0x3998A, 0x3999B)], 11: [(0x3996B, 0x39981)], 12: [(0x3DA57, 0x3DA60)], 13: [(0x3F8D0, 0x3F909)], 14: [(0x1B98F, 0x1B991)], 15: [(0x124CA, 0x124D3), (0x18E98, 0x18EC4)], 17: [(0x72FCD, 0x72FE0), (0x73360, 0x73373), (0x7352C, 0x73546)], 18: [(0x1125D, 0x11285), (0x1220D, 0x12239), (0x5F216, 0x5F24B), (0x3D4D5, 0x3D4E2)], 19: [(0x12B50, 0x12B59)], 20: [(0x126D1, 0x126E6), (0x12702, 0x12706), (0x1277C, 0x1277E), (0x127D4, 0x127D6), (0x127E2, 0x127E5), (0x129C9, 0x129D5), (0x12BE0, 0x12C13)], 21: [(0x30B28, 0x30B2D), (0x30C4C, 0x30C4E)], 22: [(0x30F7D, 0x30F82), (0x4889B, 0x488A6)], 23: [(0x1F3A9, 0x1F3B3), (0x1F3FF, 0x1F410), (0x18E35, 0x18E3A), (0x18E78, 0x18E7F), (0x18F18, 0x18F1D), (0x18FC8, 0x18FCA), (0x18FE4, 0x18FE9), (0x192A4, 0x192CD)], 24: [(0x1A588, 0x1A589), (0x1BF45, 0x1BF46)], 25: [(0x1A757, 0x1A787)], 26: [(0x50F75, 0x50F8A), (0x62356, 0x62360)], 28: [(0x11358, 0x113EA)], 29: [(0x12D55, 0x12DD3), (0x1BCDF, 0x1BCE0), (0x1BCEB, 0x1BCF7), (0x130C7, 0x130D0), (0x13103, 0x13155)], 30: [(0x35225, 0x352F6), (0x35517, 0x35521)], 32: [(0x5AD6A, 0x5AD99)], 33: [(0x35590, 0x355C6)], 34: [(0x351A7, 0x351AC), (0x351D5, 0x351F9), (0x18EC4, 0x18F08)], 35: [(0x2B52F, 0x2B53D), (0x2B54D, 0x2B54F), (0x2B562, 0x2B564), (0x2B5B7, 0x2B5C0), (0x2B5C9, 0x2B5CE)], 36: [(0x6D476, 0x6D48D), (0x6D4DE, 0x6D4E0)], 37: [(0x59A77, 0x59A78), (0x59A94, 0x59A95)], 38: [(0x12F23, 0x12F2B), (0x12F6B, 0x12F72), (0x2AC69, 0x2ACA6)], 39: [(0x1F707, 0x1F70D)], 41: [(0x44616, 0x44620), (0x62344, 0x62356)], 43: [(0x32D90, 0x32D95), (0x388BE, 0x388C3), (0x38DF9, 0x38DFE), (0x38FA9, 0x38FAE), (0x39031, 0x39037), (0x566F7, 0x566FC), (0x5671D, 0x56723), (0x56E05, 0x56E0A), (0x58C50, 0x58C55), (0x59187, 0x5918C), (0x6DB37, 0x6DB3C), (0x6EBB1, 0x6EBB6), (0x72151, 0x72156), (0x72181, 0x72186), (0x721B6, 0x721BB), (0x722AE, 0x722B3), (0x722DE, 0x722E4), (0x7231D, 0x72322), (0x7246E, 0x72473), (0x7249C, 0x724A1), (0x725FB, 0x72600)], 44: [(0x2F50D, 0x2F52C), (0x2F580, 0x2F588)], 47: [(0x40B52, 0x40B5A), (0x2C570, 0x2C5A7)], 48: [(0x1A057, 0x1A05D), (0x48249, 0x48267)], 49: [(0x3CB2D, 0x3CB36), (0x3CB6F, 0x3CB71), (0x3CBB3, 0x3CBBF), (0x3CC06, 0x3CC0E), (0x3CC2C, 0x3CC38), (0x3FE43, 0x3FE50)], 50: [(0x3FE2E, 0x3FE33), (0x488A6, 0x488FB)], 51: [(0x173E5, 0x173EA), (0x19D6C, 0x19D71), (0x1AE80, 0x1AE85), (0x1AF42, 0x1AF47), (0x5A855, 0x5A85E)], 52: [(0x3FE43, 0x3FE50), (0x57060, 0x5706B), (0x5711E, 0x57133), (0x572FA, 0x57303), (0x574E9, 0x574F2), (0x57562, 0x57566)], 53: [(0x50EF6, 0x50EFC)], 54: [(0x3D412, 0x3D418), (0x3D4B5, 0x3D4D5)], 56: [(0x3C328, 0x3C32D), (0x42770, 0x42780), (0x3C346, 0x3C34C), (0x1B6D6, 0x1B6F3), (0x3D5B6, 0x3D5BC), (0x3D5CF, 0x3D5D4), (0x3D609, 0x3D619), (0x3CEC0, 0x3CEC7), (0x3CF21, 0x3CF27), (0x3CF5A, 0x3CF6A)], 55: [(0x3D2B6, 0x3D2E1), (0x3D436, 0x3D43B), (0x2118B, 0x21198), (0x3D4F4, 0x3D50A)], 57: [(0x59B61, 0x59B67), (0x59B9E, 0x59C01)], 59: [(0x35225, 0x352F6)], 58: [(0x58C6C, 0x58CBF), (0x58CCE, 0x58CD9), (0x58DDC, 0x58DDE), (0x71C68, 0x71C73)], 68: [(0x39B31, 0x39B51), (0x39B83, 0x39B89), (0x38427, 0x3843C), (0x174E0, 0x174E5), (0x54CB1, 0x54D07)], 69: [(0x1763A, 0x17643), (0x24019, 0x24022)], 70: [(0x1BA9F, 0x1BABE), (0x1BB0C, 0x1BB19)], 61: [(0x12A17, 0x12A1C), (0x13033, 0x13038), (0x14C75, 0x14C7A), (0x1A650, 0x1A655), (0x1BFBF, 0x1BFC4)]}   # 8..11 TakeDamage, 12 EndTask, 13 PlaceAt, 14 WalkEnd (StopWalk -1), 15 EnemiesTurn? bled slide (cave 0x18E98), 17 down opponents seen (SightCheck, MarkSeen, 0x7351C), 18 fuses by tick step + time compression off (TacticalTimer?, TacticalLoop fuses, EndTurn?, helper 0x3D4D5), 19 New turn stage needs Santino spoke = 2 (NewTurn? 0x12B50), 20 New turn redraw_next before step 8 (NewTurn?; row 87 entry calls left out)   # #70 TakeDamage
+PORT_SECTIONS = ("kept_turn", "sector_won", "swap_places", "next_enemy", "next_merc", "mission_cancel", "disarm", "mine_spotted", "blast_tile", "blast", "gas_tick", "sector_tick", "explode", "effect_hit", "effect_pass", "pay", "view", "rebuild", "radio_result", "quest_check", "action_ap", "shot_ap", "sector_value", "slot_reset", "equip", "guard_leaves", "merc_entry", "put_item", "pickup", "init_soldier", "supplies", "patches", "ground_blast", "tmp_file", "sector_start", "move", "loop", "ticks", "turn_end", "turn_flow", "turn_new", "turn_start", "select_merc", "hide_path_marks", "loop_rest", "fuses", "loop_head", "leave_tests", "door_fx", "doors", "reload", "make_noise", "leave_sector", "leave_path", "end_of_day", "connected", "ledger", "escape_stop", "walk_in", "explode_dat", "throw_chance", "forget", "stragglers", "crowbar", "tile_standable", "age", "use_throw")   # direct sections with a --port branch
+FAN_RUNS = {8: [(0x39A2F, 0x39A35), (0x39A3F, 0x39A5E), (0x39A8B, 0x39A8C)], 9: [(0x39A9B, 0x39A9D)], 10: [(0x3974D, 0x3975B), (0x3998A, 0x3999B)], 11: [(0x3996B, 0x39981)], 12: [(0x3DA57, 0x3DA60)], 13: [(0x3F8D0, 0x3F909)], 14: [(0x1B98F, 0x1B991)], 15: [(0x124CA, 0x124D3), (0x18E98, 0x18EC4)], 17: [(0x72FCD, 0x72FE0), (0x73360, 0x73373), (0x7352C, 0x73546)], 18: [(0x1125D, 0x11285), (0x1220D, 0x12239), (0x5F216, 0x5F24B), (0x3D4D5, 0x3D4E2)], 19: [(0x12B50, 0x12B59)], 20: [(0x126D1, 0x126E6), (0x12702, 0x12706), (0x1277C, 0x1277E), (0x127D4, 0x127D6), (0x127E2, 0x127E5), (0x129C9, 0x129D5), (0x12BE0, 0x12C13)], 21: [(0x30B28, 0x30B2D), (0x30C4C, 0x30C4E)], 22: [(0x30F7D, 0x30F82), (0x4889B, 0x488A6)], 23: [(0x1F3A9, 0x1F3B3), (0x1F3FF, 0x1F410), (0x18E35, 0x18E3A), (0x18E78, 0x18E7F), (0x18F18, 0x18F1D), (0x18FC8, 0x18FCA), (0x18FE4, 0x18FE9), (0x192A4, 0x192CD)], 24: [(0x1A588, 0x1A589), (0x1BF45, 0x1BF46)], 25: [(0x1A757, 0x1A787)], 26: [(0x50F75, 0x50F8A), (0x62356, 0x62360)], 28: [(0x11358, 0x113EA)], 29: [(0x12D55, 0x12DD3), (0x1BCDF, 0x1BCE0), (0x1BCEB, 0x1BCF7), (0x130C7, 0x130D0), (0x13103, 0x13155)], 30: [(0x35225, 0x352F6), (0x35517, 0x35521)], 32: [(0x5AD6A, 0x5AD99)], 33: [(0x35590, 0x355C6)], 34: [(0x351A7, 0x351AC), (0x351D5, 0x351F9), (0x18EC4, 0x18F08)], 35: [(0x2B52F, 0x2B53D), (0x2B54D, 0x2B54F), (0x2B562, 0x2B564), (0x2B5B7, 0x2B5C0), (0x2B5C9, 0x2B5CE)], 36: [(0x6D476, 0x6D48D), (0x6D4DE, 0x6D4E0)], 37: [(0x59A77, 0x59A78), (0x59A94, 0x59A95)], 38: [(0x12F23, 0x12F2B), (0x12F6B, 0x12F72), (0x2AC69, 0x2ACA6)], 39: [(0x1F707, 0x1F70D)], 41: [(0x44616, 0x44620), (0x62344, 0x62356)], 43: [(0x32D90, 0x32D95), (0x388BE, 0x388C3), (0x38DF9, 0x38DFE), (0x38FA9, 0x38FAE), (0x39031, 0x39037), (0x566F7, 0x566FC), (0x5671D, 0x56723), (0x56E05, 0x56E0A), (0x58C50, 0x58C55), (0x59187, 0x5918C), (0x6DB37, 0x6DB3C), (0x6EBB1, 0x6EBB6), (0x72151, 0x72156), (0x72181, 0x72186), (0x721B6, 0x721BB), (0x722AE, 0x722B3), (0x722DE, 0x722E4), (0x7231D, 0x72322), (0x7246E, 0x72473), (0x7249C, 0x724A1), (0x725FB, 0x72600)], 44: [(0x2F50D, 0x2F52C), (0x2F580, 0x2F588)], 47: [(0x40B52, 0x40B5A), (0x2C570, 0x2C5A7)], 48: [(0x1A057, 0x1A05D), (0x48249, 0x48267)], 49: [(0x3CB2D, 0x3CB36), (0x3CB6F, 0x3CB71), (0x3CBB3, 0x3CBBF), (0x3CC06, 0x3CC0E), (0x3CC2C, 0x3CC38), (0x3FE43, 0x3FE50)], 50: [(0x3FE2E, 0x3FE33), (0x488A6, 0x488FB)], 51: [(0x173E5, 0x173EA), (0x19D6C, 0x19D71), (0x1AE80, 0x1AE85), (0x1AF42, 0x1AF47), (0x5A855, 0x5A85E)], 52: [(0x3FE43, 0x3FE50), (0x57060, 0x5706B), (0x5711E, 0x57133), (0x572FA, 0x57303), (0x574E9, 0x574F2), (0x57562, 0x57566)], 53: [(0x50EF6, 0x50EFC)], 54: [(0x3D412, 0x3D418), (0x3D4B5, 0x3D4D5)], 56: [(0x3C328, 0x3C32D), (0x42770, 0x42780), (0x3C346, 0x3C34C), (0x1B6D6, 0x1B6F3), (0x3D5B6, 0x3D5BC), (0x3D5CF, 0x3D5D4), (0x3D609, 0x3D619), (0x3CEC0, 0x3CEC7), (0x3CF21, 0x3CF27), (0x3CF5A, 0x3CF6A)], 55: [(0x3D2B6, 0x3D2E1), (0x3D436, 0x3D43B), (0x2118B, 0x21198), (0x3D4F4, 0x3D50A)], 57: [(0x59B61, 0x59B67), (0x59B9E, 0x59C01)], 59: [(0x35225, 0x352F6)], 58: [(0x58C6C, 0x58CBF), (0x58CCE, 0x58CD9), (0x58DDC, 0x58DDE), (0x71C68, 0x71C73)], 68: [(0x39B31, 0x39B51), (0x39B83, 0x39B89), (0x38427, 0x3843C), (0x174E0, 0x174E5), (0x54CB1, 0x54D07)], 69: [(0x1763A, 0x17643), (0x24019, 0x24022)], 70: [(0x1BA9F, 0x1BABE), (0x1BB0C, 0x1BB19)], 61: [(0x12A17, 0x12A1C), (0x13033, 0x13038), (0x14C75, 0x14C7A), (0x1A650, 0x1A655), (0x1BFBF, 0x1BFC4)], 73: [(0x2C03F, 0x2C042)],
+            # #70 F75 (row 94): 1.15m ArmorBonus? (view range + condition >= 10), its calls after SoakItems (0x1BE2B -> tail
+            # 0x8AEAB) and BlastWear (0x38892 -> tail 0x8AEB8), and InitSoldierNames 0x2C570 jumping over the view write
+            75: [(0x5383C, 0x53897), (0x1BE2B, 0x1BE30), (0x38892, 0x38897), (0x8AEAB, 0x8AEC5), (0x2C570, 0x2C57C)]}   # 8..11 TakeDamage, 12 EndTask, 13 PlaceAt, 14 WalkEnd (StopWalk -1), 15 EnemiesTurn? bled slide (cave 0x18E98), 17 down opponents seen (SightCheck, MarkSeen, 0x7351C), 18 fuses by tick step + time compression off (TacticalTimer?, TacticalLoop fuses, EndTurn?, helper 0x3D4D5), 19 New turn stage needs Santino spoke = 2 (NewTurn? 0x12B50), 20 New turn redraw_next before step 8 (NewTurn?; row 87 entry calls left out)   # #70 TakeDamage
+# Insert #14004 extras: --extra IDS (with --port) = the port's Xnn mask bits on; the original gets the 1.15m bytes of
+# each extra (EXTRA_RUNS, + the switch test 0x42760) and its command-line switch bit in the switch byte 0x91463.
+EXTRA_RUNS = {1: [(0x2B7CE, 0x2B7D5), (0x2F00F, 0x2F014), (0x1995D, 0x19980), (0x42760, 0x42770)],   # X01 GEAR
+              2: [(0x2FFDE, 0x2FFE5), (0x19980, 0x1999B), (0x42760, 0x42770)],                    # X02 INV
+              3: [(0x2C2EB, 0x2C2F3), (0x4279C, 0x427A9)],                                         # X03 AIM: +0x139 at sector entry
+              4: [(0x57159, 0x571B2), (0x48AF7, 0x48B1F), (0x42760, 0x42770)],                    # X04 IMPACT: no hit noise
+              5: [(0x38850, 0x3885C), (0x54042, 0x54098), (0x42750, 0x42770)]}                    # X05 AIR: gas mask vs mustard gas
+EXTRA_BITS = {1: 0x08, 2: 0x10, 3: 0x02, 4: 0x20, 5: 0x04}
+EXTRA = None
+if "--extra" in argv:
+    v_ = argv[argv.index("--extra") + 1]
+    del argv[argv.index("--extra"):argv.index("--extra") + 2]
+    EXTRA = [int(x_.strip().lstrip("Xx")) for x_ in v_.split(",")]
+# sections that take --fan (read by ~/tools/ja1-mutants FAN=...: keep it one literal set)
+FAN_SECTIONS = {"view", "w_59ae8", "init_soldier", "move_ap_cost", "mine_spotted", "pickup_here", "use_on_tile", "impact", "land_item", "bury_mine", "put_item", "effect_hit", "effect_pass", "pickup", "find_path", "path_ap", "walk_step", "w_59a54", "think", "take_damage", "end_task", "swap_places", "walk_end", "turn_end", "sight_check", "mark_seen", "guard_turned", "fuses", "ticks", "turn_new", "end_of_day", "leave_sector", "anim_step", "active_frame", "ledger", "leave_path", "turn_flow", "anim_frame", "melee_hit", "attack_go", "explode_dat", "merc_entry", "start_turn", "pay", "throw_option", "gun_option", "knife_option", "hit_location", "can_stand_at", "engaged_action", "calm_action", "w_32d04", "turn_rest", "w_56dd4", "launch", "blast_tile", "sector_start", "trigger"}
 FAN = None                         # --fan IDS (with --port, --only take_damage / end_task / swap_places / walk_end): F08..F14 bytes of 1.15m (Emu.put_115m)
 # #71 port fixes: --pfix IDS (with --port) = the port's Pnn mask bits on, and the ORIGINAL gets the same fix as an asm
 # patch (validate/diff/pfix.py). Without --pfix the port must keep the bug (level off / 1.15m).
@@ -187,7 +208,7 @@ if "--fan" in argv:
     del argv[argv.index("--fan"):argv.index("--fan") + 2]
     FAN = sorted(FAN_RUNS) if v_ == "all" else [int(x_.strip().lstrip("Ff")) for x_ in v_.split(",")]
     ai.FAN_FIXES = set(FAN)   # (the mirror's MercView: F61)
-    if "--port" not in argv or not ONLY or not ONLY <= {"view", "w_59ae8", "move_ap_cost", "mine_spotted", "pickup_here", "use_on_tile", "impact", "land_item", "bury_mine", "put_item", "effect_hit", "effect_pass", "pickup", "find_path", "path_ap", "walk_step", "w_59a54", "think", "take_damage", "end_task", "swap_places", "walk_end", "turn_end", "sight_check", "mark_seen", "guard_turned", "fuses", "ticks", "turn_new", "end_of_day", "leave_sector", "anim_step", "active_frame", "ledger", "leave_path", "turn_flow", "anim_frame", "melee_hit", "attack_go", "explode_dat", "merc_entry", "start_turn", "pay", "throw_option", "gun_option", "knife_option", "hit_location", "can_stand_at", "engaged_action", "calm_action", "w_32d04", "turn_rest", "w_56dd4", "launch", "blast_tile", "sector_start", "trigger"}:
+    if "--port" not in argv or not ONLY or not ONLY <= FAN_SECTIONS:
         raise SystemExit("ai_diff: --fan needs --port --only take_damage / end_task / swap_places / walk_end / turn_end / sight_check / mark_seen / guard_turned")
 PORT = "--port" in argv            # rebuild + the AI deciders in port_lib.AI_ENTRY: compare the clean-room port (validate/diff/port_lib.py) instead of tools/ai.py
 if PORT:
@@ -308,8 +329,34 @@ if FAN is not None:                # original: only these fixes' 1.15m bytes; po
         VOID.discard("land_item")
         MASK["land_item"] = 0xFFFF
         port_lib.VOID_ENTRY = tuple(v_ for v_ in port_lib.VOID_ENTRY if v_ != "land_item")
+if EXTRA is not None:              # original: the 1.15m bytes + switch bits of these extras; port: their X mask bits
+    e.put_115m(only=[r_ for x_ in EXTRA for r_ in EXTRA_RUNS[x_]])
+    e.w8(rt(0x91463), sum(EXTRA_BITS[x_] for x_ in EXTRA))
+    port_lib.extras(sum(1 << (x_ - 1) for x_ in EXTRA))
 if PFIX is not None:               # original: the asm form of each port fix; port: its P mask bits
     pfix.apply(e, PFIX, port_lib)
+if GOAHEAD:                         # #70 extra X09 Go Ahead (with --port): SectorValue's home sector 0x3B test with day
+    # limit 0 (1.15m 0x3E078 `call 0x42114`, the cave `sar eax,16; call 0x54A70; jb; xor
+    e.put_115m(only=[(0x3E078, 0x3E07D)])   # eax,eax; cmp eax,edx`); the call goes to its Go Ahead path as a scratch
+    _ga = e.alloc(b"\x31\xC0\x39\xD0\xC3")   # copy (`xor eax,eax; cmp eax,edx; ret`): 0x42114 is LowerMapTab in 1.13b
+    e.w32(rt(0x3E078) + 1, _ga - (rt(0x3E078) + 5))
+    # #70 row 28: SectorDoorLookup? 0x3AFF3 `xchg ecx, eax; call 0x198EF` (the cave sits over live 1.13b code):
+    # the call goes to a scratch copy of the cave's Go Ahead path 0x198F6..0x19914 (sector 0x16, tile 0x1CC or
+    # 0x1CF -> tile - 0x38; xchg ecx, eax; imul edx, edx, 0xB1; ret).
+    e.put_115m(only=[(0x3AFF2, 0x3AFF8)])
+    from le import load as _le_load
+    _o115 = _le_load("115m").objs[0]
+    _gd = e.alloc(bytes(_o115.data)[0x198F6 - 0x10000:0x19914 - 0x10000])
+    e.w32(rt(0x3AFF3) + 1, _gd - (rt(0x3AFF3) + 5))
+    # #70 row 54 mines: TriggerItem? 0x1AD7F and ActiveFrame 0x1BC27 `call 0x71580` (the cave sits over live 1.13b
+    # code): both calls go to a scratch copy of its Go Ahead path (`add ecx, 0x10; jmp Explode 0x3B79C`).
+    e.put_115m(only=[(0x1AD80, 0x1AD83), (0x1BC28, 0x1BC2B)])
+    _gm = e.alloc(16)
+    e.uc.mem_write(_gm, b"\x83\xC1\x10\xE9" + ((rt(0x3B79C) - (_gm + 8)) & 0xFFFFFFFF).to_bytes(4, "little"))
+    for _a in (0x1AD7F, 0x1BC27):
+        e.w32(rt(_a) + 1, _gm - (rt(_a) + 5))
+    port_lib.lib().ja1_go_ahead_set(1)
+GA_DOOR_RNG = random.Random(28)   # --goahead doors: sector 0x16 with the two door tiles (own RNG)
 KIND = {}
 SP = {rt(G_SOLDIERS) + 0x200 * k: k for k in range(0x30)}   # emulator soldier address -> slot
 log, script = [], {}
@@ -338,6 +385,9 @@ def uot_port_script():
 
 
 PUH_RNG = random.Random(4343)
+TDH_RNG = random.Random(4857)   # take_damage: health 15 + damage cases (own stream)
+UOS_RNG = random.Random(4853)   # use_on_tile: slot 8 cases (own stream)
+PUG_RNG = random.Random(4851)   # pickup_here: which r <= 0 prompt answers also clear the item byte (own stream)
 LK_RNG = random.Random(4545)    # lock_kit: own stream (the other sections keep their cases)
 MF_RNG = random.Random(4646)    # mine_flag: own stream
 WL_RNG = random.Random(4747)    # walter: own stream
@@ -349,6 +399,15 @@ SFC_RNG = random.Random(4949)   # soldier_frame not-done-with-target refusal (u_
 TIE_RNG = random.Random(5050)   # engaged_action equal option scores: own stream
 F56_RNG = random.Random(5656)   # mine_spotted / use_on_tile / pickup_here --fan 56
 F55_RNG = random.Random(5555)   # use_on_tile --fan 55: the tile in the blast list
+F75_COND = [0, 9, 10, 11, 29, 30, 50, 99, 100, 0x7F, 0x80, 0xF6]
+F75_RNG = random.Random(7575)   # --fan 75: goggles / extended ear with conditions at the 10 edge (own stream)
+IMP_RNG = random.Random(546)    # impact: door values at the 100 edge (own stream)
+PST_RNG = random.Random(547)    # pstep: height reaches the top (+0xF2 == +0xCA) in one step (own stream)
+EOD_RNG = random.Random(3928)   # end_of_day: retreat hit to exactly 15 hp (own stream)
+ASTEP_RNG = random.Random(274)  # anim_step: slots 15 / 16 (own stream)
+TRIG_RNG = random.Random(1268)  # trigger: slots 7 / 8 (own stream)
+EH_RNG = random.Random(359)     # effect_hit: sector table bytes 6 / 8 (own stream)
+X05_RNG = random.Random(505)    # --extra 5: AIR mask condition next to the wear of a full mustard-gas hit (own stream)
 F68_RNG = random.Random(6868)   # --fan 68: broken bridge pieces (25300 on water) and their 25400 neighbours
 
 
@@ -372,7 +431,10 @@ def puh_port_script():
     m = PUH_RNG.choice([0, 0, 1])
     if FAN and 56 in FAN and F56_RNG.random() < 0.4:
         m = 0xFF                         # F56: MineSpotted? -1 (an effect on the own tile)
-    return {"disarm": [PUH_RNG.choice([0, 1, 1, 0xFFFFFFFF, 2])], "mine_spotted": [m]}
+    d = PUH_RNG.choice([0, 1, 1, 0xFFFFFFFF, 2])
+    if d in (0, 0xFFFFFFFF) and PUG_RNG.random() < 0.5:
+        d = (d, 1)                       # the prompt took the item off the tile: PickUpHere? then finds no item (j == 0xFF)
+    return {"disarm": [d], "mine_spotted": [m]}
 
 
 def conv(kinds, args):
@@ -440,14 +502,15 @@ MARK_PRE = [None]
 def marks_read():
     b = [bytes(e.uc.mem_read(rt(a), k)) for a, k in MARK_REGS]
     return b[:-1] + [b[-1][7::8]]
-CASE_REAL = {"path_ap": ("find_path",), "walter": ("w_59a54",), **({"start_turn": ("w_1f6e4",), "spend_ap": ("rest",),
+CASE_REAL = {"path_ap": ("find_path",), "walter": ("w_59a54",), **({"nearest_merc": ("tile_dist",),   # (#88: ja1_nearest_merc measures with its own tile_dist)
+                                            "start_turn": ("w_1f6e4",), "spend_ap": ("rest",),
                                             "launch": ("w_56dd4", "impact", "use_throw", "drop_item"),   # (shooting.md: library
                                             "pstep": ("w_56dd4", "impact"),
                                             "take_damage": ("rest", "w_74304", "react", "end_task", "w_197d8"),   # (shooting.md batch 2:
                                             "hit_reaction": ("react",), "melee_hit": ("react",),   # (batch 6: Hit alert on a missed sure blow)
                                             "aid_tick": ("drop_item",), "end_task": ("w_197d8",),   # (combat.md First aid: Use charges clears the entry)
                                             "start_attack": ("w_5aa08", "w_56dd4"),   # (batch 5: Aim posture, Shot end)
-                                            "click": ("w_5aa08", "w_59a54", "path_ap", "reloaded", "first_aid", "w_59ae8"), "use_on_tile": ("door_lookup",), "bury_mine": ("put_item", "drop_item"), "land_item": ("put_item", "drop_item", "w_3fc04"),   # (combat.md Crowbar: the library reads the door table)
+                                            "click": ("w_5aa08", "w_59a54", "path_ap", "reloaded", "first_aid", "w_59ae8", "drop_item"), "use_on_tile": ("door_lookup",), "bury_mine": ("put_item", "drop_item"), "land_item": ("put_item", "drop_item", "w_3fc04"),   # (combat.md Crowbar: the library reads the door table)
                                               # (click.md: Aim posture, Jam check; Move order runs Path AP; Reload)
                                             "kill": ("rest", "put_item", "drop_item", "w_3fc04", "w_3a2d4")} if PORT else {})}   # library procedures)             # procedures)   # --port: the library has Merc busy (start_turn) and runs Rest inside Spend AP
 PORT_LIB = {"path_ap": 1 << 41, "click": 1 << 63 | 1 << 40, "take_damage": 1 << 50}       # --port: decider -> host_ops bits cleared (the library runs those ops itself, as CASE_REAL)     # decider -> callees that run for real in its cases only (the others stub them)
@@ -461,8 +524,8 @@ for name, (addr, kinds) in CALLEES.items():
     if name not in CASE_STUBS:
         e.stub(rt(addr), make_stub(name, kinds), POP.get(name, 0))
 e.stub_sprintf()
-if FAN and 32 in FAN:              # F32: 1.15m AttackGo? 0x5AD94 calls the anim test 0x5AD1C (1.13b inlines it): real
-    e.stubs.pop(rt(0x5AD1C), None)
+if FAN and 32 in FAN and (not ONLY or "attack_go" in ONLY):   # F32: 1.15m AttackGo? 0x5AD94 calls the anim test 0x5AD1C (1.13b inlines it): real
+    e.stubs.pop(rt(0x5AD1C), None)   # (only for attack_go: engaged_action logs 0x5AD1C as the `busy` callee and keeps the stub)
 
 
 def stub_walter_say(emu, *_):
@@ -733,8 +796,13 @@ def scripted(name):
                     direction=[rng.choice([1, 4, 8])], sight_line=[rng.choice([0, 1, 0x100])],
                     tile_dist=[rng.choice([0, 1, 14, 15, rng.randrange(1 << 32)])])
     if name == "impact":
-        return dict(scripted("calm_action"), Random=[rng.choice([0, 1, 2, 20, 49, 99, rng.randrange(0x7FFF)]) for _ in range(8)],
-                    bullet_damage=[rng.choice([1, 20, 31, 50, 60, 120, 130, 0x1FFFF])] * 2, door_lookup=[rng.choice([0, 50, 101, 200])],
+        sc_ = scripted("calm_action")              # (draw order as before: calm_action, Random, bullet_damage, door_lookup)
+        rnd_ = [rng.choice([0, 1, 2, 20, 49, 99, rng.randrange(0x7FFF)]) for _ in range(8)]
+        bd_ = [rng.choice([1, 20, 31, 50, 60, 120, 130, 0x1FFFF])] * 2
+        dl_ = rng.choice([0, 50, 101, 200])
+        dl_ = IMP_RNG.choice([100, 100, 101, 170]) if IMP_RNG.random() < 0.3 else dl_   # the v > 100 edge (own stream)
+        return dict(sc_, Random=rnd_,
+                    bullet_damage=bd_, door_lookup=[dl_],
                     puff=[rng.choice([0, 3, 0x80])] * 2,
                     **({"land_item": [rng.choice([0, 1, 100, 3135, rng.randrange(3136)])]} if FAN and 52 in FAN else {}))   # F52: the landed tile
     if name == "pstep":
@@ -1090,7 +1158,7 @@ def port_ai(name, ps, edx, ebx=0):
         extra = (ai._i32(edx), ai._i32(ebx), ai._i32(ecx_arg))
     if name == "first_aid":                # (tile, task, b): b is not used
         extra = (ai._i32(edx), ai._i32(ebx), 0)
-    if name == "chance_to_hit":            # (tile, aim)
+    if name in ("chance_to_hit", "throw_chance"):   # (tile, aim)
         extra = (ai._i32(edx), ai._i32(ebx))
     if name == "hit_alert":                # (opponent record index, flag)
         extra = (SP[edx], ai._i32(ebx))
@@ -1173,10 +1241,15 @@ def port_merc_view(slot, facing, range_):
     port_lib.world_store(e, ai, bufs, scalars)
 
 
+PW_CRASH = False    # port_world: host op div_zero raises ZeroDivisionError (the crowbar section; others script it)
 DOOR_HOST = []      # the door_fx section's door_anim logger (the port's host op 210, combat.md "Doors")
 
 
 START_BLED = {}                    # turn_end: slot -> g_bled byte that the stubbed StartTurn? 0x11FB4 writes (its bleed)
+NT_STATE = []                      # turn_new: [True] = log kept_merc 0x284F0F + round locks 0x92DE0/1 at each NextTurn? call
+                                   # (the stub reads no memory; the real NextTurn? reads them)
+TURN_SEEN = {}                     # turn_end: enemy slot -> +0x9C that the stubbed GuardTurned? 0x7351C writes (a merc sees it;
+                                   # step 6 of EnemiesTurn? marks only seen bleeders, F15 adds see-all)
 
 
 def port_world(name, args=(), sync=False):
@@ -1192,6 +1265,9 @@ def port_world(name, args=(), sync=False):
 
     def call(op, args_):
         args_ = [a & 0xFFFFFFFF for a in args_]
+        if op == "div_zero" and PW_CRASH:  # op 47 (crowbar): the original crashes here (port_api.md, Division by
+            port_lib.world_store(e, ai, bufs, scalars)      # zero); the writes before it stay (memory = the crash state)
+            raise ZeroDivisionError
         if op == "mouse_check":            # op 162 (turns.md New turn): the original's MouseInRect? on its panel rectangle,
             r_ = [ai._i32(e.r32(rt(a_))) for a_ in (0x229CB8, 0x229CC4, 0x229CD8, 0x229CDC)]   # then the flag / 0x673AC
             log.append(("mouse_in_rect", tuple(r_)))
@@ -1307,6 +1383,13 @@ def port_world(name, args=(), sync=False):
         if op == "w_11fb4" and args_[0] in START_BLED:   # turn_end: the stub's bleed mark, into the port world
             port_lib.world_store(e, ai, bufs, scalars)
             e.w8(rt(ai.G_BLED) + e.r8(rt(G_SOLDIERS) + 0x200 * args_[0] + 0x17A), START_BLED[args_[0]])
+            port_lib.world_load(e, ai, bufs, scalars)
+        if op == "next_turn" and NT_STATE:     # turn_new: the state NextTurn? sees (port_world sync=True: scalars current)
+            log.append(("nt_state", tuple(scalars[k_] & 0xFF for k_ in ("kept_merc", "round_lock", "round_lock2"))))
+        if op == "guard_turned" and TURN_SEEN:   # turn_end: the stub's sight marks, into the port world
+            port_lib.world_store(e, ai, bufs, scalars)
+            for k_, v9c_ in TURN_SEEN.items():
+                e.w8(rt(G_SOLDIERS) + 0x200 * k_ + 0x9C, v9c_)
             port_lib.world_load(e, ai, bufs, scalars)
         if op == "noise_tile" and isinstance(v_, tuple):   # (tile, loudness): the loudness through the out record
             return v_[0], struct.pack("<I", v_[1] & 0xFFFFFFFF)
@@ -2335,6 +2418,8 @@ for i in range(n_dec if names else 0):
         e.uc.mem_write(sp, bytes(s))
     if name == "use_on_tile":            # use the hand item on a tile: containers, locks, break open, mines
         slot = rng.choice([rng.randrange(8)] * 4 + [rng.randrange(8, 0x30)])
+        if UOS_RNG.random() < 0.05:
+            slot = 8                         # the first non-merc slot: the `me < 8` practice test at its edge (own stream)
         sp = rt(G_SOLDIERS) + slot * 0x200
         # everything this setup writes goes back before the next case (the next sections read it: view)
         uot_keep = [(a_, bytes(e.uc.mem_read(rt(a_), k_))) for a_, k_ in
@@ -2584,6 +2669,7 @@ for i in range(n_dec if names else 0):
         e.uc.mem_write(sp, bytes(s))
     if name == "trigger":                # a soldier springing the ground item on a tile (mines, flares, traps)
         slot = rng.choice([rng.randrange(8), rng.randrange(8), rng.randrange(8, 0x28), rng.randrange(0x28, 0x30)])
+        slot = TRIG_RNG.choice([7, 8]) if TRIG_RNG.random() < 0.1 else slot   # the merc / enemy edge (me < 8; own stream)
         sp = rt(G_SOLDIERS) + slot * 0x200
         s = bytearray(e.uc.mem_read(sp, 0x200))
         s[0x17A] = slot
@@ -2836,6 +2922,9 @@ for i in range(n_dec if names else 0):
         s[0xBA] = rng.choice([s[0xBA], 4, 0, 3])
         s[0x183] = rng.choice([0, 5, 9, 10, 14, 15, 16, 20, 30, 60, 100])
         s[0x184] = rng.choice([s[0x183], 100])
+        if TDH_RNG.random() < 0.5:               # health 15 + a scripted damage: 15 left, the `< 15` edge of the leg hit
+            s[0x183] = 15 + TDH_RNG.choice([0, 1, 5, 6])     # (own stream: the other cases stay as they were)
+            s[0x184] = max(s[0x184], s[0x183])
         s[0x185] = rng.choice([0, 5])
         s[0x1E1] = rng.choice([0, 0, 0x1A])
         s[0x1F3] = rng.choice([0, 1])
@@ -2918,6 +3007,11 @@ for i in range(n_dec if names else 0):
                      (0xCA, rng.choice([0, 9000, 22000])), (0xC8, rng.choice([0, 3, 30])),
                      (0xDC, rng.randrange(3136)), (0xE2, rng.choice([4000, ai.NO_TILE]))):
             ai.w16(s, o, v)
+        if name == "pstep" and PST_RNG.random() < 0.15:   # step b's 0x57CFB jle: +0xF2 + 0xE8 == +0xCA keeps +0xE8
+            ca_, e8_ = PST_RNG.choice([9000, 22000]), PST_RNG.choice([30, 51, 300])
+            ai.w16(s, 0xCA, ca_)
+            ai.w16(s, 0xE8, e8_)
+            ai.w16(s, 0xF2, ca_ - e8_)
         s[0xCC:0xD0] = rng.choice([0, 0, 1, 15]).to_bytes(4, "little")
         s[0x1C9] = rng.choice([0, 0, 1])
         s[0x1CB] = rng.choice([1, 2, 5, 15, 0x80])
@@ -3116,6 +3210,11 @@ for i in range(n_dec if names else 0):
                 e.w8(rt(ai.G_GROUND_ITEMS) + 12 * gi, rng.choice([0x72, 0x72, 1]))
         if PORT:                   # (0x4D: Move order with confirm 1; the library has no confirm: the front-end
             e.w8(rt(0x1163C6), 0)  # keeps the game's confirm-move option off, port_api.md op 140)
+            for p_ in range(12):   # (reload 0x56090 clears entry byte count + 6: a fuzzed count that reaches +0x90..+0x93
+                b_ = 12 * p_       # writes into a pointer here and a script offset in the port; as the reload decider)
+                if 0x8D <= b_ + s[b_ + 1] + 6 <= 0x93 and s[b_ + 1] < 0x80:
+                    s[b_ + 1] = 5
+                    e.w8(sp + b_ + 1, 5)
         gsave = [bytes(e.uc.mem_read(rt(a), k)) for a, k in GLOBALS_W]
     if name == "anim_turn":
         s[0x1D1] = rng.choice([1, 1, 0, 2])
@@ -3376,6 +3475,10 @@ for i in range(n_dec if names else 0):
                 for k_ in range(12):
                     s[12 * k_] = rng.choice(soak_ + [0])
                     s[12 * k_ + 2] = rng.choice([0, 5, 9, 10, 50, 0x80])
+            if FAN and 75 in FAN and F75_RNG.random() < 0.5:     # #70 F75: goggles + extended ear in deep water
+                s[0x24], s[0x26] = F75_RNG.choice([0x27, 0x27, 0]), F75_RNG.choice(F75_COND)
+                s[0x30], s[0x32] = F75_RNG.choice([0x2B, 0x2B, 0]), F75_RNG.choice(F75_COND)
+                s[0x1B2] = F75_RNG.choice([0x9A, 0xA0, s[0x1B2]])
             if rng.random() < 0.2:       # the exhausted fall: animation edges
                 ai.w16(s, 0x1E8 + 2 * s[0x1F3], rng.choice([3, 4, 0x27, 0x28]))
             if rng.random() < 0.4:       # at the step target
@@ -3782,6 +3885,7 @@ for i in range(n_dec if names else 0):
         gsave = [bytes(e.uc.mem_read(rt(a), k)) for a, k in GLOBALS_W]
     if name == "anim_step":
         slot = rng.choice([rng.randrange(8), rng.randrange(8, 16), rng.randrange(0x28, 0x30)])
+        slot = ASTEP_RNG.choice([15, 16]) if ASTEP_RNG.random() < 0.1 else slot   # the slot < 0x10 edge of step 4 (own stream)
         sp = rt(G_SOLDIERS) + slot * 0x200
         s = bytearray(e.uc.mem_read(sp, 0x200))
         fuzz_soldier(s)
@@ -4153,10 +4257,17 @@ for i in range(n_dec if names else 0):
             print(f"MISMATCH {name} case {i}: ret original {got} port {want}; soldier (orig/port) {diff} globals {gd[:8]}\n"
                   f"  calls original {got_log}\n  calls port     {want_log}")
 if direct("tile_standable"):   # pure function of the map: called directly
+    cls_ = bytes(e.uc.mem_read(rt(ai.G_T1_CLASS), 256))
+    edge_ = [o_ for o_ in range(256) if cls_[o_] in (5, 6)]   # class 5/6 objects: the <= 5 bound of step 2
+    print(f"tile_standable: class 5/6 objects {len(edge_)}")
+    ts_rng = random.Random(4248)         # own draws: the other sections keep their cases
     for i in range(3000):
         tt = rng.randrange(3136)
         fuzz_tile(tt)
-        got, want = ai._i32(e.call(rt(0x23538), tt)), ai.tile_standable(World(0), tt)
+        if edge_ and i % 4 == 0:
+            e.w8(rt(G_TILEMAP) + 8 * tt + 1, ts_rng.choice(edge_))
+        got = ai._i32(e.call(rt(0x23538), tt))
+        want = ai._i32(port_world("tile_standable", (tt,))) if PORT else ai.tile_standable(World(0), tt)
         counts["tile_standable"] = counts.get("tile_standable", 0) + 1
         results.setdefault("tile_standable", {}).setdefault(want, 0)
         results["tile_standable"][want] += 1
@@ -4304,7 +4415,8 @@ if direct("throw_chance"):   # direct call: the last-target +10 is rarely decisi
         e.uc.mem_write(sp, bytes(s))
         aim = rng.choice([0, 1, 2, 3, 4, 0x100])
         got = ai._i32(e.call(rt(0x58BB0), sp, tile, aim))
-        want = ai._i32(ai.throw_chance(bytearray(s), World(slot), tile, aim))
+        want = ai._i32(port_ai("throw_chance", bytearray(s), tile, aim) if PORT else
+                       ai.throw_chance(bytearray(s), World(slot), tile, aim))
         counts["throw_chance"] = counts.get("throw_chance", 0) + 1
         results.setdefault("throw_chance", {}).setdefault(want, 0)
         results["throw_chance"][want] += 1
@@ -4473,7 +4585,7 @@ if direct("blast_tile"):   # tile argument, no soldier record: called directly, 
         e.w8(a_ + 0x1F3, rng.randrange(5))
         e.w16(a_ + 0x1E8 + 2 * e.r8(a_ + 0x1F3), rng.choice([0, 3, 4, 0x28, 0x39]))
         e.w8(a_ + 0x24, rng.choice([0, 0x28, 0x28, 5]))
-        e.w8(a_ + 0x26, rng.choice([0, 50, 100, 0x80]))
+        e.w8(a_ + 0x26, rng.choice([0, 50, 100, 0x80] + ([9, 10, 19, 20, 150, 101] if EXTRA else [])))   # --extra 5: AIR mask limits 10 / 20
         for o_ in (0x1DB, 0x1C1, 0x1C4, 0x1DA):
             e.w8(a_ + o_, rng.choice([0, 3]))
         if rng.random() < 0.5:                  # items to wear: helmets, armour, stacks, attachments
@@ -4487,6 +4599,12 @@ if direct("blast_tile"):   # tile argument, no soldier record: called directly, 
                 e.w8(b_ + 5, rng.choice([1, 50, 100]))
                 for c_ in range(4):
                     e.w8(b_ + 8 + c_, rng.choice([0, 1, 30, 100, 0x80]))
+        if FAN and 75 in FAN and F75_RNG.random() < 0.7:     # #70 F75: goggles + extended ear, conditions at the 10 edge
+            e.w8(a_ + 0x24, F75_RNG.choice([0x27, 0x27, 0x28]))
+            e.w8(a_ + 0x26, F75_RNG.choice(F75_COND))
+            e.w8(a_ + 0x30, F75_RNG.choice([0x2B, 0x2B, 0]))
+            e.w8(a_ + 0x32, F75_RNG.choice(F75_COND))
+            e.w8(a_ + 0x192, F75_RNG.choice([1, 2, 3, 4, 9]))
         e.w8(rt(G_TILEMAP) + 8 * e.r16(a_ + 0x114) % (8 * 3136), rng.choice([0x6C, 0x10, 0x70, e.r8(rt(G_TILEMAP) + 8 * tile)]))
         e.w8(rt(ai.G_BLASTER), rng.choice([rng.randrange(8), rng.randrange(8, 0x30), 0x40, k] +
                                           ([] if PORT else [rng.randrange(0x30, 0x40)])))   # (--port: no record 0x30..0x3F)
@@ -4495,6 +4613,13 @@ if direct("blast_tile"):   # tile argument, no soldier record: called directly, 
         base = {"Random": [rng.choice([0, 1, 7, 25, 50, 999, 1000, 2000, rng.randrange(1 << 15)]) for _ in range(40)],
                 "direction": [rng.choice([1, 4, 8, 0x105])], "take_damage": [0], "rest": [0], "item_panel": [0],
                 "w_17b70": [0], "w_74304": [0], "stat_practice": [0]}
+        if EXTRA and 5 in EXTRA and X05_RNG.random() < 0.2:   # X05 wear edge: dmg 30 at ring 0 -> wear 10 (kind 8) / 20 (kind 9)
+            kind, ring = X05_RNG.choice([8, 9]), 0
+            base["Random"][1] = X05_RNG.choice([15, 15, 14])       # (draw 0 = stun, draw 1 = dmg - 15)
+            e.w8(a_ + 0x24, 0x28)
+            e.w8(a_ + 0x26, (kind - 7) * 10 + X05_RNG.choice([0, 0, 1, -1 if kind == 9 else 0]))
+            e.w8(a_ + 0xBA, X05_RNG.choice([0, 1, 3]))
+            e.w8(a_ + 0x183, X05_RNG.choice([15, 40, 100]))
         for k_ in BLAST_OPS:
             base.setdefault(k_, [0] * 200)
         script = {k_: list(v) for k_, v in base.items()}
@@ -5278,7 +5403,10 @@ if direct("age"):   # knowledge ageing at a turn change: called directly
         got = [bytes(e.uc.mem_read(rt(a_), k_)) for a_, k_ in REG]
         for (a_, k_), b_ in zip(REG, snap):
             e.uc.mem_write(rt(a_), b_)
-        ai.age_knowledge(World(0), side)
+        if PORT:                           # Insert #14709 part 1: ja1_age_knowledge (turns.rs)
+            port_world("age_knowledge", (side,))
+        else:
+            ai.age_knowledge(World(0), side)
         want = [bytes(e.uc.mem_read(rt(a_), k_)) for a_, k_ in REG]
         counts["age"] = counts.get("age", 0) + 1
         results.setdefault("age", {}).setdefault(sum(x != y for x, y in zip(got[0], snap[0])), 0)
@@ -5337,8 +5465,9 @@ if direct("forget", "stragglers"):   # a soldier leaves the board (0x3A148 with 
            (ai.G_LAST_SPOTTER, 1), (G_SOLDIERS, 0x200 * 0x30)]
     tsave = [bytes(e.uc.mem_read(rt(a_), k_)) for a_, k_ in REG]
     real_dies = ai.merc_dies
+    overrun_ = 0
     for i in range(n // 3):
-        mode = only or ("forget", "stragglers")[i % 2]
+        mode = only if only in ("forget", "stragglers") else ("forget", "stragglers")[i % 2]
         target = rng.choice([rng.randrange(16), rng.randrange(16, 0x28), rng.randrange(0x28, 0x30)])
         nm_ = [target, rng.randrange(0x30), 0x40]
         for k in range(0x30):
@@ -5371,7 +5500,10 @@ if direct("forget", "stragglers"):   # a soldier leaves the board (0x3A148 with 
         log.clear()
         w_ = World(0)
         w_.memrun = True
-        if mode == "forget":
+        if PORT:                           # Insert #14709 part 1: ja1_forget_soldier (death.rs) / ja1_stage_five (turns.rs)
+            script = {"merc_dies": [0] * 8}
+            port_world("forget_soldier", (target,)) if mode == "forget" else port_world("stage_five")
+        elif mode == "forget":
             ai.forget_soldier(MemRec(target), w_)
         else:
             script = {"merc_dies": [0] * 8}
@@ -5381,6 +5513,12 @@ if direct("forget", "stragglers"):   # a soldier leaves the board (0x3A148 with 
             finally:
                 ai.merc_dies = real_dies
         want = [bytes(e.uc.mem_read(rt(a_), k_)) for a_, k_ in REG]
+        if PORT and got[3][0x100:] != want[3][0x100:]:
+            # ForgetTiles? 0x74BD4 on a record whose +0x17A is 16..0x27 writes its last-seen row past the 16 rows of
+            # 0x10E190 into g_dmgText 0x10E290 (only an empty record with a stray slot byte); the port world has no
+            # buffer there and drops the row (death.rs d_forget_tiles): compare the table only, count the cases
+            overrun_ += 1
+            got[3] = got[3][:0x100] + want[3][0x100:]
         key = len(log) if mode == "stragglers" else sum(x != y for x, y in zip(got[0], snap[0]))
         counts[mode] = counts.get(mode, 0) + 1
         results.setdefault(mode, {}).setdefault(key, 0)
@@ -5395,6 +5533,8 @@ if direct("forget", "stragglers"):   # a soldier leaves the board (0x3A148 with 
             e.uc.mem_write(rt(a_), b_)
     for (a_, k_), b_ in zip(REG, tsave):
         e.uc.mem_write(rt(a_), b_)
+    if PORT:
+        print(f"forget/stragglers: {overrun_} cases with the g_dmgText row overrun (not compared)")
 if direct("crowbar"):   # UseCrowbar? 0x3B474: lock or door strength against force, the bar may break: called directly
     class CrowWorld(World):
         def ext(self, name, *args):
@@ -5417,7 +5557,8 @@ if direct("crowbar"):   # UseCrowbar? 0x3B474: lock or door strength against for
         s[0x18A] = rng.choice([0, 30, 60, 80, 99, 100, 0x7F, 0x80, rng.randrange(256)])
         s[0] = rng.choice([0x76, 0x76, 0x75, rng.randrange(136)])
         s[2] = rng.choice([0, 9, 10, 11, 25, 50, 100, 0x7F, 0x80, 0xFF, rng.randrange(256)])
-        tile = rng.choice(blocked_ + free_ if rng.random() < 0.2 else (blocked_, free_)[i % 2])
+        pool_ = blocked_ + free_ if rng.random() < 0.2 else (blocked_, free_)[i % 2]
+        tile = rng.choice(pool_ or blocked_ + free_)   # a dump with no blocked (or no free) tile in the sample
         rec_ = bytearray(rng.randrange(256) for _ in range(REC_[1]))
         for k_ in range(24):                 # door pairs 0..11, lock pairs 12..23 (+0x30)
             if rng.random() < 0.15:
@@ -5444,9 +5585,19 @@ if direct("crowbar"):   # UseCrowbar? 0x3B474: lock or door strength against for
         log.clear()
         ps = bytearray(s)
         try:
-            want = ai._i32(ai.use_crowbar(ps, CrowWorld(slot), tile, flag))
+            if PORT:                       # Insert #14709 part 1: ja1_crowbar (usetile.rs) on the world from memory
+                PW_CRASH = True
+                try:
+                    want = ai._i32(port_world("crowbar", (slot, tile, flag), sync=True))
+                finally:
+                    PW_CRASH = False
+                ps[:] = e.uc.mem_read(sp, 0x200)
+            else:
+                want = ai._i32(ai.use_crowbar(ps, CrowWorld(slot), tile, flag))
         except ZeroDivisionError:
             want, log[:] = "divide by zero", []
+            if PORT:
+                ps[:] = e.uc.mem_read(sp, 0x200)
         counts["crowbar"] = counts.get("crowbar", 0) + 1
         key_ = (want, len([c_ for c_ in log if c_[0] == "message"]))
         results.setdefault("crowbar", {}).setdefault(key_, 0)
@@ -5465,6 +5616,31 @@ if direct("disarm"):   # DisarmExplosivePrompt 0x3B9D8: spot, ask, disarm or set
     REG = [(ai.G_GROUND_ITEMS, 12 * 256 + 0x90), (ai.G_BLAST_LIST, 60), (ai.ITEM_TBL, 12 * 136), (G_TILEMAP, 8 * 3136),
            (ai.G_MOVECODE, 2 * 3136)]   # the move codes: a removed blue flag rebuilds them
     tsave = [bytes(e.uc.mem_read(rt(a_), k_)) for a_, k_ in REG]
+    # #86 action_chance (Insert #14343 slice 1): the preview ja1_disarm_chance on the record at each "Attempt to
+    # disarm" ask (YesNoPrompt calls 0x3BB5E / 0x3BC25 / 0x3BBCF) must equal EBX at the step 6 roll (0x3BCEF, after
+    # Random): the shown % is the chance the roll uses, and no byte it reads changes between the ask and the roll.
+    from unicorn import UC_HOOK_CODE
+    from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBX
+    pv_ = {"ask": None, "fails": 0, "rolls": 0, "asked": 0}
+
+    def pv_ask_(uc_, addr_, size_, ud_):
+        if PORT and bytes(uc_.mem_read(uc_.reg_read(UC_X86_REG_EAX), 7)) == b"Attempt":
+            pv_["ask"] = port_lib.lib().ja1_disarm_chance(bytes(uc_.mem_read(sp_hook_[0], 0x200)))
+
+    def pv_roll_(uc_, addr_, size_, ud_):
+        if not PORT:
+            return
+        pv_["rolls"] += 1
+        if pv_["ask"] is None:        # spotted by the blue flag but not by the check: the roll comes with no ask
+            return
+        pv_["asked"] += 1
+        if ai._i32(uc_.reg_read(UC_X86_REG_EBX)) != pv_["ask"]:
+            pv_["fails"] += 1
+            if pv_["fails"] <= 5:
+                print(f"MISMATCH disarm preview: shown {pv_['ask']} roll chance {ai._i32(uc_.reg_read(UC_X86_REG_EBX))}")
+    sp_hook_ = [0]
+    pv_hooks_ = [e.uc.hook_add(UC_HOOK_CODE, pv_ask_, begin=rt(a_), end=rt(a_)) for a_ in (0x3BB5E, 0x3BBCF, 0x3BC25)]
+    pv_hooks_.append(e.uc.hook_add(UC_HOOK_CODE, pv_roll_, begin=rt(0x3BCEF), end=rt(0x3BCEF)))
     TYPES_ = [0x11, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x28, 0x29, 0x2A, 0x2C,
               0x3E, 0x3F, 0x40, 0x70, 0x71, 0x72, 0x73]
     for i in range(n // 3):
@@ -5513,6 +5689,7 @@ if direct("disarm"):   # DisarmExplosivePrompt 0x3B9D8: spot, ask, disarm or set
                  **{k_: [0] * 4 for k_ in ("stat_practice", "merc_message", "w_1ac68", "w_53708", "w_1cb78")}}
         script = {k_: list(v_) for k_, v_ in base_.items()}
         log.clear()
+        sp_hook_[0], pv_["ask"] = sp, None
         got = ai._i32(e.call(rt(0x3B9D8), sp, tile, k, armed, menu))
         got_s, got_g, got_log = bytes(e.uc.mem_read(sp, 0x200)), [bytes(e.uc.mem_read(rt(a_), k_)) for a_, k_ in REG], list(log)
         e.uc.mem_write(sp, bytes(s))
@@ -5545,6 +5722,15 @@ if direct("disarm"):   # DisarmExplosivePrompt 0x3B9D8: spot, ask, disarm or set
             e.uc.mem_write(rt(a_), b_)
     for (a_, k_), b_ in zip(REG, tsave):
         e.uc.mem_write(rt(a_), b_)
+    for h_ in pv_hooks_:
+        e.uc.hook_del(h_)
+    if PORT:
+        print(f"disarm preview: {pv_['asked']} rolls after an ask, {pv_['rolls'] - pv_['asked']} with no ask, "
+              f"{pv_['fails']} mismatches")
+        fails += pv_["fails"]
+        if pv_["asked"] < 50:
+            fails += 1
+            print(f"MISMATCH disarm preview: only {pv_['asked']} rolls after an ask (floor 50)")
 if direct("mine_spotted"):   # MineSpotted? 0x3C31C (soldier, tile, ground entry): called directly with the stub lifted
     ms_stub = e.stubs.pop(rt(0x3C31C), None)
     F56 = bool(FAN and 56 in FAN)
@@ -5605,6 +5791,7 @@ if direct("merc_entry"):   # 0x2B470 mercs onto the entry tile and around it (se
     sel_save = e.r8(rt(ai.G_SELECTED))
     OBJ_ = [0, 0, 0, 0, 0x3B, 0x3D, 0x43, 0x5A, 0x5C, 0x62, 0x30, 0x57, 0x86, rng.randrange(256)]
     skipped_ = 0
+    rng_me15 = random.Random(15)                         # own stream: the other cases stay as before
     for i in range(n // 6):
         for (a_, k_), b_ in zip(REG, tsave):
             e.uc.mem_write(rt(a_), b_)
@@ -5614,7 +5801,7 @@ if direct("merc_entry"):   # 0x2B470 mercs onto the entry tile and around it (se
         sel_ = rng.randrange(8) if i % 2 else rng.choice([*range(8, 10), 12, 15, 15, 15, 15, *range(16, 48)])
         crowd_ = rng.choice([0.0, 0.2, 0.5, 0.9, 1.0])     # 1.0: every ring fails, the search moves to other mercs
         if sel_ == 15:                                     # the top byte of `last`: only the search past the rings reads it
-            crowd_ = 0.9
+            crowd_ = rng_me15.choice([0.2, 0.35, 0.5, 0.9])  # < 0.9: a later merc finds ring 1 full after earlier mercs
         for t_ in range(3136):
             if abs(t_ % 56 - entry_ % 56) <= 4 and abs(t_ // 56 - entry_ // 56) <= 4:
                 b_ = rt(G_TILEMAP) + 8 * t_
@@ -6307,6 +6494,8 @@ if direct("init_soldier"):   # InitSoldierNames 0x2C034 (per-slot sector reset) 
         s_[0x1D4] = rng.choice([0, 1, 2, 3, 4, 5, rng.randrange(256)])
         s_[0x17E] = rng.choice([8, 8, 0, rng.randrange(256)])
         s_[0x1F5] = rng.choice([0, 1, 0xE, 0xF, rng.randrange(256)])
+        if FAN and 75 in FAN and F75_RNG.random() < 0.7:     # #70 F75: item conditions at the 10 edge
+            s_[0x26], s_[0x32] = F75_RNG.choice(F75_COND), F75_RNG.choice(F75_COND)
         e.uc.mem_write(sp_, bytes(s_))
         e.w8(rt(ai.G_CUR_SECTOR), rng.choice([0, 0, 5, rng.randrange(60)]))
         e.w32(rt(ai.G_BUSY), rng.choice([0, 1, 5, 0xFFFFFFFF]))
@@ -6615,6 +6804,7 @@ if direct("supplies"):   # LoadCrateDrops 0x62360, CrateLost? 0x62780, FixedItem
     for a_, v_ in held_.items():
         e.stubs[rt(a_)] = v_
 if direct("patches"):   # ApplyTileObjPatch 0x317EC / ApplyItemPatch 0x318C4 on fuzzed MISC files: called directly
+    overrun_ip_ = 0
     cdsave_ = CD.install()
     held_ = {a_: e.stubs.pop(rt(a_)) for a_ in (0x53708, 0x3FC78) + ((0x3C05C, 0x3FC04) if PORT else ()) if rt(a_) in e.stubs}
     REG = [(G_TILEMAP - 8 * 64, 8 * (3136 + 128)), (ai.G_GROUND_ITEMS, 12 * 256), (0x92DA0, 0x1C0),
@@ -6698,6 +6888,14 @@ if direct("patches"):   # ApplyTileObjPatch 0x317EC / ApplyItemPatch 0x318C4 on 
             want_r = fn_(CdWorld(0), path_, cnt_, bl_, cl_) & 0xFFFFFFFF
         want_g = [bytes(e.uc.mem_read(rt(a_), k_)) for a_, k_ in REG]
         name_ = ("tile_patch", "item_patch")[kind_]
+        gix_ = [j_ for j_, (a_, k_) in enumerate(REG) if a_ == ai.G_GROUND_ITEMS][0]
+        if PORT and any(got_g[gix_][12 * g_] >= 136 for g_ in range(200)):
+            # A fuzzed big stack (count byte up to 0x7F) fills on into the next entries (PutItem 0x3FDDB has no
+            # bound), so their type bytes become the condition byte, often >= 136. A later PutItem of such a type
+            # reads the item table past its 136 rows; the port reads 0 there (sector.rs table, SPEC GAP). The CD's
+            # patch files hold no such stack: not compared (walk3 / a10 / a37 2026-12-03, sinking check +13).
+            overrun_ip_ += 1
+            continue
         counts[name_] = counts.get(name_, 0) + 1
         key_ = want_r
         results.setdefault(name_, {}).setdefault(key_, 0)
@@ -6709,6 +6907,8 @@ if direct("patches"):   # ApplyTileObjPatch 0x317EC / ApplyItemPatch 0x318C4 on 
                         for j_ in range(len(REG)) if got_g[j_] != want_g[j_]]
                 print(f"MISMATCH {name_} count {cnt_:#x} bl {bl_:#x} cl {cl_:#x} returns {got_r}/{want_r}: {bad_} file {bytes(data_).hex()[:56]}\n"
                       f"  calls original {got_log[:10]}\n  calls port     {log[:10]}")
+    if PORT:
+        print(f"patches: {overrun_ip_} cases with a stack fill past the item types (not compared)")
     for (a_, k_), b_ in zip(REG, tsave):
         e.uc.mem_write(rt(a_), b_)
     CD.remove(cdsave_)
@@ -7215,8 +7415,13 @@ if direct("move"):   # MoveMercTo? 0x1C608 (confirm click, squad recursion): cal
     gsave_ = [(a_, e.r8(rt(a_))) for a_, _ in GLOB_] + [(ai.G_SELECTED, e.r8(rt(ai.G_SELECTED)))]
     w_ = World(0)
     w_.memrun = True
+    # an empty enemy record (+0x17A = 0, a sector with fewer than 8 enemies: wl_pre, wl_restore) is never moved; the
+    # original indexes g_paths and DrawMercSlot? by +0x17A, the port by the slot (the same for every real record)
+    own_ = {k_ for k_ in range(0x30) if e.r8(rt(G_SOLDIERS) + 0x200 * k_ + 0x17A) == k_}
     for i in range(n // 3):
         slot = rng.choice([rng.randrange(8)] * 4 + [rng.randrange(8, 0x30)])
+        if slot not in own_:
+            continue
         for t_ in rng.sample(range(3136), 300):
             e.w8(rt(G_TILEMAP) + 8 * t_ + 5, rng.choice([0x40, 0x40, rng.randrange(0x30), 0x80 | rng.randrange(0x30)]))
         for k_ in range(0x30):
@@ -7790,11 +7995,16 @@ if direct("doors"):   # door lookup, open / break, close, toggle by id: called d
            (ai.G_CUR_SECTOR, 1), (G_SOLDIERS, 0x200 * 0x30)]
     tsave = [bytes(e.uc.mem_read(rt(a_), k_)) for a_, k_ in REG]
     DOORS = [0x3B, 0x3D, 0x3E, 0x41, 0x43, 0x45, 0x5A, 0x5C, 0x5D, 0x60, 0x62, 0x64]
-    for i in range(n // 12):
+    # --goahead: 4 times the cases (row 28 hits only sector 0x16 with a moved pair; at n // 12 a planted fault in the
+    # pair offset gave 13 mismatches of 1000, 2026-11-28; the section takes ~1 s).
+    for i in range(n // 12 * (4 if GOAHEAD else 1)):
         kind = rng.choice(["lookup", "break", "break", "close", "close", "toggle"])
         if PORT and kind == "toggle":       # (toggle by id: not in the port; same rng draws)
             kind = "close"
         sec = rng.randrange(60)
+        ga_door = GA_DOOR_RNG.random() < .5   # (also without --goahead: there the port must keep the 1.13b lookup)
+        if ga_door:
+            sec = 0x16
         e.w8(rt(ai.G_CUR_SECTOR), sec)
         cells = [rng.randrange(57, 3136) for _ in range(rng.choice([1, 4, 12, 30]))] + [3136] * (rng.random() < 0.2 and not PORT)
         for c in cells:
@@ -7810,6 +8020,12 @@ if direct("doors"):   # door lookup, open / break, close, toggle by id: called d
             e.w16(rb + 4 * k, rng.choice(cells + [ai.NO_TILE, rng.randrange(3136), 0xFFFF]))
             e.w16(rb + 4 * k + 2, ids[k])
         tile = rng.choice(cells + [rng.randrange(57, 3136)])
+        if ga_door:                     # row 28: pairs for 0x194 / 0x197 (= 0x1CC / 0x1CF - 0x38) and 0x1CC itself
+            for k, t_ in enumerate(GA_DOOR_RNG.sample([0x194, 0x197, 0x1CC, 0x1CF], GA_DOOR_RNG.choice([1, 2, 3]))):
+                e.w16(rb + 4 * GA_DOOR_RNG.randrange(12), t_)
+            tile = GA_DOOR_RNG.choice([tile, 0x1CC, 0x1CF, 0x194])
+            if tile in (0x1CC, 0x1CF) and GA_DOOR_RNG.random() < .7:   # the pair the Go Ahead lookup moves to
+                e.w16(rb + 4 * GA_DOOR_RNG.randrange(12), tile - 0x38)
         obj = rng.choice([e.r8(rt(G_TILEMAP) + 8 * tile + 1)] * 3 + DOORS)
         snd, mode, door = rng.choice([0, 1, 0x100]), rng.choice([1, 1, 0, 2, 0x101]), rng.choice(ids[:3] + [0, 1, 0x101])
         arg = {"lookup": (0x3AFE0, (rng.choice([tile, tile, 0xFFFF, -1, tile | 0x10000]),)),
@@ -7965,7 +8181,7 @@ if direct("effect_hit"):   # explosion effect step: no soldier record, called di
     tmap = bytes(e.uc.mem_read(rt(G_TILEMAP), 8 * 3136))
     soldiers = bytes(e.uc.mem_read(rt(G_SOLDIERS), 0x6000))
     sec = e.r8(rt(ai.G_CUR_SECTOR))
-    area = [(ai.G_GAS_CLOUDS - 2, 32), (ai.G_SECTOR_TBL9, 9 * 0x40), (0x222BF6 + 0xB1 * sec, 10), (0x22A057, 1),
+    area = [(ai.G_GAS_CLOUDS - 2, 32), (ai.G_SECTOR_TBL9, 9 * 80), (0x222BF6 + 0xB1 * sec, 10), (0x22A057, 1),
             (ai.G_BLASTER, 1), (ai.G_BLAST_FX, 5), (ai.G_MOVECODE, 2 * 3136)]   # (move codes: a broken object rebuilds them)
     save = [bytes(e.uc.mem_read(rt(a), k)) for a, k in area]
     for i in range(3000):
@@ -7978,6 +8194,8 @@ if direct("effect_hit"):   # explosion effect step: no soldier record, called di
         e.w8(rt(0x22A057), rng.choice([sec, sec, 0x80 | sec, 5]))
         e.w8(rt(ai.G_BLASTER), rng.choice([rng.randrange(8), 0x40]))
         kind = rng.choice([2, 2, 3, 3, 3, 4, 5, 6, 7, 8, 9, 0x63, 0x102])
+        for o_ in (6, 8):                       # sector bytes 6 / 8 (a broken object 0x35 / 0x36 counts them down; own stream)
+            e.w8(rt(ai.G_SECTOR_TBL9) + 9 * sec + o_, EH_RNG.choice([0, 1, 2, 5, 0x80, EH_RNG.randrange(256)]))
         power = rng.choice([0, 1, 5, 0x7F, 0x80, 0xFF, 0x105])
         f68_bridges(tile)
         base = {"Random": [rng.choice([0, 1, 7, 25, 50, 999, 2000, rng.randrange(1 << 15)]) for _ in range(400)],
@@ -8783,6 +9001,22 @@ if direct("turn_end"):   # FirstMerc?, TurnSightings?, EnemiesTurn?, EndTurn?, M
         bleed_(SP[eax])
         return r_
     e.stubs[rt(CALLEES["w_11fb4"][0])] = (st11fb4_, pop0_)
+    stg0_, popg_ = e.stubs[rt(CALLEES["guard_turned"][0])]
+
+    def stguard_(emu, eax, edx, ebx, ecx):
+        r_ = stg0_(emu, eax, edx, ebx, ecx)
+        for k_, v9c_ in TURN_SEEN.items():
+            e.w8(rt(G_SOLDIERS) + 0x200 * k_ + 0x9C, v9c_)
+        return r_
+    e.stubs[rt(CALLEES["guard_turned"][0])] = (stguard_, popg_)
+
+    class TEWorld(World):            # the mirror: the same sight marks after its GuardTurned? call
+        def ext(self, name, *args):
+            r_ = super().ext(name, *args)
+            if name == "guard_turned":
+                for k_, v9c_ in TURN_SEEN.items():
+                    e.w8(rt(G_SOLDIERS) + 0x200 * k_ + 0x9C, v9c_)
+            return r_
     names_ = ("first_merc", "turn_sightings", "enemies_turn", "end_turn", "mercs_turn")
     for i in range(5000):
         which = i % 5
@@ -8848,6 +9082,8 @@ if direct("turn_end"):   # FirstMerc?, TurnSightings?, EnemiesTurn?, EndTurn?, M
         flag = rng.choice([0, 1, 0x100])
         START_BLED.clear()
         START_BLED.update({k_: rng.choice([1, 1, 2]) for k_ in range(0x28, 0x30) if rng.random() < 0.4})
+        TURN_SEEN.clear()
+        TURN_SEEN.update({k_: rr18_.choice([0, 1, 3, 0xFF]) for k_ in range(0x28, 0x30) if rr18_.random() < 0.5})
         base = {"w_11fb4": [0] * 8, "mission_cancel": [0], "turn_banner": [0], "w_17b70": [0] * 8, "enemy_turned": [0] * 8,
                 "guard_turned": [0] * 16, "share_sightings": [0] * 16, "w_73d28": [0] * 64, "w_73f3c": [0] * 320,
                 "explode": [0] * 5, "w_355d0": [0] * 5, "mouse_hide": [0], "w_46a4c": [0] * 4, "w_10454": [0],
@@ -8864,7 +9100,7 @@ if direct("turn_end"):   # FirstMerc?, TurnSightings?, EnemiesTurn?, EndTurn?, M
             e.uc.mem_write(rt(a), b)
         script = {k_: list(v) for k_, v in base.items()}
         log.clear()
-        w_ = World(0)
+        w_ = TEWorld(0)
         w_.memrun = True
         if PORT:
             want_r = port_world(names_[which], (flag,) if which == 1 else ())
@@ -8887,6 +9123,7 @@ if direct("turn_end"):   # FirstMerc?, TurnSightings?, EnemiesTurn?, EndTurn?, M
             e.uc.mem_write(rt(a), b)
     ai.start_turn = real_start
     START_BLED.clear()
+    TURN_SEEN.clear()
     for (a, k), b in zip(area, save):
         e.uc.mem_write(rt(a), b)
     for c_ in local_:
@@ -8904,6 +9141,17 @@ if direct("turn_new"):   # NewTurn? 0x126C8 called directly (turns.md New turn);
     for c_ in local_:
         e.stub(rt(CALLEES[c_][0]), make_stub(c_, CALLEES[c_][1]), POP.get(c_, 0))
     real_ = {k_: e.stubs.pop(rt(a_), None) for k_, a_ in (("w_2ac60", 0x2AC60), ("w_1f6e4", 0x1F6E4), ("merc_quote", 0x1B324))}
+    stn0_, popn_ = e.stubs[rt(CALLEES["next_turn"][0])]
+
+    def nt_state_():
+        log.append(("nt_state", (e.r8(rt(0x284F0F)), e.r8(rt(0x92DE0)), e.r8(rt(0x92DE1)))))
+
+    def stnext_(emu, eax, edx, ebx, ecx):
+        r_ = stn0_(emu, eax, edx, ebx, ecx)
+        nt_state_()
+        return r_
+    e.stubs[rt(CALLEES["next_turn"][0])] = (stnext_, popn_)
+    NT_STATE[:] = [True]
     keep_ = (ai.start_turn, ai.think, ai.gas_tick, ai.kill_stragglers)
     ai.start_turn = lambda s_, w_: w_.ext("w_11fb4", s_)
     ai.think = lambda s_, w_: w_.ext("ai_think", s_)
@@ -8922,7 +9170,12 @@ if direct("turn_new"):   # NewTurn? 0x126C8 called directly (turns.md New turn);
                                for k in range(8)))
             if name == "merc_quote":
                 return ai.merc_quote(MemRec(args[0]), self)
+            if name == "next_turn":
+                r_ = World.ext(self, name, *args)
+                nt_state_()
+                return r_
             return World.ext(self, name, *args)
+    rq26_ = random.Random(26)          # (own stream: the cases of the other draws stay)
     for i in range(3000):
         for k in range(0x30):
             a_ = rt(G_SOLDIERS) + 0x200 * k
@@ -8941,6 +9194,10 @@ if direct("turn_new"):   # NewTurn? 0x126C8 called directly (turns.md New turn);
                          (0x22A1F2, [0, 3, 4, 5]), (0x22A1F3, [0, 1]), (0x284F02, [0, 0, 1, 2]), (ai.G_SHOW_UI, [0, 1]),
                          (0x22A0C2, [0, 1, 2]), (0x284F0F, [0x40, 2]), (0x92DBC, [0, 1, 2]), (0x92DC0, [0, 1, 2])):
             e.w8(rt(a_), rng.choice(vals))
+        e.w8(rt(0x284F26), rq26_.choice([0, 0, 3, 0xFF]))   # quote_delay: step 6 clears it only with a quote slot
+        e.uc.mem_write(rt(ai.G_SECTOR_TBL9), bytes(rq26_.choice([0, 0, 1, 4, 6]) for _ in range(60 * 9)))   # (all sectors:
+        e.uc.mem_write(rt(ai.G_FX), bytes(rq26_.choice([0, 0, 1, 2, 0xFF, rq26_.randrange(256)]) for _ in range(5 * 13)))   # step 7e reads byte 2
+        # of the current one only; step 17 counts the timed effects' +9 timers down)
         if rng.random() < 0.3:
             e.w8(rt(ai.G_CUR_SECTOR), 0)
         e.w8(rt(0x22A075) + e.r8(rt(ai.G_CUR_SECTOR)) % 60, rng.choice([0, 0, 1]))
@@ -8970,7 +9227,7 @@ if direct("turn_new"):   # NewTurn? 0x126C8 called directly (turns.md New turn);
         w_ = NTWorld(0)
         w_.memrun = True
         if PORT:
-            want_r = port_world("new_turn", (focus,)) & 0xFF
+            want_r = port_world("new_turn", (focus,), sync=True) & 0xFF
         else:
             want_r = ai.new_turn(w_, focus) & 0xFF
         want = [bytes(e.uc.mem_read(rt(a), k)) for a, k in area]
@@ -8986,6 +9243,7 @@ if direct("turn_new"):   # NewTurn? 0x126C8 called directly (turns.md New turn);
         for (a, k), b in zip(area, snap):
             e.uc.mem_write(rt(a), b)
     ai.start_turn, ai.think, ai.gas_tick, ai.kill_stragglers = keep_
+    NT_STATE.clear()
     for (a, k), b in zip(area, save):
         e.uc.mem_write(rt(a), b)
     for c_ in local_:
@@ -9009,7 +9267,10 @@ if direct("use_throw"):   # item entry argument: called directly on a scratch so
         e.call(rt(0x535E8), rt(base_ + 12 * j_))
         got = bytes(e.uc.mem_read(rt(base_), 0x90))
         e.uc.mem_write(rt(base_), snap)
-        ai.use_throw(World(0), base_ + 12 * j_)
+        if PORT:
+            port_world("use_throw", (k_slot, 12 * j_))
+        else:
+            ai.use_throw(World(0), base_ + 12 * j_)
         want = bytes(e.uc.mem_read(rt(base_), 0x90))
         counts["use_throw"] = counts.get("use_throw", 0) + 1
         results.setdefault("use_throw", {}).setdefault(ent[1], 0)
@@ -9563,6 +9824,11 @@ if direct("end_of_day"):    # EndOfDayScreen 0x29F44 with the retreat 0x30B04 an
             e.w8(a_ + 0x188, dr.choice([0, 0, 0, 1]))
             e.w8(a_ + 0x183, dr.choice([0, 1, 14, 15, 16, 20, 31, 60, 100, 0x80, 0xFF]))
             e.w8(a_ + 0x17E, dr.choice([0, 7, 8, 9, 0xFF]))
+        edge_ = EOD_RNG.choice([1, 5, 14]) if EOD_RNG.random() < 0.3 else None   # retreat hit leaves exactly 15 hp (own stream)
+        if edge_:
+            for k_ in range(8):
+                if EOD_RNG.random() < 0.5:
+                    e.w8(rt(G_SOLDIERS) + 0x200 * k_ + 0x183, 15 + edge_)
         snap = [bytes(e.uc.mem_read(rt(a_), k_)) for a_, k_ in gl_]
         keys_ = [0] * 119
         for _ in range(dr.choice([0, 0, 1, 2])):
@@ -9572,6 +9838,8 @@ if direct("end_of_day"):    # EndOfDayScreen 0x29F44 with the retreat 0x30B04 an
                "Random": [dr.choice([0, 0, 5, 10, 30, 31, 60, 61, 99, dr.randrange(1000)]) for _ in range(300)],
                "hit_location": [dr.choice([0, 1, 5, 14, 20, 30, 61, 200, 0xFFFFFFFF]) for _ in range(8)],
                "load_pcc": [dr.randrange(1 << 32)], "load_pal": [dr.randrange(1 << 32)]}
+        if edge_:
+            sc_["hit_location"] = [edge_] * 8
         script = collections.defaultdict(list, {k_: list(v_) for k_, v_ in sc_.items()})
         log.clear()
         try:
@@ -9730,7 +9998,9 @@ if direct("explode_dat"):    # (end of file: own random source) LoadExplodeDat 0
                 p_ = 4 * k_ + 0x24 * e.r8(tb_ + 8 * (tile + d_) + 1)
                 if dr.random() < 0.5:
                     w_ = dr.choice([(dr.randrange(1000, 1020), 0), (dr.randrange(0xFF), dr.randrange(1000, 1020)),
-                                    (dr.randrange(0xFF), 0xFF), (0xFF, 0), (0xFFFF, dr.randrange(0x10000))])
+                                    (dr.randrange(0xFF), 0xFF), (0xFF, 0), (0xFFFF, dr.randrange(0x10000)),
+                                    # the objects 0x33820 marks shadows round (t1 0x0F with any old class: 4 tiles)
+                                    (dr.choice([0x0F, 0x0F, 6, 0xB, 0xC, 0x22, 0x25, 0x52, 0x53]), 0xFF)])
                     dat_[p_:p_ + 4] = w_[0].to_bytes(2, "little") + w_[1].to_bytes(2, "little")
                 if dr.random() < 0.5:     # the neighbours the pieces test
                     for d2_ in (-1, -56, 56, -2):

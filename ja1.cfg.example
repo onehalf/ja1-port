@@ -1,43 +1,205 @@
 # JA1 port play settings. The setup screen (setup.sh / setup.bat, or ja1-port --setup) writes ja1.cfg beside the
 # program; you can edit it by hand. An environment variable of the same option wins over the file.
-# The values below are the defaults.
+# The values below are the defaults: a plain start plays as 1.13b; every mod is off except Quick keys,
+# Help card and Item voice.
 
-# Grab the mouse as the original did in DOS; Ctrl+F10 frees the mouse. (off | on)
-capture_mouse = on
+# ---- tab SETUP ----
 
-# Pointer speed with Grab mouse on. (slow | original | fast)
-pointer_speed = original
-
-# Black bars at the sides. (off | on)
+# Fullscreen: ON: the whole screen; the picture keeps its shape. OFF: a window. (off | on)
 fullscreen = off
 
-# 2x  640 x 400, 3x  960 x 600, 4x  1280 x 800, 5x  1600 x 1000 (2 | 3 | 4 | 5)
+# Window: From 640 x 400 (2x) up to 1600 x 1000 (5x). (2 | 3 | 4 | 5)
 window_size = 4
 
-# Soft edges, not square pixels. (off | on)
+# Soft pixels: Soft edges, not square pixels. (off | on)
 soft_pixels = off
 
-# Dark lines, as an old monitor. (off | on)
+# Scanlines: Dark lines on the 320 x 200 screens, as an old monitor. (off | on)
 scanlines = off
 
-# Off: no music at all. (off | on)
+# Grab mouse: The window holds the mouse. Ctrl+F10 frees it. (off | on)
+capture_mouse = on
+
+# Speed: Pointer speed. Same = as in DOS. (slow | original | fast)
+pointer_speed = original
+
+# Music: ON: the music starts on. OFF: it starts off (the Control Panel switches it). (off | on)
 music = on
 
-# No sound while another window has the focus. (off | on)
+# Mute away: No sound while another window has the focus. (off | on)
 mute_when_away = on
 
-# Always show the text of speech. (off | on)
+# Subtitles: Always show the text of speech. (off | on)
 subtitles = off
 
-# Sir-tech logo, title and credits at the start. (off | on)
+# Title films: Logo, title and credits at the start. (off | on)
 title_films = on
 
-# The island film at a new game only. (off | on)
+# Intro film: The island film at a new game. (off | on)
 intro = on
 
-# Off: the game as Sir-tech made it (1.13b, its bugs too). 1.15m: the bug fixes of the unofficial 1.15m fan
-# patch by DarzaR, written as port code. All: 1.15m + the port's own fixes. (off | 1.15m | all)
+# ---- tab CONTROLS ----
+
+# Quick keys: ON: I closes the inventory, Escape or M the Map Screen; the wheel and the face middle click work. OFF: only the 1.13b keys. (off | on)
+qol_keys = on
+
+# Face: Middle click on a merc face. SELECT: selects the merc and centers the view. CENTER: centers the view only. (select | center)
+middle_click = select
+
+# Arrow keys: Assignment screen: with a merc selected, arrows pick the merc and scroll the inventory pool. (off | on)
+arrows = off
+
+# Turn warning: In a fight, D or DONE with a merc that has AP for a step or a shot shows how many can act. A second D ends the turn. (off | on)
+turn_warn = off
+
+# Rsv AP: KEEP: counts a merc only when his AP above the reserve pays a step or a shot. USE: counts his whole AP. (keep | spend)
+turn_warn_reserve = keep
+
+# Hand: The pick-up hand over an item in walk mode. NOW: as 1.13b. WAIT: half a second later. OFF: never. Ctrl still gives it. (1.13b | slow | off)
+item_hand = 1.13b
+
+# Quiet pickup: No voice and no box at a pick-up. (off | on)
+quiet_pickup = off
+
+# ---- tab VIEW ----
+
+# UI revamp: Experimental. ON: in a big window the tactical screen shows a much bigger map; the strip and the merc faces stay at the edges. OFF: the 1.13b screen. (off | on)
+ui_revamp = off
+
+# Scale: Auto: the biggest scale with 540 game pixels of height (else 360). 2x..8x: that scale, or the biggest smaller one that fits. (auto | 2 | 3 | 4 | 5 | 6 | 7 | 8)
+ui_scale = auto
+
+# Sector intel: ON: the guard screen shows how many enemies hold a sector next to yours (none, few, some, many). OFF: unknown. (off | on)
+sector_intel = off
+
+# Edge scroll: ON: the mouse at the window edge moves the map, as in 1.13b. OFF: the window edge does not move the map. (off | on)
+edge_scroll = on
+
+# Middle: Hold the middle button on the map. DRAG: the map follows the mouse. AUTO: the map moves toward the mouse, faster when it is far. (drag | autoscroll)
+middle_button = drag
+
+# Pan: STEP: the map jumps one tile per step, as in 1.13b. SMOOTH: the map glides to each step (the game still moves in tile steps). (tile | smooth)
+view_scroll = tile
+
+# Minimap: ON: the minimap of the sector shows at the top right of the big view. The MAP tab switches it. (off | on)
+mini_map = off
+
+# Action bar: ON: the action bar shows above the merc faces of the big view. The ACT tab switches it. (off | on)
+act_bar = off
+
+# Menu bar: ON: the top strip shows DONE, INV and MENU; MENU opens MAP, TRAV, OPT, HELP, MODS and ABORT. OFF: six buttons, as 1.13b. (off | on)
+menu_bar = off
+
+# Enemy row: A bust per enemy seen in this sector, at the top of the view (in the top strip with Menu bar on). (off | on)
+enemy_row = off
+
+# Last seen: ON: a gray bust on the map where an enemy was last seen. OFF: no busts on the map. (off | on)
+enemy_marks = off
+
+# Face marks: ON: marks on each merc face. Red eye = an enemy sees him now, amber = seen before, gray = only heard. Also bleeding, swim, alone and lock marks. (off | on)
+spotted_eye = off
+
+# Place: FACE: in the corners of the face. ROW: in a row beside the face. CARD: as words on the held stat card. (a | b | c)
+marks_place = a
+
+# Show marks: ON: the marks show. OFF: they hide. Shift+B switches it in the sector. (off | on)
+marks_shown = on
+
+# Unseen enemy: ON: an enemy you do not see also gives the eye or ear mark. OFF: only an enemy you see gives them. (off | on)
+hidden_spotter = on
+
+# Hit chance: ON: the chance to hit shows under the aim cursor. OFF: no number, as 1.13b. (off | on)
+aim_chance = off
+
+# Item ping: ON: key R puts a ring on every item your mercs saw. OFF: key R does nothing. (off | on)
+item_ping = off
+
+# Event log: ON: key J shows a window with the turns, shots, hits, kills and speech of the sector. OFF: no window. (off | on)
+event_log = off
+
+# Log window: ON: the log window shows in the sector. Key J switches it. (off | on)
+log_window = off
+
+# Noises: Where a merc's 'hears a noise' line goes: the 1.13b box, a short line on the view for 3 s, or the event log only. (1.13b | view | log)
+noise_msgs = 1.13b
+
+# ---- tab INFO ----
+
+# Help card: Key H: keys, mouse and mods on one card. (off | on)
+help_card = on
+
+# A.I.M. grid: A.I.M. opens on a grid of all mercs (24 faces a page), with sort and filter. (off | on)
+aim_browser = off
+
+# Stat costs: ON: the stat card shows what wounds and low breath cost. OFF: as 1.13b. (off | on)
+stat_tips = off
+
+# Stat bars: ON: a click on the inventory stats shows bars toward the next point. OFF: as 1.13b. (off | on)
+stat_progress = off
+
+# Item stats: ON: a band of stat rows on the item box (damage, range, AP, noise and more). OFF: as 1.13b. (off | on)
+item_stats = off
+
+# Short text: ON: one line of text on the item box. OFF: the full 1.13b text. (off | on)
+short_text = off
+
+# Item voice: On: the item box says the item name. Off: the item box is silent. (off | on)
+item_voice = on
+
+# Task chance: The success chance on the disarm and merge questions. An explosives merge shows the range of the new condition. (off | on)
+action_chance = off
+
+# ---- tab RULES ----
+
+# Fixes: Bug fixes. 1.15m = the 1.15m fan patch (DarzaR). All = 1.15m + port fixes. (off | 1.15m | all)
 fixes = off
 
-# A.I.M. shows all mercs on one page, with sort and filter (a mod, not in the original). (off | on)
-aim_browser = off
+# Old bandages: Bandages cost AP and aim again, as 1.13b. (1.15m HEALTHY) (off | on)
+healthy = off
+
+# OverEnth fix: Fixes 1.13b: an OverEnth merc stays locked only while his gun can fire and he sees his target; Nervous counts only mercs who can act. (off | on)
+fixed_perks = off
+
+# Enemy armor: Start enemies roll the armor that their level allows. Harder. (1.15m GEAR) (off | on)
+gear = off
+
+# Map armor: Start enemies wear the map's armor, no dice. (1.15m INV) (off | on)
+inv = off
+
+# Steady aim: Aim on moving targets does not jump; a shot at a target the shooter does not see gets -23. (1.15m AIM) (off | on)
+aim = off
+
+# Quiet hits: A hit makes no noise: fewer interrupts. (1.15m IMPACT) (off | on)
+impact = off
+
+# Gas mask: A gas mask cuts mustard gas damage by its condition, and wears out. (1.15m AIR) (off | on)
+air = off
+
+# Rating 100+: The overall rating can go above 100%. (1.15) (off | on)
+rating = off
+
+# Cover: A crouched soldier on or next to brush or a tree on the sight line is seen 15% less far (40% with camo). (off | on)
+cover = off
+
+# ---- tab CAMPAIGN ----
+
+# New Game+: A 4th, harder level GO AHEAD at a new game. (1.15m, DarzaR) (off | on)
+goahead = off
+
+# New traits: 21 mercs get a new trait. Old traits get new names. Rules: NEW_TRAITS.md. (off | on)
+merc_perks = off
+
+# Joke traits: Multicolor traits. Now: Reuban's Murderer gets its strong numbers, Needle gets Evil Eye, Smoke gets Prankster. Not for a fair game. (off | on)
+joke_traits = off
+
+# Traits: Show = always, Find = after the trait acts, Hide = never. (show | discover | off)
+perk_display = show
+
+# DG mercs: 9 Deadly Games mercs at A.I.M. Needs Deadly Games (the setup converts it). (off | on)
+dg_mercs = off
+
+# DG voices: Mercs sometimes say their Deadly Games line. Needs Deadly Games (the setup converts it). (off | on)
+dg_voices = off
+
+# DG faces: 8 mercs get their Deadly Games faces. Needs Deadly Games (the setup converts it). (off | on)
+dg_faces = off

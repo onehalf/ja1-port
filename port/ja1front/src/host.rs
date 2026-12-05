@@ -890,6 +890,7 @@ pub fn setup_sector(w: &mut World, host: &mut EnterHost, tile: i32, facing: i32)
     // SAFETY: as in enter_sector.
     unsafe { ja1_setup_sector(&mut cw, &h, tile, facing) };
     cw.store(w);
+    crate::events::entered();
 }
 
 /// Runs the library's `ja1_enter_sector` on `w` with this host (host_ops = 0).
@@ -899,6 +900,7 @@ pub fn enter_sector(w: &mut World, host: &mut EnterHost, entry_tile: i32) {
     // SAFETY: every pointer in `cw` points into a buffer of `w` at its full port_api.md size; `w` is borrowed
     // mutably for the whole call, and the host callbacks do not touch it.
     unsafe { ja1_enter_sector(&mut cw, &h, entry_tile) };
+    crate::events::entered();
     cw.store(w);
 }
 

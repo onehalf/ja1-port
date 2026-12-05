@@ -1,6 +1,6 @@
 //! Soldiers (tactical_map.md "Soldiers"): SH.DAT bank and the 12-step draw of one soldier record.
 use crate::iso::Iso;
-use crate::render::{HEIGHT, PITCH};
+use crate::render::{height, pitch};
 use std::io;
 
 pub const SH_COUNT: usize = 1456;
@@ -150,16 +150,23 @@ pub fn draw_soldier(
     let ktab = if k >= 0 { env.remap.get(k as usize) } else { None };
     // SPEC GAP: a shade table number outside 0..33 leaves darkened pixels unchanged.
     let stab = env.remap.get(env.shade as usize);
+    // Body Slam Part A (Insert #14664, mod merc_perks): It's fist blow uses the knife frames; the blade pixels are
+    // not drawn, so the arm ends in a fist.
+    let blade = if (0x72..=0x76).contains(&frame) && ja1logic::perks::fist_hand(slot as usize, rec[0x179], rec[0], false) {
+        env.bank.bank.get(src..src + (w as usize * h as usize)).map(blade_mask)
+    } else {
+        None
+    };
     for row in 0..h as i64 {
         for col in 0..w as i64 {
             // SPEC GAP: a bitmap running past the end of SH.DAT: the missing pixels are not drawn.
             // The tables do the original RemapBlit 0x52425's job: skip 0, map key through tblB, else tblA.
             let Some(&v) = env.bank.bank.get(src + (row * w as i64 + col) as usize) else { continue };
-            if v == 0x18 {
+            if v == 0x18 || blade.as_ref().is_some_and(|m| m[(row * w as i64 + col) as usize]) {
                 continue;
             }
-            let off = (yi as i64 + row) * PITCH as i64 + xi as i64 + col;
-            if off < 0 || off >= (PITCH * HEIGHT) as i64 {
+            let off = (yi as i64 + row) * pitch() as i64 + xi as i64 + col;
+            if off < 0 || off >= (pitch() * height()) as i64 {
                 continue;
             }
             let d = buf[off as usize];
@@ -175,9 +182,67 @@ pub fn draw_soldier(
     Some((xi, yi, w as i32))
 }
 
+/// The blade of a knife frame (32 x 28 bitmap `bm`): every 8-connected group of two or more pixels with the blade
+/// colours 0xE3 (hilt), 0xE4, 0xE6, 0xE7, 0xE8 that holds a 0xE6..0xE8 pixel. A lone pixel of these colours is a body
+/// pixel (SH.DAT facing 1 frame 0x73 has a 0xE4 on the leg) and stays.
+pub fn blade_mask(bm: &[u8]) -> Vec<bool> {
+    let (w, h) = (32i32, 28i32);
+    let is = |x: i32, y: i32| (0..w).contains(&x) && (0..h).contains(&y)
+        && matches!(bm.get((y * w + x) as usize), Some(0xE3 | 0xE4 | 0xE6..=0xE8));
+    let mut mask = vec![false; (w * h) as usize];
+    let mut seen = vec![false; (w * h) as usize];
+    for start in 0..w * h {
+        let (sx, sy) = (start % w, start / w);
+        if seen[start as usize] || !is(sx, sy) {
+            continue;
+        }
+        let (mut group, mut todo) = (Vec::new(), vec![(sx, sy)]);
+        seen[start as usize] = true;
+        while let Some((x, y)) = todo.pop() {
+            group.push((x, y));
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if is(nx, ny) && !seen[(ny * w + nx) as usize] {
+                        seen[(ny * w + nx) as usize] = true;
+                        todo.push((nx, ny));
+                    }
+                }
+            }
+        }
+        if group.len() >= 2 && group.iter().any(|&(x, y)| matches!(bm[(y * w + x) as usize], 0xE6..=0xE8)) {
+            for (x, y) in group {
+                mask[(y * w + x) as usize] = true;
+            }
+        }
+    }
+    mask
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::{HEIGHT, PITCH};
+
+    #[test]
+    fn blade_mask_takes_the_blade_and_keeps_lone_pixels() {
+        // Facing 0 frame 0x74 blade (SH.DAT): e8 / e7 / e4 e6 e4 at (20,13)..(21,15); a lone e4 and a lone e0 elsewhere.
+        let mut bm = vec![0x18u8; 32 * 28];
+        for (x, y, v) in [(20, 13, 0xE8), (20, 14, 0xE7), (19, 15, 0xE4), (20, 15, 0xE6), (21, 15, 0xE4), (16, 18, 0xE4),
+                          (13, 11, 0xE0), (5, 5, 0xE3), (5, 6, 0xE4)] {
+            bm[y * 32 + x] = v;
+        }
+        let m = blade_mask(&bm);
+        let on: Vec<(usize, usize)> = (0..32 * 28).filter(|&i| m[i]).map(|i| (i % 32, i / 32)).collect();
+        assert_eq!(on, vec![(20, 13), (20, 14), (19, 15), (20, 15), (21, 15)]);
+        // a V (e8 at the top left, e4 below it and at the top right): the group joins through an upward step too
+        let mut v = vec![0x18u8; 32 * 28];
+        for (x, y, c) in [(10, 10, 0xE8), (11, 11, 0xE4), (12, 10, 0xE4)] {
+            v[y * 32 + x] = c;
+        }
+        let m = blade_mask(&v);
+        assert_eq!((0..32 * 28).filter(|&i| m[i]).map(|i| (i % 32, i / 32)).collect::<Vec<_>>(), vec![(10, 10), (12, 10), (11, 11)]);
+    }
 
     #[test]
     fn draws_small_frame_and_writes_anchor() {

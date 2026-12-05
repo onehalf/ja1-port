@@ -263,7 +263,7 @@ typedef struct Ja1World {
     uint8_t *stat_progress;      /* 8 x 0x12 bytes, one row per team slot */
     const uint8_t *greed;        /* 256 bytes, one per profile number */
     /* morning stat changes (strategic.md Morning stat changes) */
-    uint8_t *stat_changed;       /* 640 bytes: profile number x 10 + stat (0 = the pay) */
+    uint8_t *stat_changed;       /* 640 bytes: profile number x 10 + stat (0 = the pay); 770 with the mod dg_mercs */
     /* back on duty (strategic.md Back on duty) */
     uint8_t duty7_merc;          /* the soldier record whose duty 7 ends this morning, 0x40 = none */
     /* day start (strategic.md Day start) */
@@ -475,7 +475,7 @@ match the original exactly (a test compares the whole call list).
 | 121 | use_cost | slot, tile (spot), tile (target), byte g (byte 6 of the target tile), byte kind | AP of walking to the spot and the use (low byte). Library op (combat.md Use cost, exact steps) |
 | 122 | throw_follow | slot | none (soldier_update.md Throw follow-up) |
 | 123 | turn_banner | (none) | none (library op: Turn start, turns.md) |
-| 124 | nearest_merc | slot | int (a distance) |
+| 124 | nearest_merc | slot, edx (EDX at the call: byte +0x19E after ActiveFrame step 1, else 0x63) | int (a distance; ja1logic::ai::nearest_merc, the front-end answers it) |
 | 125 | message | int text (1 = "Can't move there!", 2 "No one there", 3 "Can't get there!", 4 "Can't bury mine there!", 5 "drink", 6 "Home sector LOST!", 7 "Better put that down first!", 8 "Can only drink from one item at a time!", 9 "Can only use one camouflage kit at a time!", 10 "Vest is not empty!", 11 "Can't traverse here!", 12 "Can't traverse during an interrupt!", 13 "Crowbar breaks!", 14 "Mine buried", 15 "No enemies visible!", 16 "Recipient too far!", 17 "Recipient not healthy enough!", 18 "Recipient doesn't have enough Action Points!") | none |
 | 126 | move_sound | byte slot, int 1 (turns.md, Spend AP: int 0) | none (despite the name: no sound; the front-end redraws team slot `slot` of the merc panel, sound.md) |
 | 127 | make_noise | byte slot, tile, byte ground class, int loudness, byte kind (3 in water, else 1) | library op: Make noise (ai.md); none (the soldiers that hear the noise react) |

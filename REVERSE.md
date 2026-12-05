@@ -1399,6 +1399,11 @@ Decided, no action: git history keeps the old screenshots (user doesn't care); m
 
 ### Port
 
+- Popup pointer rule (Insert #15179, 2026-11-30): every modal screen, list or box in the window prints
+  `popup pointer NAME 0|1` when it is up (`popup_pointer` in port/ja1front/src/main.rs) and gets a row in the smoke
+  `window_popup_pointer` (validate/smoke_play.py) in the same commit. The row opens it with the mouse over the tactical
+  map, where the system pointer is off, and asserts that the pointer shows while it is up.
+
 ### Documentation
 
 - [ ] docs/architecture_exe.md (module map, call graph, per-turn flow)

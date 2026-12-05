@@ -50,7 +50,7 @@ pub struct EodHost {
     pub last: Option<(Vec<u8>, [u8; 768])>,
     common: Option<Arc<Common>>,
     /// With a sink: the times of the first and the last op 207 frame (JA1_SPEED_LOG=1 prints the span).
-    span: Option<(std::time::Instant, std::time::Instant)>,
+    span: Option<(crate::dostime::Instant, crate::dostime::Instant)>,
     /// The last op 57 picture (S with the text) for JA1_EOD_MSG_PNG.
     pub msg_last: Option<Vec<u8>>,
 }
@@ -173,7 +173,7 @@ impl EodHost {
         let main = std::path::Path::new(&self.exe)
             .parent()
             .map(|p| p.join("DAT").join("MAIN.DAT"))
-            .and_then(|f| std::fs::read(f).ok());
+            .and_then(|f| crate::datacache::read(f).ok());
         let member = main.and_then(|m| panel::archive_member(&m, "SUNSET.PCX").ok());
         let (p, w) = sunset(member.as_deref());
         self.p = p;
@@ -221,7 +221,7 @@ impl EodHost {
                 self.frames += 1;
                 self.show(true);
                 if self.sink.is_some() {
-                    let now = std::time::Instant::now();
+                    let now = crate::dostime::Instant::now();
                     self.span = Some((self.span.map_or(now, |(a, _)| a), now));
                 }
             }

@@ -7,7 +7,6 @@ use super::search::{px, py, s16, step, world_dist};
 use super::{op, run, Ai, Ja1Host, Ja1World, NONE, NO_SLOT, SLOTS, TILES};
 
 const NONE_I: i32 = NONE as i32;
-const ITEM_TYPES: usize = 136;
 const GROUND: usize = 200;
 const SECTOR_ROWS: usize = 60;
 const SECTOR_ROW: usize = 0xB1;
@@ -95,8 +94,17 @@ impl Ai {
     /// StepApCost 0x39B30 into tile t. #70 F68 (1.15m 0x39B83 -> cave 0x38427 / tail 0x8AFCD): the code 25300 on a
     /// water tile (IsWaterTile of t0, t1: a broken bridge piece) costs +13, not +2.
     pub(super) fn step_cost(&self, t: i32, sneak: u8, b177: u8, alt: u8) -> i32 {
+        self.step_cost_of(self.s, t, sneak, b177, alt)
+    }
+    /// StepApCost of soldier `k` into tile t (k picks the mod merc_perks Native cut: a native guide pays less on rough
+    /// ground, perks::native_extra; the wall 100 and the F68 water price stay).
+    pub(super) fn step_cost_of(&self, k: usize, t: i32, sneak: u8, b177: u8, alt: u8) -> i32 {
         let code = self.u_move_code(t);
-        let c = crate::step_ap(code, sneak, b177, alt);
+        let mut c = crate::step_ap(code, sneak, b177, alt);
+        if code != crate::WALL && self.native_guide_of(k) {
+            let x = crate::step_extra(code);
+            c = (c - x + crate::perks::native_extra(x)) as i8 as i32;
+        }
         if code == 25300 && crate::fanfix::on(68) && water_tile(self.tb(t, 0), self.tb(t, 1)) {
             (c + 11) as i8 as i32
         } else {
@@ -188,6 +196,20 @@ impl Ai {
     fn u_step_ap(&self, t: i32) -> u8 {
         self.step_cost(t, self.rd8(0x1A8), self.rd8(0x177), self.rd8(0x196)) as u8
     }
+    /// Mod merc_perks (Insert #14316 slice 4, part 2): Raffi with a knife in hand (perks::knife_surgeon)?
+    fn knife_walker(&self) -> bool {
+        crate::perks::knife_surgeon(self.s, self.rd8(0x179), self.rd8(super::f::ITEMS))
+    }
+    /// Step AP of tile t as the walker pays it: retail = u_step_ap; Raffi's knife walk pays x 3 / 4 on the walk total
+    /// (perks::knife_step_ap; `commit` = the step is paid now).
+    fn u_step_ap_paid(&self, t: i32, commit: bool) -> u8 {
+        let a = self.u_step_ap(t);
+        if self.knife_walker() {
+            crate::perks::knife_step_ap(self.s, a as i32, commit) as u8
+        } else {
+            a
+        }
+    }
     /// Low-AP stop; `with_16b`: stop_timer only if +0x16B != 0.
     fn u_low_ap_stop(&self, with_16b: bool) {
         // SPEC GAP: ap_warned has 8 entries; for a slot of 8 and up the write is skipped.
@@ -230,10 +252,19 @@ impl Ai {
             self.call(op::SET_ANIM, &[self.slot(), code, 0, 0]);
         }
     }
+    /// #70 F75 (row 94): 1.15m ArmorBonus? 0x5383C on this soldier, run after a soak (tail 0x8AEAB) and after blast
+    /// wear (tail 0x8AEB8), so damaged goggles or an extended ear lose their bonus at once.
+    pub(crate) fn armour_bonus_115m(&self) {
+        let (view, bonus) = crate::sector::armour_bonus_115m(self.rd8(0x192), self.rd8(0x24), self.rd8(0x26),
+                                                             self.rd8(0x30), self.rd8(0x32));
+        self.wr8(0x19E, view);
+        // Mod merc_perks (Insert #15515 part 11): Ears' Big Ears adds +3 / +5 / +7 by rank on top.
+        self.wr8(0x1D0, bonus.wrapping_add(crate::perks::big_ears(self.rd8(0x179), self.rd8(0x192))));
+    }
     fn u_soak_items(&self) {
         for k in 0..12 {
             let ty = self.rd8(12 * k);
-            if ty == 0 || buf8(unsafe { (*self.w).item_types }, ITEM_TYPES * 12, 12 * ty as usize + 8) == 0 {
+            if ty == 0 || buf8(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), 12 * ty as usize + 8) == 0 {
                 continue;
             }
             let r = self.random(100);
@@ -405,14 +436,14 @@ impl Ai {
         if self.random(n) != 0 {
             return;
         }
-        if self.u_cur() >= 0x3C || self.rd8(0x179) >= 0x3C {
+        if self.u_cur() >= 0x3C || !crate::is_aim_merc(self.rd8(0x179) as i32) {
             if self.random(5) != 1 {
                 return;
             }
         }
         // 12.
         self.call(op::SET_ANIM, &[slot, 0x3D, 0, 1]);
-        if self.rd8(0x179) < 0x40 {
+        if crate::has_profile(self.rd8(0x179) as i32) {
             self.call(op::FOCUS, &[slot, 1]);
             self.call(op::CRY, &[self.rd8(0x179) as i32, -1, 0, 1, 1]);
             self.call(op::VOICE, &[0x2B11, 0x32, 1]);
@@ -671,6 +702,15 @@ impl Ai {
         if (self.s < 8 && self.rd8(0x19C) == 3) || (self.s >= 8 && self.rd8(0x1D3) == 5) {
             q = (q - 10) & 0xFF;
         }
+        // Mod merc_perks (Insert #14316 slice 4): Raffi with a knife in hand steps quieter (+5, at most 255).
+        if self.knife_walker() {
+            let r = crate::perks::rank_of(self.rd8(0x179), self.rd8(0x192));
+            q = (q + crate::perks::by_rank(&crate::perks::KNIFE_QUIET_RANK, r)).min(0xFF);
+        }
+        // Mod merc_perks (#76 Insert #14826): Wolf or Lynx alone steps quieter (+5, at most 255).
+        if self.lone_quiet() {
+            q = (q + crate::perks::LONE_QUIET).min(0xFF);
+        }
         let loud;
         if self.rd8(0x1A8) == 0 {
             // 5. Walking.
@@ -725,9 +765,18 @@ impl Ai {
     pub(super) fn throw_follow(&self) {
         let slot = self.slot();
         // 1.
-        let t = self.s16_at(0xDC);
+        let mut t = self.s16_at(0xDC);
         if t == NONE_I || self.item_kind(self.rd8(0x00)) != 0x95 {
             return;
+        }
+        // Mod joke_traits, Smoke's Prankster (Insert #15515 part 5): today's marked merc's first thrown explosive
+        // (blast kind > 1, Start attack step 7) aims PRANK_SHORT squares short, toward him.
+        if self.s < 8 && self.s8(0x1C9) > 1 {
+            let p = crate::perks::prank_throw(self.rd8(0x179), self.s16_at(0x114), t);
+            if p != t {
+                t = p;
+                self.wr16(0xDC, t as u16);
+            }
         }
         // 2.
         self.throw_aim(t);
@@ -781,6 +830,10 @@ impl Ai {
         reach -= self.cdiv((100 - self.s8(0x18A)) * reach, 200);
         if reach < 0 {
             reach = 0;
+        }
+        // Mod merc_perks (Insert #14316 slice 8): Wink's Pitcher throws 2 tiles farther (as ThrowChance step 3).
+        if crate::perks::pitcher(self.s, self.rd8(0x179)) {
+            reach += crate::perks::pitch_reach(crate::perks::rank_of(self.rd8(0x179), self.rd8(0x192)));
         }
         // 8.
         if reach < d {
@@ -940,6 +993,7 @@ impl Ai {
         }
         // 2.
         set_walk(0);
+        let knife = self.knife_walker();
         let mut c: i32 = 0;
         let mut up: i32 = 0;
         // 3. Find path runs as the library procedure (or the host's op 41 when host_ops claims it).
@@ -958,7 +1012,8 @@ impl Ai {
                 c = c.wrapping_add(self.step_cost(t, sneak, b177, alt));
                 // 3.2
                 if k == 0 {
-                    set_walk(c);
+                    // Mod merc_perks: Raffi's knife walk pays the first step x 3 / 4 up (credit 0).
+                    set_walk(if knife { crate::perks::knife_walk_total(c) } else { c });
                     if m && self.tb(t, 0) < 0x9A {
                         let st = self.rd16(0x114);
                         put_mark(0, st);
@@ -1000,12 +1055,17 @@ impl Ai {
                 unsafe { (*w).path_preview = self.slot() + 1 };
             }
         }
-        // 6.
+        // 6. Mod merc_perks: Raffi's knife walk costs the step total x 3 / 4, rounded up.
+        if knife {
+            c = crate::perks::knife_walk_total(c);
+        }
         c.wrapping_add(up)
     }
     /// Walk to (op 29).
     pub(super) fn walk_to(&self, tile: i32) {
         let slot = self.slot();
+        // Mod merc_perks: a walk order starts Raffi's knife walk credit at 0 (perks::knife_step_ap).
+        crate::perks::knife_walk_reset(self.s);
         // 1.
         self.wr16(0x12A, tile as u16);
         self.wr16(0x120, tile as u16);
@@ -1031,6 +1091,16 @@ impl Ai {
         }
         self.move_go(t, marker, sneak, b177, alt, squad, None)
     }
+    /// MoveMercTo step 2 (ai::relentless_lock, shared with the #79 mark): a relentless merc is not done with the
+    /// target (DAY quote 8).
+    pub(super) fn relentless_locked(&self) -> bool {
+        let rec: Vec<u8> = (0..0x200).map(|o| self.rd8(o)).collect();
+        if crate::perks::lock_rule_mod() {
+            crate::ai::perk_sight_refresh(self.w, self.h); // Insert #15215: own sight, checked now
+        }
+        crate::ai::relentless_lock_now(&rec, self.slot() as usize, |t| self.tb(t, 5), |o| self.u_s8_of(o, 0x183),
+                                       |o| s16(self.rd16_of(o, 0x114) as i32), |a, b| self.call(op::TILE_DIST, &[a, b]) as i32)
+    }
     /// Step 1 of the move order (the gates): true = the order goes on. `ops` = false: no host op (the messages of a
     /// refused order do not show; ja1_move_gate).
     pub(super) fn move_gates(&self, t: i32, ops: bool) -> bool {
@@ -1044,25 +1114,11 @@ impl Ai {
         {
             return false;
         }
-        let d = self.s16_at(0xD0);
-        if self.rd8(0x19C) == 3 && self.s8(0x1D5) > 0 && d != NONE_I {
-            let o = (self.tb(d, 5) & 0x7F) as usize;
-            let ty = self.rd8(0x00);
-            // SPEC GAP: the hand gun state, +0x00 and +0x01 are read on the soldier's own record (as in Move to the
-            // patrol tile).
-            if o < 0x30 && self.u_s8_of(o, 0x183) > 0 && (1..=0x10).contains(&ty) && self.rd8(0x01) != 0 {
-                let me = self.s16_at(0x114);
-                if ty < 0xF
-                    || ((self.call(op::TILE_DIST, &[me, d]) as i32) == 1
-                        && column(self.s16_at(0x114)) == column(d)
-                        && row(self.s16_at(0x114)) == row(d))
-                {
-                    if ops {
-                        self.call(op::MERC_MESSAGE, &[slot, 8, 0x40, 0, 1]);
-                    }
-                    return false;
-                }
+        if self.relentless_locked() {
+            if ops {
+                self.call(op::MERC_MESSAGE, &[slot, 8, 0x40, 0, 1]);
             }
+            return false;
         }
         if self.tile_standable(t) <= 0 && self.s8(0xBA) != 2 {
             if ops && self.s16_at(0x114) != t && t != NONE_I {
@@ -1326,22 +1382,9 @@ impl Ai {
         }
         // 2. Not done with the target: a relentless merc (+0x19C 3) refuses while its target +0xD0 lives
         //    (DAY quote 8 "I'm not done yet!", docs/spec/personality.md).
-        let d = self.s16_at(0xD0);
-        if self.rd8(0x19C) == 3 && self.s8(0x1D5) > 0 && d != NONE_I {
-            let o = (self.tb(d, 5) & 0x7F) as usize;
-            let ty = self.rd8(0x00);
-            // SPEC GAP: the hand gun state, +0x00 and +0x01 are read on the soldier's own record.
-            if o < 0x30 && self.u_s8_of(o, 0x183) > 0 && (1..=0x10).contains(&ty) && self.rd8(0x01) != 0 {
-                let me = self.s16_at(0x114);
-                if ty < 0xF
-                    || ((self.call(op::TILE_DIST, &[me, d]) as i32) == 1
-                        && column(self.s16_at(0x114)) == column(d)
-                        && row(self.s16_at(0x114)) == row(d))
-                {
-                    self.call(op::MERC_MESSAGE, &[slot, 8, 0x40, 0, 1]);
-                    return 0;
-                }
-            }
+        if self.relentless_locked() {
+            self.call(op::MERC_MESSAGE, &[slot, 8, 0x40, 0, 1]);
+            return 0;
         }
         // 3.
         if self.tile_standable(t) <= 0 && self.s8(0xBA) != 2 {
@@ -1466,7 +1509,7 @@ impl Ai {
             self.wr8(0x196, 0);
         }
         // 3.
-        let ap = if nt != me { self.u_step_ap(nt) } else { 0 };
+        let ap = if nt != me { self.u_step_ap_paid(nt, false) } else { 0 };
         let mut have = self.rd8(0x1A5);
         if self.s < 8 && self.u_ap_warned() == 0 && self.rd8(0x16B) == 1 {
             have = have.wrapping_sub(self.rd8(0xEF));
@@ -1521,7 +1564,9 @@ impl Ai {
         }
         // 7. Forgetful merc (+0x19C 2): forgets where it was going.
         let lim = if self.w_combat() { 5 } else { 15 };
-        if self.rd8(0x19C) == 2 && self.s < 8 && self.rd8(0x1AF) > lim && self.random(15) == 0 {
+        // Mod merc_perks, Concussed (Insert #14780): a concussed merc runs the rule too (forget_roll; mod off = retail).
+        let roll = crate::perks::forget_roll(self.rd8(0x19C), self.rd8(0x179), unsafe { (*self.w).day });
+        if roll.is_some() && self.s < 8 && self.rd8(0x1AF) > lim && self.random(roll.unwrap_or(15)) == 0 {
             unsafe {
                 (*self.w).quote_slot = self.s as u8;
                 (*self.w).quote_event = 0xD;
@@ -1651,7 +1696,11 @@ impl Ai {
             }
         }
         // C. Every case.
-        // 1.
+        // 1. `edx` = EDX at the NearestMerc call of step 3 (0x1C09A; StandUp and the calls between keep it): this
+        //    step's MercView call leaves byte +0x19E (0x1C045 xor edx, 0x1C04B mov dl). SPEC GAP: on the other roads
+        //    EDX comes from the many calls of part A/B and is not traced; 0x63 there (no effect on the result).
+        //    Only the caller in slot 0 reads it (NearestMerc quirk, ai::nearest_merc).
+        let mut edx = 0x63;
         if self.s < 8 && self.rd8(0x9D) != 0 {
             self.call(op::GUARD_TURNED, &[slot]);
             self.enemies_see();
@@ -1659,7 +1708,8 @@ impl Ai {
             if self.u_turn_moves() {
                 self.u_turn_ends(false);
             }
-            self.call(op::REVEAL_VIEW, &[slot, self.rd8(0x1A1) as i32, self.rd8(0x19E) as i32, 0]);
+            edx = self.rd8(0x19E) as i32;
+            self.call(op::REVEAL_VIEW, &[slot, self.rd8(0x1A1) as i32, edx, 0]);
         }
         // 2.
         self.frame_checks();
@@ -1668,7 +1718,7 @@ impl Ai {
             self.stand_up();
             if self.rd8(0x19C) == 4
                 && unsafe { (*self.w).alone_warned } == 0
-                && (self.call(op::NEAREST_MERC, &[slot]) as i32) > 5
+                && (self.call(op::NEAREST_MERC, &[slot, edx]) as i32) > 5
             {
                 self.call(op::MERC_MESSAGE, &[slot, 4, 0x40, 0, 1]);
                 unsafe { (*self.w).alone_warned = 1 };
@@ -1727,8 +1777,17 @@ impl Ai {
             // a.
             if self.rd16(0xF4) != self.rd16(0x114) {
                 let m = self.u_move_code(me);
-                let ap = self.u_step_ap(me) as i32;
-                self.call(op::SPEND_AP, &[slot, ap, step_energy(m)]);
+                let ap = self.u_step_ap_paid(me, true) as i32;
+                // Mod merc_perks Native (Insert #14868): a guide's step onto rough ground tires x 3 / 4.
+                let tire = if self.native_guide_of(self.s) {
+                    crate::perks::native_tire(crate::step_extra(m), step_energy(m))
+                } else {
+                    step_energy(m)
+                };
+                self.call(op::SPEND_AP, &[slot, ap, tire]);
+                if self.s < 8 {
+                    crate::perks::dug_step(self.s);
+                }
             }
             // b.
             self.wr16(0xF4, self.rd16(0x114));
@@ -1742,7 +1801,9 @@ impl Ai {
                 if self.s < 0x28 || k == 0x70 {
                     self.call(op::TRIGGER_ITEM, &[slot, me, g as i32, 0]);
                 } else if k == 0x11 && self.u_ground(g, 2) as i8 >= 10 {
-                    self.call(op::EXPLODE, &[slot, me, 2, 1]);
+                    // #70 row 54 (extra X09 Go Ahead), 1.15m 0x1BC27 -> cave 0x71580: impact 1 + 0x10.
+                    let hit = if crate::fanfix::go_ahead() { 0x11 } else { 1 };
+                    self.call(op::EXPLODE, &[slot, me, 2, hit]);
                     self.call(op::TAKE_GROUND_ITEM, &[me, 0]);
                 }
             }
@@ -1809,20 +1870,15 @@ impl Ai {
         // 9.
         if self.s < 8 && self.in_water() && self.rd8(0x1B2) >= 0x9A {
             self.u_soak_items();
+            if crate::fanfix::on(75) {
+                self.armour_bonus_115m();
+            }
         }
         // 10.
         if self.rd16(0x114) == self.rd16(0x124) {
             self.walk_end(c0 as u8);
             if (!self.w_combat() || self.u_sel() as usize == self.s) && self.rd8(0x1A6) != 0 && self.rd8(0x1B0) == 0 {
-                let v = self.rd8(0x1A6);
-                let act = if v >= 0xFE {
-                    Some(0u8)
-                } else if self.rd8(0x00) == v {
-                    Some(v)
-                } else {
-                    None
-                };
-                match act {
+                match self.walk_end_act() {
                     Some(act) if !self.in_water() => {
                         let target = self.s16_at(0x134);
                         let mut warn = false;
@@ -1871,6 +1927,20 @@ impl Ai {
         }
         // 11.
         self.u_exhausted_fall();
+    }
+
+    /// Step 10 act at the walk end: the queued use +0x1A6 runs when it is 0xFE/0xFF (act 0) or the hand item. Insert
+    /// #14820: the hand item is `hand_item()`, so It's empty hand (mod merc_perks) counts as the Knife the click queued
+    /// (FIST_AS); retail and every other merc read the raw byte +0x00 as the original does.
+    fn walk_end_act(&self) -> Option<u8> {
+        let v = self.rd8(0x1A6);
+        if v >= 0xFE {
+            Some(0u8)
+        } else if self.hand_item() == v {
+            Some(v)
+        } else {
+            None
+        }
     }
 }
 
@@ -1967,7 +2037,7 @@ impl Ai {
         })
     }
     fn u_item_type_byte(&self, i: usize) -> u8 {
-        buf8(unsafe { (*self.w).item_types }, ITEM_TYPES * 12, i)
+        buf8(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), i)
     }
 
     pub(super) fn merc_view(&self, facing: u8, range: u8, think: u8) {
@@ -1983,6 +2053,7 @@ impl Ai {
                 steps[i] = self.dir_step(dirs[i] as i32);
             }
             let mut found = false;
+            let mut sensed: Vec<i32> = Vec::new();
             // 3.
             for r in (0..17).map(|i| i * 9) {
                 let mut budget: i32 = 99;
@@ -2018,6 +2089,26 @@ impl Ai {
                             }
                         } else {
                             self.wr8(0x177, 0);
+                        }
+                    }
+                    // Mod merc_perks, Sam's Old Hand Trap sense (Insert #15515 part 3, design #76 c15425): the tile next
+                    // to him (ray step 0), no working detector in hand: one roll per tile per look, chance wisdom / 2.
+                    if k == 0 && g < 200 {
+                        let det = self.rd8(0x000) == 0x4D && self.s8(0x002) >= 10;
+                        if let Some(c) = crate::perks::trap_sense_chance(self.rd8(0x179), self.rd8(0x18D), det) {
+                            if self.u_ground(g, 6) == 0xFF
+                                && self.u_item_type_byte(12 * self.u_ground(g, 0) as usize + 12) != 0
+                                && self.tb(t, 1) == 0
+                                && !sensed.contains(&t)
+                            {
+                                sensed.push(t);
+                                if self.random(100) < c {
+                                    self.call(op::MINE_FLAG, &[slot, t]);
+                                    if crate::perks::trap_sense_quote(unsafe { (*self.w).cur_sector }) {
+                                        self.call(op::QUOTE_EVENT, &[slot, 4, 0, t, 1]);
+                                    }
+                                }
+                            }
                         }
                     }
                     // d. SPEC GAP: a side byte of 6..98 or above 99 (no D(f) entry) is taken as 0.
@@ -2272,7 +2363,7 @@ pub(super) fn aim_dir(x1: i32, y1: i32, x2: i32, y2: i32) -> (u8, u16) {
 }
 
 /// Tile distance: max of the row and column differences (C division for the parts).
-pub(super) fn tile_dist(a: i32, b: i32) -> i32 {
+pub(crate) fn tile_dist(a: i32, b: i32) -> i32 {
     let dr = row(a).wrapping_sub(row(b)).wrapping_abs();
     let dc = column(a).wrapping_sub(column(b)).wrapping_abs();
     dr.max(dc)
@@ -2553,6 +2644,7 @@ fn loop_head(w: *mut Ja1World, h: *const Ja1Host) -> i32 {
             // Combat starts: time compression off first (TimeCompress(0) at 0x10986), then combat = 1.
             crate::ai::clock::time_compress(w, h, 0);
             unsafe { (*w).combat = 1 };
+            crate::perks::dug_arrive();
             a0.call(op::MOUSE_SAVE, &[]);
             if unsafe { (*w).merc_to_show } >= 8 {
                 let m = super::turns::first_merc(w, h) as u8;
@@ -2818,6 +2910,37 @@ mod tests {
 }
 
 #[cfg(test)]
+mod walk_end_tests {
+    use super::*;
+
+    /// walk_end_act of slot 0 (profile `p`, hand item `hand`, queued use 0x0F).
+    fn act(p: u8, hand: u8) -> Option<u8> {
+        let mut sol = vec![0u8; 48 * 0x200];
+        sol[0x179] = p;
+        sol[0x00] = hand;
+        sol[0x1A6] = 0x0F;
+        let mut tiles = vec![0u8; TILES * 8];
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        w.tiles = tiles.as_mut_ptr();
+        let h = Ja1Host { ctx: std::ptr::null_mut(), random: None, call: None, host_ops: !0 };
+        Ai::new(&mut *w, &h, 0).unwrap().walk_end_act()
+    }
+
+    /// Insert #14820: It's far fist click queues the Knife (0x0F); at the walk end the stab runs (act 0x0F) with
+    /// merc_perks on. Mod off, or another merc's empty hand: retail (no act, the task clears). A real Knife: act.
+    #[test]
+    fn fist_stab_runs_at_walk_end() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::perks::merc_perks_set(true);
+        let (it, other, knife) = (act(crate::perks::IT, 0), act(50, 0), act(50, 0x0F));
+        crate::perks::merc_perks_set(false);
+        let off = act(crate::perks::IT, 0);
+        assert_eq!((it, other, knife, off), (Some(0x0F), None, Some(0x0F), None));
+    }
+}
+
+#[cfg(test)]
 mod guard_world_tests {
     use super::*;
 
@@ -2898,6 +3021,65 @@ mod guard_world_tests {
         let wp: *mut Ja1World = &mut *w;
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Ai { w: wp, h: &h, s: 8 }.step_noise()));
         assert_eq!(ns.first(), Some(&5));
+    }
+
+    /// Mod merc_perks (Insert #14316 slice 4): Raffi (profile 28) with a knife in hand steps 5 quieter. q = 3 x 5 = 15
+    /// gives the walk roll Random(6 - 15/20 = 6); with the knife and the mod q = 20: Random(5). Mod off: Random(6).
+    #[test]
+    fn step_noise_knife_surgeon_quiet() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let roll = |on: bool, item: u8| {
+            crate::perks::merc_perks_set(on);
+            let mut sol = vec![0u8; 48 * 0x200];
+            sol[0x179] = 28;
+            sol[0] = item;
+            sol[0x192] = 3;
+            sol[0x183] = 50;
+            sol[0x18A] = 50;
+            let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+            w.soldiers = sol.as_mut_ptr();
+            let mut ns: Vec<i32> = vec![];
+            let h = Ja1Host { ctx: &mut ns as *mut Vec<i32> as *mut std::os::raw::c_void, random: Some(rec_n), call: None,
+                              host_ops: 0 };
+            let wp: *mut Ja1World = &mut *w;
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Ai { w: wp, h: &h, s: 0 }.step_noise()));
+            ns.first().copied()
+        };
+        let got = (roll(true, 0x0F), roll(true, 0x10), roll(true, 0x09), roll(false, 0x0F));
+        crate::perks::merc_perks_set(false);
+        assert_eq!(got, (Some(5), Some(5), Some(6), Some(6)));
+    }
+
+    /// Insert #14891: Knife Surgeon Rank III walks 5 more quiet (10 in all). Level 3, dexterity 30: q = 30; + 5 = 35
+    /// gives Random(6 - 1 = 5) at Rank I and II, + 10 = 40 gives Random(4) at Rank III.
+    #[test]
+    fn step_noise_knife_surgeon_rank() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::perks::merc_perks_set(true);
+        let roll = |start: u8| {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[crate::perks::RAFFI as usize * 0x5A + 0x44] = start;
+            crate::perks::start_levels_set(&edt);
+            let mut sol = vec![0u8; 48 * 0x200];
+            sol[0x179] = crate::perks::RAFFI;
+            sol[0] = 0x0F;
+            sol[0x192] = 3;
+            sol[0x18C] = 30;
+            sol[0x183] = 50;
+            sol[0x18A] = 50;
+            let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+            w.soldiers = sol.as_mut_ptr();
+            let mut ns: Vec<i32> = vec![];
+            let h = Ja1Host { ctx: &mut ns as *mut Vec<i32> as *mut std::os::raw::c_void, random: Some(rec_n), call: None,
+                              host_ops: 0 };
+            let wp: *mut Ja1World = &mut *w;
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Ai { w: wp, h: &h, s: 0 }.step_noise()));
+            ns.first().copied()
+        };
+        let got = [3u8, 2, 1].map(roll);
+        crate::perks::start_levels_set(&[]);
+        crate::perks::merc_perks_set(false);
+        assert_eq!(got, [Some(5), Some(5), Some(4)], "Rank I / II / III");
     }
 
     /// Port rule (SPEC GAP): ap_warned has 8 entries (one per merc); the low-AP stop of slot 8 and up writes none.

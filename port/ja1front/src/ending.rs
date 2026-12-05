@@ -29,7 +29,7 @@ pub fn play_show(io: &mut dyn SabIo, code: i32) -> Option<(Sab, i32)> {
 /// ending.md "The new-game intro": when the hard-disk file INTRO\SAT.DAT exists in `dir`, play its script
 /// island.SAB with `io`. Returns the player and the script's result; None when the file is missing.
 pub fn play_intro(io: &mut dyn SabIo, dir: &std::path::Path) -> Option<(Sab, i32)> {
-    if !dir.join("INTRO").join("SAT.DAT").exists() {
+    if !crate::iso::any_case(&dir.join("INTRO").join("SAT.DAT")).exists() {
         return None;
     }
     let mut s = Sab::new();

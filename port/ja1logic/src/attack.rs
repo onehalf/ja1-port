@@ -6,7 +6,7 @@
 //! sector_start.md batches 12 and 13 on (Action AP and Shot AP, at the end of this file).
 //! Arithmetic is 32-bit signed with C division (Rust `/` = `cdiv`).
 use super::search::{px, py, s16, world_dist};
-use super::{f, op, run, Ai, Ja1Host, Ja1World, ITEM_TYPES, NONE, NO_SLOT};
+use super::{f, op, run, Ai, Ja1Host, Ja1World, NONE, NO_SLOT};
 
 const WEAPONS_LEN: usize = 256 * 6;
 const ABSORB_LEN: usize = 288 * 2;
@@ -71,7 +71,7 @@ impl Ai {
     pub(super) fn range(&self, t: u8) -> i32 {
         // SPEC GAP: an item number of 136 and up (past the item table) or a null table has range 0.
         let p = unsafe { (*self.w).item_types };
-        if p.is_null() || t as usize >= ITEM_TYPES {
+        if p.is_null() || t as usize >= crate::perks::item_type_count() {
             return 0;
         }
         unsafe { p.add(t as usize * 12 + 11).read() as i32 }
@@ -242,7 +242,7 @@ impl Ai {
             let half = ((self.u8r(r, f::HP_MAX) - self.u8r(r, f::HP) - self.u8r(r, WOUNDS)) as u8 as i32) / 2;
             // Fan fix F06 (#70 row 88, switch HEALTHY): bandages lower the loss (1.15m 0x56B66 -> 0x3C007 for the
             // attacker, 0x56C4C -> 0x3C025 for the defender).
-            let lost = if crate::fanfix::on(6) { mh - h - half } else { half + mh - h };
+            let lost = if crate::fanfix::f06() { mh - h - half } else { half + mh - h };
             // s8 maxHealth × 3 can be 0: div_zero (op 47), quotient 0.
             v = s16(v - self.cdiv(v * 2 * lost, mh * 3));
         }
@@ -252,14 +252,30 @@ impl Ai {
         }
         v
     }
+    /// The main hand type for the knife rules: It's empty hand is the Knife (Body Slam Part A, Insert #14664).
+    pub(super) fn hand_item(&self) -> u8 {
+        let t = self.rd8(f::ITEMS);
+        if crate::perks::fist_hand(self.s, self.rd8(0x179), t, false) { crate::perks::FIST_AS } else { t }
+    }
+    /// The main hand count for the attack steps: It's fist counts 1 (the Knife with count 1, never reloaded).
+    pub(super) fn hand_count(&self) -> u8 {
+        if crate::perks::fist_hand(self.s, self.rd8(0x179), self.rd8(f::ITEMS), false) { 1 } else { self.rd8(1) }
+    }
+
     pub(super) fn melee_hit_chance(&self, o: usize, k: u8) -> i32 {
         // 1.
-        let t = self.rd8(f::ITEMS);
+        let t = self.hand_item();
+        let fist = t != self.rd8(f::ITEMS);
         if t != 0x0F && t != 0x10 {
             return 0;
         }
         // 3.
-        let a = self.skill(self.s, DEXTERITY, AGILITY, k);
+        // Mod merc_perks (Insert #14316 slice 4): Raffi's Knife Surgeon uses agility x 3 + dexterity.
+        let a = if crate::perks::knife_surgeon(self.s, self.rd8(0x179), t) {
+            self.skill(self.s, AGILITY, DEXTERITY, k)
+        } else {
+            self.skill(self.s, DEXTERITY, AGILITY, k)
+        };
         let d = self.skill(o, AGILITY, DEXTERITY, 0);
         // 4.
         // a + d = 0: div_zero (op 47), quotient 0 (then clamped to 1).
@@ -267,6 +283,22 @@ impl Ai {
         if self.s >= 0x28 {
             // SPEC GAP: "−10, 0, +10 for difficulty 0, 1, 2"; a difficulty above 2 uses +10.
             v += match self.w_difficulty() { 0 => -10, 1 => 0, _ => 10 };
+        }
+        // Mod merc_perks (#76 Insert #14826): Lone Wolf (+ 10 alone, - 5 crowded) on knife and fist blows.
+        v += self.lone_hit(self.s);
+        // Mod merc_perks (Insert #15515 part 1): Needle's Lazarus Rank III (+ 15) and Evil Eye (- 15 for an enemy).
+        v += crate::perks::needle_hit(self.s, self.rd8(0x179), self.rd8(LEVEL), Some((o, self.rd8_of(o, 0x179))));
+        // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry (+ 10 for the brother behind in kills).
+        v += self.sibling_hit(self.s);
+        // Body Slam Part A (Insert #14664): a fist blow gets SLAM_HIT more, still 1..99 (Insert #14891: by rank).
+        if fist {
+            let r = crate::perks::rank_of(self.rd8(0x179), self.rd8(0x192));
+            return (s16(v).clamp(1, 99) + crate::perks::by_rank(&crate::perks::SLAM_HIT_RANK, r)).min(99);
+        }
+        // Mod merc_perks (Insert #14891): Raffi's knife gets KNIFE_HIT_RANK more from Rank II, still at most 99.
+        if crate::perks::knife_surgeon(self.s, self.rd8(0x179), t) {
+            let r = crate::perks::rank_of(self.rd8(0x179), self.rd8(LEVEL));
+            return (s16(v).clamp(1, 99) + crate::perks::by_rank(&crate::perks::KNIFE_HIT_RANK, r)).min(99);
         }
         s16(v).clamp(1, 99)
     }
@@ -478,6 +510,11 @@ impl Ai {
         let (h, mh, e) = (self.s8(f::HP), self.s8(f::HP_MAX), self.s8(f::ENERGY));
         let mut reach = self.range(self.rd8(f::ITEMS)) * 15 + h - 50;
         reach = (reach - (100 - e) * reach / 200).max(0);
+        // Mod merc_perks (Insert #14316 slice 8): Wink's Pitcher throws 2 tiles farther (as Throw aim step 7).
+        let wink = crate::perks::pitcher(me, self.rd8(0x179));
+        if wink {
+            reach += crate::perks::pitch_reach(crate::perks::rank_of(self.rd8(0x179), self.rd8(LEVEL)));
+        }
         // 4.
         v += reach / 2 - d;
         let far = d - reach > 16;
@@ -488,7 +525,7 @@ impl Ai {
         if h < mh {
             let half = ((self.u8r(me, f::HP_MAX) - self.u8r(me, f::HP) - self.u8r(me, WOUNDS)) as u8 as i32) / 2;
             // Fan fix F06 (#70 row 88, switch HEALTHY; 1.15m 0x58D2F -> 0x3BFED): bandages lower the loss.
-            let lost = if crate::fanfix::on(6) { (mh - h) - half } else { half + (mh - h) };
+            let lost = if crate::fanfix::f06() { (mh - h) - half } else { half + (mh - h) };
             let q = self.cdiv(v * 2 * lost, mh * 3) as u8 as i32;
             v -= (100 - (self.s8(LEVEL) - 1) * 10) * q / 100;
         }
@@ -497,6 +534,18 @@ impl Ai {
             let q = ((100 - e) * v / 200) as u8 as i32;
             v -= (100 - (self.s8(DEXTERITY) - 10)) * q / 100;
         }
+        // Mod merc_perks: Wink's Pitcher throws surer (+ 10).
+        if wink {
+            v += crate::perks::PITCH_HIT;
+        }
+        // Mod merc_perks (#76 Insert #14826): Lone Wolf (+ 10 alone, - 5 crowded) on throws.
+        v += self.lone_hit(me);
+        // Mod merc_perks (Insert #15515 part 1): Needle's Lazarus Rank III (+ 15) and Evil Eye (- 15 for an enemy who
+        // throws at his tile).
+        let o = (self.tb(t, 5) & 0x7F) as usize;
+        v += crate::perks::needle_hit(me, self.rd8(0x179), self.rd8(LEVEL),
+                                      (o < 0x30).then(|| (o, self.rd8_of(o, 0x179))));
+        v += self.sibling_hit(me);
         // 7.
         (v.clamp(1, 99), far)
     }
@@ -619,7 +668,7 @@ impl Ai {
     pub(super) fn action_ap(&self, tile: i32, flag: u8) -> i32 {
         let slot = self.slot();
         let me = s16(self.rd16(f::TILE) as i32);
-        let kind = self.item_kind(self.rd8(f::ITEMS));
+        let kind = self.item_kind(self.hand_item());
         // 1.
         if kind == super::KIND_THROW {
             return self.throw_ap() & 0xFF;
@@ -685,7 +734,7 @@ impl Ai {
 
     /// "Shot AP" (`ja1_shot_ap`): a byte. tile = signed 32-bit. Only host call: 47 div_zero.
     pub(super) fn shot_ap(&self, tile: i32) -> i32 {
-        let y = self.rd8(f::ITEMS);
+        let y = self.hand_item();
         // 1.
         if !(1..=0x10).contains(&y) {
             return 0;
@@ -713,7 +762,34 @@ impl Ai {
         if b == 0 {
             b = 1;
         }
+        // Mod merc_perks (Insert #14316 slice 1): a relentless merc whose lock holds pays less at the locked soldier.
+        if crate::perks::merc_perks_on() && self.s < 8 && self.rd8(0x19C) == 3 && self.relentless_locked() {
+            let at = crate::ai::perk_target(self.s).map(|o| s16(self.rd16_of(o, 0x114) as i32));
+            b = crate::perks::relentless_shot_ap(b, 3, at, tile);
+        }
+        // Mod merc_perks (Insert #14316 slice 4): Raffi's knife blow costs 3 / 4.
+        if crate::perks::knife_surgeon(self.s, self.rd8(0x179), y) {
+            b = crate::perks::knife_ap(b);
+        }
+        // Mod merc_perks (Insert #14316 slice 7): Tex's first pistol shot of a draw costs 2 less (at least 1).
+        if crate::perks::quick_draw(self.s, self.rd8(0x179), y, d0, s16(tile)) {
+            b = (b - crate::perks::DRAW_AP).max(1);
+        }
+        // Mod merc_perks (Insert #14879): Turtle's gun shot after a turn and a half without a step costs 3 / 4.
+        if self.dug_in_shot() {
+            b = crate::perks::dug_ap(b);
+        }
         b
+    }
+
+    /// Mod merc_perks (Insert #14879 + #14891): is a shot of this soldier with his hand item a Dug In shot? Turtle (a
+    /// merc slot), a weapon item 1..0x10 of class not 4 (no knife; throws are not weapon items), no step as his rank
+    /// asks (perks::dug_in). Mod off: false.
+    pub(super) fn dug_in_shot(&self) -> bool {
+        let y = self.hand_item();
+        self.s < 8
+            && (1..=0x10).contains(&y)
+            && crate::perks::dug_in(self.s, self.rd8(0x179), self.rd8(0x192), self.weapon_byte(y, 0) == 4)
     }
 }
 
@@ -772,10 +848,13 @@ mod guard_world_tests {
     #[test]
     fn guard_absorb_and_range() {
         // Port rule (SPEC GAP): an absorb index past the 288-word table, or an item of 136 and up, reads 0.
+        // The item count grows with merc_perks on (the balls): hold the lock of the tests that switch it, mod off.
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::perks::merc_perks_set(false);
         let mut ab = vec![0u8; ABSORB_LEN + 4];
         ab[2 * 287] = 7;
         ab[ABSORB_LEN] = 9;
-        let mut it = vec![0u8; (ITEM_TYPES + 1) * 12];
+        let mut it = vec![0u8; (crate::perks::RETAIL_ITEM_TYPES + 1) * 12];
         it[135 * 12 + 11] = 4;
         it[136 * 12 + 11] = 6;
         let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
@@ -787,5 +866,43 @@ mod guard_world_tests {
         assert_eq!(ai.absorb(288), 0);
         assert_eq!(ai.range(135), 4);
         assert_eq!(ai.range(136), 0);
+    }
+}
+
+#[cfg(test)]
+mod pitcher_rank_tests {
+    use super::*;
+
+    /// Insert #14891: Wink's throw reach grows by rank (+ 2 / + 3 / + 4 tiles = 30 / 45 / 60 world units), so his
+    /// throw chance (reach / 2 in step 4) goes up by 7 at Rank II and by 15 at Rank III; another merc and mod off stay.
+    #[test]
+    fn pitcher_reach_by_rank() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sol = vec![0u8; 48 * 0x200];
+        sol[0x179] = crate::perks::WINK;
+        sol[MARKSMANSHIP] = 20;
+        sol[DEXTERITY] = 20;
+        sol[f::HP] = 50;
+        sol[f::HP_MAX] = 50;
+        sol[f::ENERGY] = 100;
+        sol[LEVEL] = 3;
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.soldiers = sol.as_mut_ptr();
+        let h = Ja1Host { ctx: std::ptr::null_mut(), random: None, call: None, host_ops: 0 };
+        let chance = |w: &mut Ja1World| Ai { w, h: &h, s: 0 }.throw_chance_far(0, 0).0;
+        crate::perks::merc_perks_set(true);
+        let mut by_rank = vec![];
+        for start in [3u8, 2, 1] {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[crate::perks::WINK as usize * 0x5A + 0x44] = start;
+            crate::perks::start_levels_set(&edt);
+            by_rank.push(chance(&mut w));
+        }
+        crate::perks::merc_perks_set(false);
+        let off = chance(&mut w);
+        crate::perks::start_levels_set(&[]);
+        assert_eq!(by_rank[1] - by_rank[0], 7, "Rank II: + 15 reach = + 7 chance");
+        assert_eq!(by_rank[2] - by_rank[0], 15, "Rank III: + 30 reach = + 15 chance");
+        assert_eq!((by_rank[0], off), (49, 12), "Rank I = the old Pitcher rule; mod off = out of reach (chance / 2)");
     }
 }

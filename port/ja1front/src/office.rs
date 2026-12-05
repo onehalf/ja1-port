@@ -87,7 +87,7 @@ fn palette(arc: &[u8], name: &str) -> Result<[u8; 768], i32> {
 impl OfficeData {
     pub fn load(exe_path: &str) -> Result<OfficeData, i32> {
         let dir = Path::new(exe_path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let arc = std::fs::read(dir.join("DAT").join("OFFICE.DAT")).map_err(|_| crate::E_FILE)?;
+        let arc = crate::datacache::read(dir.join("DAT").join("OFFICE.DAT")).map_err(|_| crate::E_FILE)?;
         Ok(OfficeData {
             room: picture(&arc, "ROOM.PCX")?,
             room_pal: palette(&arc, "ROOM.PCX")?,
@@ -264,6 +264,8 @@ pub fn ledger_accounts(p: &mut Painter, acc: &[u8], difficulty: u8) {
     let dt: &[u8] = match difficulty {
         0 => b"  EASY",
         1 => b"NORMAL",
+        // X09 Go Ahead (1.15m 0x4C7EE -> cave 0x16DB5): the Go Ahead game shows its own name.
+        2 if ja1logic::fanfix::go_ahead() => b"GO AHEAD",
         2 => b"  HARD",
         _ => b"UNKNOWN",
     };

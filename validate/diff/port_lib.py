@@ -55,6 +55,17 @@ def port_fixes(mask=None):
     return L.ja1_port_fixes()
 
 
+def extras(mask=None):
+    """Insert #14004: set the extras mask (bit nn-1 = extra Xnn, X01..X64; 0 = no extra) when given; returns the
+    mask in force."""
+    L = lib()
+    L.ja1_extras_set.argtypes, L.ja1_extras_set.restype = [ctypes.c_uint64], None
+    L.ja1_extras.argtypes, L.ja1_extras.restype = [], ctypes.c_uint64
+    if mask is not None:
+        L.ja1_extras_set(mask & FAN_HALF)
+    return L.ja1_extras()
+
+
 FAN_HALF = (1 << 64) - 1
 FAN_ALL = (1 << 128) - 1    # fan_fixes "all" = F01..F128
 
@@ -299,7 +310,7 @@ AI_ENTRY = {"think": ("ja1_ai_tick", False), "update_alert": ("ja1_ai_update_ale
             "walk_end": ("ja1_walk_end", 1), "stand_up": ("ja1_stand_up", False),
             "frame_checks": ("ja1_frame_checks", False), "merc_quote": ("ja1_merc_quote", False),
             "enemies_see": ("ja1_enemies_see", False), "mercs_see": ("ja1_enemy_step_seen", False),
-            "step_noise": ("ja1_step_noise", False), "consume_trigger": ("ja1_consume_trigger", False),
+            "step_noise": ("ja1_step_noise", False), "consume_trigger": ("ja1_consume_trigger", False), "nearest_merc": ("ja1_nearest_merc", 1),
             "throw_follow": ("ja1_throw_follow", False), "throw_aim": ("ja1_throw_aim", 1),
             "throw_scatter": ("ja1_throw_scatter", 2),
             "find_path": ("ja1_find_path_op", 2), "path_ap": ("ja1_path_ap_marks", 6),
@@ -317,7 +328,7 @@ AI_ENTRY = {"think": ("ja1_ai_tick", False), "update_alert": ("ja1_ai_update_ale
             "shot_alert": ("ja1_shot_alert", 1), "trigger": ("ja1_trigger_item", 3), "use_on_tile": ("ja1_use_on_tile", 2), "bury_mine": ("ja1_bury_mine", 1), "pickup_here": ("ja1_pickup_here", 0), "lock_kit": ("ja1_use_special", 0), "walter": ("ja1_walter", 1), "mine_flag": ("ja1_mine_flag", 1), "land_item": ("ja1_land_item", 5), "interrupt_check": ("ja1_interrupt_check", 2), "merc_interrupt": ("ja1_ask_merc_interrupt", 1), "enemy_interrupt": ("ja1_ask_interrupt", 1),
             "kill": ("ja1_kill", 1), "merc_dies": ("ja1_merc_dies", 1), "melee_hit": ("ja1_melee_hit", 1), "revive_roll": ("ja1_revive_roll", False),
             "start_attack": ("ja1_start_attack", 1), "attack_go": ("ja1_attack_go", False),
-            "fire_gun": ("ja1_fire_gun", 1), "chance_to_hit": ("ja1_chance_to_hit", 2),
+            "fire_gun": ("ja1_fire_gun", 1), "chance_to_hit": ("ja1_chance_to_hit", 2), "aim_preview": ("ja1_aim_preview", 2), "stat_penalty": ("ja1_stat_penalty", "out7"),
             "click": ("ja1_click", 2), "click_detector": ("ja1_click_detector", 1), "attack_ready": ("ja1_attack_ready", 1), "reach_tile": ("ja1_reach_tile", 2),
             "gun_jam": ("ja1_gun_jam", False), "w_59a54": ("ja1_jam_check", False),
             "hears": ("ja1_hears", 3), "noise_int": ("ja1_noise_interrupt", False),
@@ -345,7 +356,7 @@ def ai_run(name, bufs, scalars, slot, random, call, fallback=0, sync=None, host_
     fn, has_fb = AI_ENTRY[name]
     f = getattr(lib(), fn)
     extra = ([ctypes.POINTER(ctypes.c_uint16)] if has_fb == "out16" else [u8p] if has_fb == "out10" else
-             [ctypes.c_int32] * int(has_fb))
+             [ctypes.POINTER(ctypes.c_int32)] if has_fb == "out7" else [ctypes.c_int32] * int(has_fb))
     f.argtypes = [ctypes.POINTER(World), ctypes.POINTER(Host), ctypes.c_int32] + extra
     f.restype = None if name in VOID_ENTRY or has_fb == "out10" else ctypes.c_int32
     arrays = {k: (ctypes.c_uint8 * len(v)).from_buffer(v) for k, v in bufs.items()}
@@ -388,6 +399,9 @@ def ai_run(name, bufs, scalars, slot, random, call, fallback=0, sync=None, host_
         extra = [ctypes.byref(loud)]
     elif has_fb == "out10":                    # option record (10 bytes)
         extra = [ctypes.cast(rec, u8p)]
+    elif has_fb == "out7":                     # seven i32 (ja1_stat_penalty)
+        out7 = (ctypes.c_int32 * 7)()
+        extra = [out7]
     else:
         extra = list(fallback) if isinstance(fallback, (list, tuple)) else [fallback] * int(has_fb)
     r = f(ctypes.byref(w), ctypes.byref(host), slot, *extra)
@@ -397,6 +411,8 @@ def ai_run(name, bufs, scalars, slot, random, call, fallback=0, sync=None, host_
         scalars[k] = getattr(w, k)
     if has_fb == "out10":
         return bytes(rec)
+    if has_fb == "out7":
+        return (r, list(out7))
     return (r or 0, loud.value) if has_fb == "out16" else r or 0
 
 
@@ -467,7 +483,7 @@ SECTOR_ENTRY = {"mission_blast": ("ja1_mission_blast", [_I]), "call_enemies": ("
                 "day_verdict": ("ja1_day_verdict", []), "day_replay": ("ja1_day_replay", []), "day_bonus": ("ja1_day_bonus", []), "day_end": ("ja1_day_end", []), "day_end_accounts": ("ja1_day_end_accounts", []),   # The day's verdict
                 "win_vars": ("ja1_win_vars", [u8p]), "performance_rating": ("ja1_performance_rating", []),   # ending.md
                 "traverse_edge": ("ja1_traverse_edge", [_I, _I]), "effect_start": ("ja1_effect_start", [_I] * 6),
-                "stage_effects": ("ja1_stage_effects", []), "stage_five": ("ja1_stage_five", []), "traverse_check": ("ja1_traverse_check", [_I, _I, u8p]),
+                "stage_effects": ("ja1_stage_effects", []), "stage_five": ("ja1_stage_five", []), "forget_soldier": ("ja1_forget_soldier", [_I]), "crowbar": ("ja1_crowbar", [_I] * 3), "use_throw": ("ja1_use_throw", [_I] * 2), "tile_standable": ("ja1_tile_standable", [_I]), "age_knowledge": ("ja1_age_knowledge", [_I]), "traverse_check": ("ja1_traverse_check", [_I, _I, u8p]),
                 "traverse": ("ja1_traverse", [_I, _I, u8p]), "traverse_out": ("ja1_traverse_out", [_I]),
                 "traverse_in": ("ja1_traverse_in", [_I, _I]),   # soldier_update.md Traverse
                 "day_clock": ("ja1_day_clock", [_I]),         # turns.md The day clock
@@ -481,7 +497,7 @@ SECTOR_ENTRY = {"mission_blast": ("ja1_mission_blast", [_I]), "call_enemies": ("
                 "aim_refusal": ("ja1_aim_refusal", [_I]), "aim_refusal_rule": ("ja1_aim_refusal_rule", [_I]), "aim_hire": ("ja1_aim_hire", [_I]),   # strategic.md
                 "aim_cancel_pending": ("ja1_aim_cancel_pending", []), "aim_browse": ("ja1_aim_browse", [_I, _I]),   # The A.I.M. screen
                 "aim_open": ("ja1_aim_open", []), "aim_pay": ("ja1_aim_pay", [])}
-SECTOR_INT = ("disarm", "day_end", "mine_spotted", "effect_start", "traverse_edge", "traverse_check", "traverse", "traverse_in", "aim_refusal", "aim_refusal_rule", "performance_rating", "aim_hire", "aim_browse", "aim_open", "aim_pay", "day_verdict", "edge_tile", "guard_enter", "enemy_walk_in", "enemy_pick", "enemy_move", "cash_count", "merc_join", "sight_line", "door_lookup", "reload", "loop_rest", "loop_head", "leave_tests", "select_merc", "select_soldier", "on_screen", "hit_test", "first_merc", "itq_pop", "new_turn", "frame", "guard_tile", "tile_patch", "item_patch", "tmp_file", "radio_result", "quest_check", "action_ap", "shot_ap", "inventory_screen", "connected_home", "payday_dialog", "morning", "map_click", "day_start", "day_clock", "guard_open", "guard_hover", "guard_click", "guard_exit")      # entry points with an int32 result
+SECTOR_INT = ("disarm", "crowbar", "tile_standable", "day_end", "mine_spotted", "effect_start", "traverse_edge", "traverse_check", "traverse", "traverse_in", "aim_refusal", "aim_refusal_rule", "performance_rating", "aim_hire", "aim_browse", "aim_open", "aim_pay", "day_verdict", "edge_tile", "guard_enter", "enemy_walk_in", "enemy_pick", "enemy_move", "cash_count", "merc_join", "sight_line", "door_lookup", "reload", "loop_rest", "loop_head", "leave_tests", "select_merc", "select_soldier", "on_screen", "hit_test", "first_merc", "itq_pop", "new_turn", "frame", "guard_tile", "tile_patch", "item_patch", "tmp_file", "radio_result", "quest_check", "action_ap", "shot_ap", "inventory_screen", "connected_home", "payday_dialog", "morning", "map_click", "day_start", "day_clock", "guard_open", "guard_hover", "guard_click", "guard_exit")      # entry points with an int32 result
 
 
 def sector_run(name, bufs, scalars, args, random, call=None, host_ops=ALL_OPS, sync=False):

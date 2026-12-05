@@ -11,7 +11,7 @@ use std::ffi::c_void;
 
 /// The screen's own state (`Ja1GuardScreen`, 580 bytes).
 #[repr(C)]
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GuardScreen {
     pub moves: [u8; 480],
     pub moves_n: [i8; 60],
@@ -118,7 +118,10 @@ impl MapUi {
         self.anim.clear();
         self.anim_sfx.clear();
         self.anim_ptr.clear();
-        let shown = island::guard_marks();
+        // #2 row 72: the first picture adds the marks of the last guard screen, but its Close put those guards into
+        // b5 already, so each guard still on the way shows twice (a row of up to 16 runs over the next cell or off
+        // the map). Port fix P27: no old marks here (Close clears them too; this covers a save made before P27).
+        let shown = if ja1logic::fanfix::port_on(27) { [0i8; 60] } else { island::guard_marks() };
         island::set_guard_marks(g.moves_n);
         let (_, p6) = island::island_map(&self.iso, &self.exe, &w.sector_state[..540], &shown)?;
         self.pal = crate::eod::scale_palette(&p6);
@@ -150,6 +153,18 @@ impl MapUi {
         }
         self.open = false;
         self.frames.clear();
+        // #2 row 70: GuardAssignScreen? sets the mouse limit only in its loop (0x429E2 full screen with the mouse below
+        // row 0x8D, 0x42A51 (3, 3)..(312, 199) over the map) and no exit resets it, so an Enter with the mouse over the
+        // map keeps the map limit on the tactical screen: the pointer never reaches x 0, x 319 or y 0, and the edge
+        // scroll left, right and up stops. Port fix P25: every exit gives back the full screen.
+        if ja1logic::fanfix::port_on(25) {
+            self.set_limit(crate::mouselimit::FULL);
+        }
+        // #2 row 72: 1.13b keeps the marks (0x229D8C) after Close, and every map picture adds them to b5, which Close
+        // filled with the same guards. Port fix P27: Close clears them, so a map picture counts each guard once.
+        if ja1logic::fanfix::port_on(27) {
+            island::set_guard_marks([0; 60]);
+        }
         self.guard.take().map(|g| g.g)
     }
 
@@ -399,6 +414,11 @@ impl MapUi {
         match c {
             b'T' => self.subtitle_key(w),
             b'L' => self.say_again(w),
+            // Insert #14169 (qol_keys): Escape and M leave as Enter does; 1.13b reads only Enter, L, T and Alt-X here.
+            27 | b'M' if crate::cursor::qol_keys_on() => {
+                self.guard_exit(w)?;
+                Ok(super::Key::Changed)
+            }
             _ => Ok(super::Key::Nothing),
         }
     }
@@ -456,6 +476,50 @@ mod picks_tests {
         let mut p = vec![(3, 1), (5, 2)];
         super::picks_drop(&mut p, 9, &[]);
         assert_eq!(p, [(3, 1), (5, 2)]);
+    }
+}
+
+#[cfg(test)]
+mod p27_tests {
+    use super::*;
+
+    /// #2 row 72, port fix P27: sector 29 has 5 guards on the way (b5) that the last guard screen sent (mark 5).
+    /// 1.13b: the first picture draws 10 markers (the row runs off the map) and Close keeps the marks. P27: the
+    /// first picture equals the one with no marks, and Close clears them.
+    #[test]
+    fn guards_on_the_way_show_once_with_p27() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let _lock = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let mask = ja1logic::fanfix::port_mask();
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        let mut w = World::new_game(iso, exe, 1, 0).unwrap();
+        w.sector_state[29 * 9 + 5] = 5;
+        w.cur_sector = 28; // a new game has none (>= 90), and Open refuses that
+        let mut old = [0i8; 60];
+        old[29] = 5;
+        let run = |w: &mut World, fix: bool, marks: [i8; 60]| {
+            ja1logic::fanfix::port_set(if fix { 1 << 26 } else { 0 });
+            island::set_guard_marks(marks);
+            let mut m = MapUi::new(iso, exe, 1);
+            assert!(m.guard_open(w).unwrap());
+            let img = m.img.clone();
+            island::set_guard_marks(old); // as after 5 sends to sector 29
+            m.guard.as_mut().unwrap().closing = true;
+            assert!(m.guard_take_closing().is_some());
+            (img, island::guard_marks())
+        };
+        let (plain, _) = run(&mut w, false, [0; 60]);
+        let (off, off_after) = run(&mut w, false, old);
+        let (on, on_after) = run(&mut w, true, old);
+        ja1logic::fanfix::port_set(mask);
+        assert_ne!(off, plain, "1.13b draws the old marks");
+        assert_eq!(off_after, old, "1.13b keeps the marks after Close");
+        assert!(on == plain, "P27 draws no old marks");
+        assert_eq!(on_after, [0; 60], "P27 clears the marks at Close");
     }
 }
 

@@ -71,6 +71,8 @@ impl DayLoop {
         self.trace_at(&format!("save {}", name), w);
         let Some(dir) = self.save_dir.as_ref() else { return };
         if office {
+            // #93 Insert #14904 item 2b: an AUTO keep of the set before the delete (port only; no QUICK.SAV = none).
+            crate::quickkeep::auto_keep(dir, crate::quickkeep::Reason::NewDay);
             for n in ["OFFICE.SAV", "DAY.SAV", "QUICK.SAV"] {
                 let p = dir.join(n);
                 // SPEC GAP: a file that is not there is no error; any other delete error prints the same line.
@@ -79,11 +81,16 @@ impl DayLoop {
                         eprintln!("save: {}: {}", p.display(), e);
                     }
                 }
+                // #43 dg_mercs: the side file goes with its save (none is there with the mod off).
+                let _ = std::fs::remove_file(crate::dgsave::side_path(&p));
+                let _ = std::fs::remove_file(crate::perksave::side_path(&p));
+                let _ = std::fs::remove_file(crate::daylog::side_path(&p));
             }
         }
         let p = dir.join(name);
-        if let Err(e) = std::fs::write(&p, w.save_bytes()) {
-            eprintln!("save: {}: {}", p.display(), e);
+        // Insert #14698 part A: only the write is atomic (the deletes above keep the 1.13b order).
+        if !crate::savewrite::write_save(&p, &w.save_bytes(), &w.profiles) {
+            self.trace_line(format!("save failed {}", name));
         }
     }
 }
@@ -214,8 +221,15 @@ impl Play {
             self.day.trace_line("dayend".into());
             // strategic.md "The day-end accounts": death totals, Pay the day, rest of the team, tappers on lost trees.
             Session::new(w, &mut self.host).day_end_accounts();
+            // #103 map desk rule 10: the DAY LOG line of the day end (mod on only).
+            crate::daylog::log(w.day, clock_minute(w), &crate::daylog::pay_line(&w.accounts));
+            crate::daylog::log(w.day, clock_minute(w), &format!("DAY END. BALANCE {}.", crate::mapdesk::money(acc_i32(w, 0x24), false)));
             // strategic.md "The day replay": after the sunset and before the verdict.
             self.day_replay(w);
+            // DayEndScreen? 0x65C16: ShowMouse? after DayReplay; the pointer stays on through the verdict and the OK waits.
+            if let Some(f) = self.host.show_mouse.as_mut() {
+                f();
+            }
             // Step 0: the day's verdict; a result other than 0 ends the game (the map does not open).
             // The verdict's quotes (and the bonus quote) show over the day replay screen until OK button 15.
             self.host.quote_under = self.host.replay_last.clone();
@@ -246,6 +260,10 @@ impl Play {
                 return (self.dayend_exit(), w.day);
             }
             let m = Session::new(w, &mut self.host).morning();
+            // #73: the stats of the new day (after the morning's gains) for the quick card's red rule.
+            w.day_stats = crate::world::day_stats_of(&w.soldiers);
+            // Insert #15143 part 2c: the progress after the morning stat changes (and the night's training).
+            crate::progview::set_day_rows(crate::progview::day_rows_of(&w.soldiers, &w.stat_progress));
             self.day.lines.append(&mut self.host.payroll_lines);
             // strategic.md "The day-end screen", day-end steps 1 and 2 (the window: the OK waits, the keys L / T /
             // Alt-X and the payroll faces; SPEC GAP front-end: a script does not wait for the OK buttons).
@@ -279,11 +297,20 @@ impl Play {
             return (m, w.day);
         }
         self.day.office = Some(Box::new(w.clone()));
+        // #103 rule 10: what the night changed (enemy moves, sectors lost) before the sunrise starts a new watch.
+        crate::daylog::watch(w.day, clock_minute(w), &w.sector_state, w.cur_sector, &w.soldiers);
         self.day.write_save("OFFICE.SAV", w, true);
         Session::new(w, &mut self.host).sunrise();
         self.day.trace_at("sunrise", w);
         Session::new(w, &mut self.host).strategic_open();
         self.day.trace_at("strategic", w);
+        // #103 map desk rule 10 (after strategic_open: it counts the squad, accounts + 0x08): the sunrise closes the day before (LAST 3 DAYS, the last 3 prices) and logs a line.
+        crate::daylog::sunrise(w.day, acc_i32(w, 0x24), acc_i32(w, 0x10));
+        // The clock fields are set when the day starts (Clock::new, turns.md "The day clock": 07:00); log that time.
+        let start = crate::world::Clock::new();
+        crate::daylog::log(w.day, start.hour as i32 * 60 + start.minute as i32, &sunrise_line(acc_i32(w, 0x08), w.cur_sector));
+        crate::daylog::team_watch(w.day, start.hour as i32 * 60 + start.minute as i32, &w.soldiers, &w.profiles);
+        crate::daylog::prank_watch(w.day, start.hour as i32 * 60 + start.minute as i32, &w.profiles);
         if let Some(sr) = self.host.sunrise.as_mut() {
             self.day.lines.append(&mut sr.lines);
         }
@@ -358,7 +385,7 @@ impl Play {
         let mut last = String::new();
         // JA1_SPEED_LOG=1 (world_load.md "Game speed"): `speed replay MS ms WAITS ms waits` when the replay ran
         // to its end in the window (WAITS = the sum of its waits, the original's busy-wait counts).
-        let (t0, waits, mut skipped) = (std::time::Instant::now(), show.iter().map(|e| if let ReplayEv::Wait(ms) = e { *ms as u64 } else { 0 }).sum::<u64>(), false);
+        let (t0, waits, mut skipped) = (crate::dostime::Instant::now(), show.iter().map(|e| if let ReplayEv::Wait(ms) = e { *ms as u64 } else { 0 }).sum::<u64>(), false);
         let windowed = self.host.sunrise.as_ref().is_some_and(|s| s.sink.is_some());
         let shown = crate::play::replay_shown(&show);
         for (ev, on) in show.into_iter().zip(shown) {
@@ -475,6 +502,20 @@ impl Play {
         while let Some((x, y, b, keys)) = self.host.office_polls.pop_front() {
             if x == crate::play::LATCH_POLL {
                 crate::invextra::set_latch(y as u8);
+                continue;
+            }
+            if x == crate::play::PROF_POLL {
+                let at = (y / 256) as usize * crate::aim::PROFILE + (y % 256) as usize;
+                if let Some(v) = w.profiles.get_mut(at) {
+                    *v = b as u8;
+                }
+                continue;
+            }
+            if x == crate::play::WHEEL_POLL {
+                if let Some(a) = aim.as_mut() {
+                    let r = a.wheel(w, y > 0);
+                    self.host.office_lines.extend(r.lines);
+                }
                 continue;
             }
             if let Some(a) = aim.as_mut() {
@@ -736,6 +777,9 @@ impl Play {
     /// Day start result 1: keep the day copy, close the map, enter `cur_sector` (section 4; the random numbers go
     /// on), and play goes on in that sector.
     pub fn day_enter(&mut self, w: &mut World, iso: &str, exe: &str) -> Result<(), String> {
+        // #103 rule 10: fires from the day map go into the DAY LOG before the day save.
+        let start = crate::world::Clock::new(); // the day starts at 07:00 (the clock fields are set later)
+        crate::daylog::team_watch(w.day, start.hour as i32 * 60 + start.minute as i32, &w.soldiers, &w.profiles);
         self.day.day_save = Some(Box::new(w.clone()));
         self.day.write_save("DAY.SAV", w, false);
         // #69 recorder (record.rs): a copy of the day save, read only.
@@ -753,6 +797,7 @@ impl Play {
     pub fn continue_day(&mut self, w: &mut World, iso: &str, exe: &str) -> Result<i16, String> {
         self.sector_head();
         let t = self.quick_restore(w)?;
+        crate::events::loaded("continue");
         let dir = self.day.save_dir.clone();
         let load = |f: &str| dir.as_ref().and_then(|d| World::load(iso, exe, &d.join(f).to_string_lossy()).ok());
         self.day.day_save = Some(Box::new(load("DAY.SAV").unwrap_or_else(|| w.clone())));
@@ -888,7 +933,18 @@ impl Play {
         if let Ok(p) = std::env::var("JA1_QUICK_FIELDS") {
             std::fs::write(p, crate::quicksave::field_bytes(w)).map_err(|e| format!("JA1_QUICK_FIELDS: {}", e))?;
         }
-        std::fs::write(dir.join("QUICK.SAV"), &f).map_err(|e| format!("QUICK.SAV: {}", e))?;
+        // Insert #14698 part A: an error keeps the old QUICK.SAV and its side files and says so.
+        let qp = dir.join("QUICK.SAV");
+        // #93 Insert #14904 item 2a: an AUTO keep of the old set before the new QUICK.SAV goes over it.
+        crate::quickkeep::auto_keep(&dir, crate::quickkeep::Reason::Quick);
+        if let Err(e) = crate::savewrite::write_atomic(&qp, &f) {
+            crate::savewrite::report(&qp, &e);
+            return Err(format!("QUICK.SAV: {}", e));
+        }
+        // #73: the start-of-day stats go beside it (QUICK.SAV keeps the original's layout).
+        crate::savewrite::write_side(&dir.join(QUICK_STS), &day_stats_file(&f, &w.day_stats,
+            &crate::progview::day_rows_bytes(&crate::progview::day_rows())));
+        crate::dgsave::after_write(&qp, &f, &w.profiles);
         Ok(f.len())
     }
 
@@ -899,13 +955,24 @@ impl Play {
         crate::strips::set_shade_last(0);
         let dir = self.day.save_dir.clone().ok_or("quick restore: no save folder")?;
         let (iso, exe) = self.files.clone().ok_or("quick restore: no CD image / JA.EXE")?;
-        let q = std::fs::read(dir.join("QUICK.SAV")).map_err(|e| format!("QUICK.SAV: {}", e))?;
+        let q = std::fs::read(crate::iso::any_case(&dir.join("QUICK.SAV"))).map_err(|e| format!("QUICK.SAV: {}", e))?;
+        // #43 mod `dg_mercs` (dgsave.rs), before the world changes: the soldier records start at QUICK.SAV byte 2;
+        // restore does not touch the records 60..76.
+        crate::dgsave::after_load(&dir.join("QUICK.SAV"), &q, q.get(2..).unwrap_or(&[]), &mut w.profiles)?;
         // Step 2.
         crate::music::with(|m| if m.playing() > 0 { m.stop_theme() });
         self.host.sound.stop_all();
         // Steps 4 and 5.
         let jagged = crate::iso::Iso::open(&iso).and_then(|mut d| d.read("DAT/JAGGED.DAT")).map_err(|e| format!("{}: {}", iso, e))?;
         let theme = crate::quicksave::restore(w, &jagged, &q)?;
+        crate::events::loaded("quick");
+        // Insert #14895: an old QUICK.SAV may hold Wink's baseball in the eyes place.
+        ja1logic::perks::ball_place_fix(&mut w.soldiers);
+        let sts = std::fs::read(crate::iso::any_case(&dir.join(QUICK_STS))).ok().and_then(|b| day_stats_from(&q, &b));
+        w.day_stats = sts.map(|s| s.0).unwrap_or_else(|| crate::world::day_stats_of(&w.soldiers));
+        // Insert #15143 part 2c: the start-of-day progress rows from QUICK.STS; an old QUICK.STS (no rows) or none
+        // = not known, so no "+N" and no blue.
+        crate::progview::set_day_rows(sts.and_then(|s| s.1).unwrap_or([None; 8]));
         (self.cursor.marker_kind, self.cursor.marker_tile) = (w.marker_kind, w.marker_tile);
         (self.cursor.mode, self.cursor.value) = (w.cursor_mode, w.cursor_value);
         crate::music::with(|m| m.set_wanted(w.music_wanted as i32));
@@ -946,7 +1013,7 @@ impl Play {
         }
         // 0x2D823: MouseSetPos(230, 110) after the strips load.
         self.host.mouse_to = Some(crate::quicksave::RESTORE_MOUSE);
-        self.mouse_px = crate::quicksave::RESTORE_MOUSE;
+        self.mouse_px = crate::quicksave::RESTORE_MOUSE.into();
         Ok(theme)
     }
 
@@ -1157,6 +1224,26 @@ impl Play {
 }
 
 /// The playing theme as TraverseMove? passes it to Traverse in: the theme word, 0xFFFF when no theme plays.
+/// The accounts i32 at `off` (0 past the end).
+fn acc_i32(w: &World, off: usize) -> i32 {
+    w.accounts.get(off..off + 4).map_or(0, |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// The minute of the day of the game clock.
+fn clock_minute(w: &World) -> i32 {
+    w.clock.hour as i32 * 60 + w.clock.minute as i32
+}
+
+/// #103 rule 10: the sunrise line of the DAY LOG (`squad` mercs on duty, `cur_sector` 0..59 or 0xFF = no start yet).
+pub fn sunrise_line(squad: i32, cur_sector: u8) -> String {
+    let mercs = if squad == 1 { "1 MERC".to_string() } else { format!("{} MERCS", squad) };
+    if cur_sector < 60 {
+        format!("SUNRISE. {} ON DUTY IN SECTOR {}.", mercs, cur_sector as i32 + 1)
+    } else {
+        format!("SUNRISE. {} ON DUTY.", mercs)
+    }
+}
+
 fn library_theme(theme: i32) -> i32 {
     if theme < 0 { 0xFFFF } else { theme }
 }
@@ -1226,6 +1313,12 @@ mod tests {
     /// Ledger rows d057aca:ja1front:8672/8916/8925/8926/8930: the texts of the corpse export question and the "Not
     /// enough funds" dialog (JA.EXE strings "Dish out $AMOUN for corpse export?", "NOT ENOUGH FUNDS TO PAY ALL
     /// MERCENARIES!" ...); message 1 shows after message 0 only when 0 came right before it.
+    #[test]
+    fn day_log_sunrise_line() {
+        assert_eq!(crate::dayloop::sunrise_line(4, 48), "SUNRISE. 4 MERCS ON DUTY IN SECTOR 49.");
+        assert_eq!(crate::dayloop::sunrise_line(1, 0xFF), "SUNRISE. 1 MERC ON DUTY.");
+    }
+
     #[test]
     fn corpse_and_pay_texts() {
         assert_eq!(super::corpse_text(1250), b"Dish out $1250 for corpse export?".to_vec());
@@ -1299,4 +1392,56 @@ pub fn rating_word_on(iso: &str, exe: &str, s: &mut [u8], score: i32) -> bool {
     let mut p = crate::panel::Painter { d: &d, buf: s, table0: &mut table0, table29: crate::panel::table29(&c) };
     p.text(rating_word(score).as_bytes(), 276, 161, true, 0xFF, 1, 0);
     true
+}
+
+/// #73 mod `stat_tips`: the side file of QUICK.SAV with World::day_stats.
+pub const QUICK_STS: &str = "QUICK.STS";
+
+/// FNV-1a of `b`: binds QUICK.STS to the QUICK.SAV it was written with.
+pub(crate) fn fnv(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+/// QUICK.STS bytes: FNV-1a of the QUICK.SAV bytes `q` (8, little-endian), then the 8 x 12 day_stats bytes, then
+/// (Insert #15143 part 2c) `rows` = the start-of-day progress rows (`progview::day_rows_bytes`, 8 x 28 bytes).
+pub fn day_stats_file(q: &[u8], d: &[[u8; 12]; 8], rows: &[u8]) -> Vec<u8> {
+    let mut v = fnv(q).to_le_bytes().to_vec();
+    v.extend(d.iter().flatten());
+    v.extend_from_slice(rows);
+    v
+}
+
+/// day_stats and the start-of-day progress rows from QUICK.STS bytes `b`; None when `b` was not written with
+/// QUICK.SAV bytes `q`. A file of 104 bytes (written before Insert #15143 part 2c) has no rows (None).
+pub fn day_stats_from(q: &[u8], b: &[u8]) -> Option<([[u8; 12]; 8], Option<[crate::progview::DayRow; 8]>)> {
+    let rows_len = 8 * crate::progview::DAY_ROW_BYTES;
+    if (b.len() != 8 + 96 && b.len() != 8 + 96 + rows_len) || b[..8] != fnv(q).to_le_bytes() {
+        return None;
+    }
+    let mut d = [[0u8; 12]; 8];
+    for (k, e) in d.iter_mut().enumerate() {
+        e.copy_from_slice(&b[8 + 12 * k..8 + 12 * (k + 1)]);
+    }
+    let rows = if b.len() > 8 + 96 { crate::progview::day_rows_from(&b[8 + 96..]) } else { None };
+    Some((d, rows))
+}
+
+#[cfg(test)]
+mod day_stats_tests {
+    #[test]
+    fn side_file_binds_to_its_quick_save() {
+        let mut d = [[0u8; 12]; 8];
+        d[2] = *b"Grunty\0\0\0\x46\x4c\x48";
+        let f = super::day_stats_file(b"QUICK", &d, &[]);
+        assert_eq!(super::day_stats_from(b"QUICK", &f), Some((d, None)));
+        assert_eq!(super::day_stats_from(b"QUICk", &f), None);
+        assert_eq!(super::day_stats_from(b"QUICK", &f[..50]), None);
+        // Insert #15143 part 2c: the start-of-day progress rows ride after the day_stats; an old file has none.
+        let mut rows = [None; 8];
+        rows[3] = Some((*b"Grunty\0\0\0", [85, -3, 0, 7, 99, 100, 12, 0, 2500]));
+        let f = super::day_stats_file(b"QUICK", &d, &crate::progview::day_rows_bytes(&rows));
+        assert_eq!(f.len(), 8 + 96 + 224);
+        assert_eq!(super::day_stats_from(b"QUICK", &f), Some((d, Some(rows))));
+        assert_eq!(super::day_stats_from(b"QUICK", &f[..f.len() - 1]), None);
+    }
 }

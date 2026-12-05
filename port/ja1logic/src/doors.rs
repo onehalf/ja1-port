@@ -55,6 +55,9 @@ pub(super) fn door_lookup(w: *mut Ja1World, tile: i32) -> i32 {
         return 0;
     }
     let word = |o: usize| unsafe { i16::from_le_bytes([p.add(s * SECTOR_ROW + o).read(), p.add(s * SECTOR_ROW + o + 1).read()]) };
+    // #70 row 28 (extra X09 Go Ahead), 1.15m SectorDoorLookup? 0x3AFF3 -> cave 0x198EF: in sector 23 (index 0x16)
+    // the door tiles 0x1CC and 0x1CF use the pairs of tiles 0x194 / 0x197 (their lock strength).
+    let tile = if crate::fanfix::go_ahead() && s == 0x16 && (tile == 0x1CC || tile == 0x1CF) { tile - 0x38 } else { tile };
     for k in 0..DOOR_PAIRS {
         if word(4 * k) as i32 == tile {
             return word(4 * k + 2) as i32;
@@ -195,22 +198,8 @@ impl Ai {
     /// right = left + view_w - 1, bottom = top + view_h - 1.
     pub(super) fn film_place(&self, tile: i32) -> (i32, i32) {
         let w = unsafe { &*self.w };
-        let left = if w.view_w < 320 { 48 } else { 0 };
-        let top = if w.opt_onscreen == 3 { 0 } else { 14 };
-        let (right, bottom) = (left + w.view_w - 1, top + w.view_h - 1);
-        let mut x = 16 * (tile % 56) - w.view_x + left - 32;
-        let mut y = 14 * (tile / 56) - w.view_y + top - 14;
-        if x < left {
-            x = left;
-        } else if x + 79 > right {
-            x = right - 79;
-        }
-        if y < top {
-            y = top;
-        } else if y + 49 > bottom {
-            y = bottom - 49;
-        }
-        (x, y)
+        film_place_in((w.view_x, w.view_y, w.view_w, w.view_h), w.opt_onscreen, tile,
+                      crate::sector::logic_wide())
     }
 
     /// The door effect (library op 70).
@@ -232,14 +221,28 @@ impl Ai {
         } else {
             let it = if task == 0xFF { 0 } else { self.rd8(0) };
             if it == LOCK_PICK {
-                let skill = (self.s8(0x18D) * self.s8(0x190)) / 100 * self.s8(0x18C) / 100 + self.s8(0x192) * 5;
+                // Mod merc_perks (Insert #15515 part 6): Jimmy's In and Out lock skill (no wisdom).
+                let skill = crate::perks::in_out_skill(self.rd8(0x179), self.rd8(0x192), self.s8(0x190), self.s8(0x18C), false)
+                    .unwrap_or_else(|| (self.s8(0x18D) * self.s8(0x190)) / 100 * self.s8(0x18C) / 100 + self.s8(0x192) * 5);
                 if (self.s8(2) * skill) / 100 >= v {
                     self.call(op::STAT_PRACTICE, &[slot, 7, 2, 0]);
                     self.call(op::STAT_PRACTICE, &[slot, 4, 2, 0]);
                     self.call(op::STAT_PRACTICE, &[slot, 3, 1, 0]);
+                    // Mod merc_perks (Insert #15515 part 6): Jimmy's In and Out gives AP back (once per door a day)
+                    // and starts the buff.
+                    if (slot as usize) < 8 {
+                        let (s, m) = (unsafe { (*self.w).cur_sector }, self.max_ap(slot as usize));
+                        if let Some(ap) = crate::perks::in_out_picked(self.rd8(0x179), self.rd8(0x192), s as u8, tile,
+                                                                     self.s8(0x1A5), m) {
+                            self.wr8(0x1A5, ap as u8);
+                        }
+                    }
                     10
                 } else {
-                    if self.random(100) < v && self.rd8(2) != 0 {
+                    // Mod merc_perks (#76 Insert #14891): Speck's Steady Hands never wears the kit (the roll stays).
+                    if self.random(100) < v && self.rd8(2) != 0
+                        && !crate::perks::steady_hands(self.rd8(0x179), self.rd8(0x19C), self.rd8(0x192))
+                        && !crate::perks::in_out_no_wear(self.rd8(0x179)) {
                         self.wr8(2, self.rd8(2).wrapping_sub(1));
                     }
                     7
@@ -304,7 +307,6 @@ pub extern "C" fn ja1_door_fx(w: *mut Ja1World, h: *const Ja1Host, slot: i32, ti
 
 // ================= Reload (combat.md "Reload", library op 190) =================
 const WEAPONS_LEN: usize = 256 * 6;
-const ITEM_TYPES_LEN: usize = 136 * 12;
 // SPEC GAP: an index outside the table (or a null table) reads 0.
 fn table(p: *const u8, len: usize, i: usize) -> u8 {
     if p.is_null() || i >= len {
@@ -322,7 +324,7 @@ impl Ai {
         let Some((p, idx)) = POCKETS.iter().enumerate().find(|&(_, &idx)| self.rd8(ENTRY * idx) == a) else {
             return 1;
         };
-        let clip = table(unsafe { (*self.w).item_types }, ITEM_TYPES_LEN, 12 * t as usize + 5);
+        let clip = table(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), 12 * t as usize + 5);
         self.wr8(1, self.rd8(1).wrapping_add(clip));
         if self.s8(0x1D5) > 0 {
             self.call(op::STAT_PRACTICE, &[self.slot(), 3, 1, 0]);
@@ -356,6 +358,30 @@ pub extern "C" fn ja1_reload(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> 
     super::run(w, h, slot, 1, |a| a.reload())
 }
 
+
+/// `film_place` on view (x, y, w, h) in mode `mode`. With the mod's logic view (`wide`, Insert #15017 rule 5) the
+/// view keeps its first pixel at the 1.13b place (48, 14) whatever its width, and the film stays inside the whole
+/// view; off = SetViewWindow's rule (left 48 only for a view narrower than 320).
+pub fn film_place_in((view_x, view_y, view_w, view_h): (i32, i32, i32, i32), mode: u8, tile: i32, wide: bool)
+    -> (i32, i32) {
+    let left = if wide || view_w < 320 { 48 } else { 0 };
+    let top = if mode == 3 && !wide { 0 } else { 14 };
+    let (right, bottom) = (left + view_w - 1, top + view_h - 1);
+    let mut x = 16 * (tile % 56) - view_x + left - 32;
+    let mut y = 14 * (tile / 56) - view_y + top - 14;
+        if x < left {
+        x = left;
+    } else if x + 79 > right {
+        x = right - 79;
+    }
+    if y < top {
+        y = top;
+    } else if y + 49 > bottom {
+        y = bottom - 49;
+    }
+    (x, y)
+}
+
 #[cfg(test)]
 mod guard_tests {
     use super::*;
@@ -368,6 +394,26 @@ mod guard_tests {
         assert_eq!(table(p, 4, 3), 4);
         assert_eq!(table(p, 4, 4), 0);
         assert_eq!(table(std::ptr::null(), 4, 4), 0);
+    }
+
+    /// Insert #15017 rule 5 step 2: with the mod's logic view the film place keeps left 48 / top 14 for a view of any
+    /// width and stays inside the whole view; off = SetViewWindow's rule.
+    #[test]
+    fn film_place_wide_logic_view() {
+        let t = 30 * 56 + 25; // pixel point (400, 420)
+        // 1.13b mode 1, view (304, 350) 224 x 168: x = 400 - 304 + 48 - 32 = 112, y = 420 - 350 + 14 - 14 = 70.
+        assert_eq!(film_place_in((304, 350, 224, 168), 1, t, false), (112, 70));
+        assert_eq!(film_place_in((304, 350, 224, 168), 1, t, true), (112, 70));
+        // Mode 2 (320 wide): left 0 off, 48 with the mod.
+        assert_eq!(film_place_in((304, 350, 320, 168), 2, t, false), (64, 70));
+        assert_eq!(film_place_in((304, 350, 320, 168), 2, t, true), (112, 70));
+        // A 56 x 56 logic view (896 x 784) from (0, 0): the film sits at the tile, no clamp to the 1.13b edges.
+        assert_eq!(film_place_in((0, 0, 896, 784), 1, t, true), (416, 420));
+        // Off, the same point clamps to the right edge of a 224 view: right = 48 + 223, x = 271 - 79.
+        assert_eq!(film_place_in((0, 0, 224, 168), 1, t, false).0, 271 - 79);
+        // Mode 3 with the mod: top stays 14.
+        assert_eq!(film_place_in((0, 0, 896, 784), 3, t, true).1, 420);
+        assert_eq!(film_place_in((0, 0, 320, 196), 3, 0, false), (0, 0));
     }
 }
 

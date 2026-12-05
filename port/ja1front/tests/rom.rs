@@ -659,3 +659,28 @@ fn program_start_world() {
     assert_eq!(n.update.opt_step_text, 0);
     assert_eq!(w.update.opt_step_text, 1);
 }
+
+/// Body Slam Part A (Insert #14664): It's fist blow draws the knife frames 0x72..0x76 without the blade. The blade
+/// mask of SH.DAT takes the blade group of each frame (none in facing 0 frame 0x72, 1 0x72..0x74, 5 0x72..0x74,
+/// 6 0x72..0x75 and 7 0x72: the body hides the blade there) and keeps the lone body pixels (facing 1 frame 0x73: a 0xE4 on the leg).
+#[test]
+fn knife_frames_blade_mask() {
+    let Some((iso, _)) = rom() else { return };
+    let mut i = ja1front::iso::Iso::open(&iso).unwrap();
+    let b = ja1front::soldier::SoldierBank::load(&mut i).unwrap();
+    let mut counts = Vec::new();
+    for f in 0..8usize {
+        for fr in 0x72..=0x76usize {
+            let o = b.offsets[f * 182 + fr];
+            let bm = &b.bank[o..o + 32 * 28];
+            let m = ja1front::soldier::blade_mask(bm);
+            assert!((0..32 * 28).filter(|&k| m[k]).all(|k| matches!(bm[k], 0xE3 | 0xE4 | 0xE6..=0xE8)));
+            counts.push((0..32 * 28).filter(|&k| m[k]).count());
+            if (f, fr) == (1, 0x73) {
+                assert!(!m[18 * 32 + 16], "the leg pixel stays");
+            }
+        }
+    }
+    // facing 0..7 x frames 0x72..0x76
+    assert_eq!(counts, [0, 5, 5, 5, 5, 0, 0, 0, 2, 2, 0, 5, 5, 5, 5, 2, 2, 2, 2, 2, 3, 5, 5, 5, 5, 0, 0, 0, 4, 4, 0, 0, 0, 0, 5, 0, 5, 3, 3, 2]);
+}

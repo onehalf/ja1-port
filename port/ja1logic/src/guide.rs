@@ -283,7 +283,8 @@ fn guide_advice(w: *mut Ja1World, h: *const Ja1Host) {
         if owned(w, ps)
             && connected(w, ps) == 1
             && plant8(w, 2, STATE) as i8 == 2
-            && gap.wrapping_mul(2) < 25
+            // X09 Go Ahead (1.15m 0x5FEAE): no gap test.
+            && (crate::fanfix::go_ahead() || gap.wrapping_mul(2) < 25)
             && (sec(w, 43, ENEMIES) > 6 || sec(w, 52, ENEMIES) > 6 || sec(w, 54, ENEMIES) > 6)
             && sec(w, ps, UNHEALTHY) == 0
         {
@@ -406,7 +407,8 @@ fn guide_advice(w: *mut Ja1World, h: *const Ja1Host) {
         if s8(w, 5 + k) == 1 {
             n += 1;
         }
-        if k == 2 && n == 0 && ai.random(100) >= [20, 50, 80][d] {
+        // X09 Go Ahead (1.15m 0x60342): chance + 100, so the draw never silences entry 2.
+        if k == 2 && n == 0 && ai.random(100) >= [20, 50, 80][d] + 100 * crate::fanfix::go_ahead() as i32 {
             n += 1;
         }
         if n != 0 {
@@ -463,7 +465,7 @@ fn guide_advice(w: *mut Ja1World, h: *const Ja1Host) {
         unsafe { (*w).guide_wait = gw };
         let gh = unsafe { (*w).guides_hired } as i8 as i32;
         let m = (0..8)
-            .filter(|&k| sol(w, k, PROFILE_ID) < 60 && sol(w, k, IN_CUR_SECTOR) != 0 && sol(w, k, HP) as i8 > 0)
+            .filter(|&k| crate::is_aim_merc(sol(w, k, PROFILE_ID) as i32) && sol(w, k, IN_CUR_SECTOR) != 0 && sol(w, k, HP) as i8 > 0)
             .count();
         if gw as i8 > 1 && gh < 4 && (1..=7).contains(&m) && ai.random(100) < 70 - 20 * gh + 5 * (gw as i8 as i32) {
             ai.call(op::GUIDE_SAY, &[(gh + 0x43) as i8 as i32, 6]);

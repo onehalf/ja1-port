@@ -395,6 +395,20 @@ pub fn margin_mouse(rect: (i32, i32, i32, i32), over_map: bool, x: i32, y: i32) 
     Some((to, y))
 }
 
+/// How long after a margin move (`margin_mouse`) a mouse event on the strip beside the map counts as late (ms).
+pub const MARGIN_LATE_MS: u128 = 150;
+
+/// Port, window only (Insert #14397 todo 1): a desktop mouse event that the system made before it did the margin move
+/// can come after it (a slow move, a remote display). In the original the mouse never rests on that strip, so such an
+/// event is late: the window drops it and moves the mouse to the margin place again. Without this the next pass moved
+/// the mouse back across the strip (x 39 -> 49 -> 39 ...), and a slow mouse never got to the screen edge (no edge
+/// scroll left and right, the maintainer's play log of 2026-11-27). `wait` = the place of the last margin move and its age in
+/// ms. The answer = the place to move the mouse to; None = the event counts.
+pub fn margin_late(rect: (i32, i32, i32, i32), wait: Option<((i32, i32), u128)>, x: i32, y: i32) -> Option<(i32, i32)> {
+    let (to, ms) = wait?;
+    (ms < MARGIN_LATE_MS && margin_mouse(rect, false, x, y).is_some()).then_some(to)
+}
+
 pub fn window(mode: u8, small: bool) -> (i32, i32, i32, i32) {
     match mode {
         2 => (20, 12, 0, 14),
@@ -405,8 +419,23 @@ pub fn window(mode: u8, small: bool) -> (i32, i32, i32, i32) {
 
 /// The window of a front-end world: in mode 3 it is 20 x 13 while the small panel shows (panel.md "The small panel
 /// in the full view": the window stays 20 x 13 after the countdown until the panel ends).
+/// Render sites read it: with the mod's logic view on they still draw the 1.13b window (the top-left 14 x 12 tiles of
+/// the logic view; the canvas pastes that frame at the logic view's origin). Only the view logic (`from_world`) takes
+/// the logic view's size.
 pub fn world_window(w: &crate::world::World) -> (i32, i32, i32, i32) {
-    window(w.opt_onscreen, w.opt_onscreen == 3 && w.view_h == 14 * 13)
+    window_of(w.opt_onscreen, w.view_w, w.view_h, false)
+}
+
+/// The window of a world with mode `mode` and view size `view_w` x `view_h`. With the mod's logic view on (`wide`,
+/// Insert #15017 rule 5 step 2) the view keeps the world's own size (view_w / 16 x view_h / 14 tiles, set from the
+/// shown view), its first pixel at the 1.13b place (48, 14) of mode 1, so a view mode pass no longer writes the 1.13b
+/// size back. Off: the mode's 1.13b window.
+pub fn window_of(mode: u8, view_w: i32, view_h: i32, wide: bool) -> (i32, i32, i32, i32) {
+    if wide {
+        let (left, top) = crate::uirevamp::OLD_AT;
+        return (view_w / 16, view_h / 14, left, top);
+    }
+    window(mode, mode == 3 && view_h == 14 * 13)
 }
 
 /// The view scroll of TacticalKeyHandler 0x13490 (panel.md "Arrow-key scroll"): the steps dy 0x9344C / dx 0x9344D
@@ -454,6 +483,10 @@ impl Scroll {
             }
             if y < 1 {
                 self.dy = -14;
+            } else if y > 198 && crate::uirevamp::logic_wide() {
+                // Insert #15647 B1 (#98 ui_revamp): the wide logic view covers frame row 199, so the canvas bottom band
+                // (`uirevamp::Wide::edge_pixel` row 199) lands inside the view rect; the 1.13b view never reaches it.
+                self.dy = 14;
             }
             return;
         }
@@ -511,7 +544,13 @@ impl Scroll {
             *cursor_tile = ja1logic::ai::step_tile(*cursor_tile, dy / 14 * 56);
             v.view_y = v.view_y.wrapping_add(dy);
         }
+        let asked = (v.view_x, v.view_y);
         v.clamp();
+        // #98 ui_revamp rule 5 + 6: with the mod's logic view the step that the sector edge stops moves the shown
+        // view into the band (the window reads it); the logic view stays clamped as in 1.13b.
+        if crate::uirevamp::logic_wide() {
+            crate::uirevamp::band_push(asked.0 - v.view_x, asked.1 - v.view_y);
+        }
         self.delay = 70;
         self.dy = 0;
         self.dx = 0;
@@ -521,7 +560,7 @@ impl Scroll {
 
 /// The view values of a front-end world, the mouse at screen point `mouse`.
 pub fn from_world(w: &crate::world::World, mouse: (i32, i32)) -> ViewMode {
-    let (cols, rows, left, top) = world_window(w);
+    let (cols, rows, left, top) = window_of(w.opt_onscreen, w.view_w, w.view_h, crate::uirevamp::logic_wide());
     ViewMode { mode: w.opt_onscreen as i32, view_x: w.view_x, view_y: w.view_y, cols, rows, left, top,
                small_panel: w.small_panel, last_wide: w.view_last_wide as i32, old_mode: w.view_old_mode as i32,
                full_shown: w.full_shown as i32, frame_slot: 0x40, panel_moved: 0x40, filter: w.overview_filter as i32,
@@ -639,6 +678,31 @@ pub unsafe extern "C" fn ja1f_ov_mouse(v: *mut OvMouse, ans: *const i32, log: *m
 
 #[cfg(test)]
 mod tests {
+    /// Insert #15017 rule 5 step 2: the mod's logic view keeps the world's size in every mode; off = the 1.13b window.
+    #[test]
+    fn window_of_wide_logic_view() {
+        assert_eq!(window_of(1, 448, 336, true), (28, 24, 48, 14));
+        assert_eq!(window_of(2, 896, 784, true), (56, 56, 48, 14));
+        assert_eq!(window_of(1, 448, 336, false), (14, 12, 48, 14));
+        assert_eq!(window_of(2, 448, 336, false), (20, 12, 0, 14));
+        assert_eq!(window_of(3, 320, 14 * 13, false), (20, 13, 0, 0));
+        assert_eq!(window_of(3, 320, 14 * 14, false), (20, 14, 0, 0));
+        assert_eq!(window_of(0, 224, 168, false), (14, 12, 48, 14));
+    }
+
+    #[test]
+    fn a_late_event_on_the_margin_strip_is_dropped() {
+        let r = (48, 14, 271, 181);
+        let w = Some(((39, 90), 20));
+        assert_eq!(margin_late(r, w, 45, 90), Some((39, 90)));
+        assert_eq!(margin_late(r, w, 273, 90), Some((39, 90)));
+        assert_eq!(margin_late(r, w, 38, 90), None, "off the strip");
+        assert_eq!(margin_late(r, w, 100, 90), None, "on the map");
+        assert_eq!(margin_late(r, w, 45, 190), None, "below the map rows");
+        assert_eq!(margin_late(r, Some(((39, 90), MARGIN_LATE_MS)), 45, 90), None, "too old");
+        assert_eq!(margin_late(r, None, 45, 90), None);
+    }
+
     #[test]
     fn margin_mouse_as_the_original() {
         // The live run of the original (issue #31): each row = over_map, x, y, the place after it.

@@ -113,7 +113,8 @@ fn rating(w: *mut Ja1World, h: *const Ja1Host) -> i32 {
         let b = a32(w, 0x24);
         add(if b > 50000 { 10 } else { b / 5000 });
     }
-    let mut v = v.clamp(0, 100);
+    // Extra X07 RATING (#70 row 98): 1.15m drops the cap at 100 (0x631A9) and returns the whole 16-bit score.
+    let mut v = if crate::fanfix::extra_on(7) { v.max(0) } else { v.clamp(0, 100) };
     if unsafe { (*w).leave_reason } as i8 > 1 {
         v /= 2;
     }
