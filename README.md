@@ -164,8 +164,8 @@ The crate is `ja1front`. The program it builds is `ja1-port`.
 
 ## Continue the work
 
-Issues and pull requests are welcome, but may get a slow answer. You can also fork the project and take it
-further.
+Development happens in a private repository, and this repository gets the changes in batches. Issues and pull
+requests are welcome, but may get a slow answer. You can also fork the project and take it further.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It tells you how the port was written (keep the original's
 behaviour and bugs, cite addresses), how to set up the RE tools, and how the diff tests work.

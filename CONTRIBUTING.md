@@ -3,7 +3,8 @@
 How the port was built, for anyone who wants to fix it, extend it or fork it: the porting rules, the setup of the
 reverse-engineering (RE) tools, and the tests.
 
-The project is no longer in active development. Issues and pull requests are welcome, but may get a slow answer.
+Development happens in a private repository, and this repository gets the changes in batches. Issues and pull
+requests are welcome, but may get a slow answer.
 
 ## How the port was written
 
