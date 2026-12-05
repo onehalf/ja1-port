@@ -1,49 +1,294 @@
-# New traits (setup row "New traits", `merc_perks = on`)
+# New traits
 
-A port mod, off by default. Off = the traits of 1.13b, as Sir-tech made them.
-On = 21 mercs get a new trait of their own (Raffi, Turtle, Tex, Biff, Kaboom, Wink, Larry, It, Wolf, Lynx, Needle, Gary, Sam, Boss, Smoke, Jimmy, Doc, Beth, Bud, Vicki, Ears), three traits of 1.13b get a new rule, and one new rule (Concussed) works for every merc.
-Every trait but Native also gets a new name while the mod is on.
+**Setup:** tab CAMPAIGN, row **New traits** (`merc_perks = on` in ja1.cfg). Off by default.
 
-All numbers are provisional (#76 comment 14451): each one is a single constant in
-`port/ja1logic/src/perks.rs`, so a later balance pass can change it.
+With the mod off, the mercs have the traits of 1.13b, as Sir-tech made them. With the mod on:
 
-## New traits of single mercs
+- 21 mercs get a new trait of their own. Most new traits have a good side and a downside.
+- Three 1.13b traits get a new rule, and the others get a clearer name.
+- A new rule, **Concussed**, can hit every merc.
+- Most traits grow stronger as the merc gains levels (**ranks**, below).
 
-| Trait | Merc | Rule with the mod on |
-|---|---|---|
-| **Knife Surgeon** | Raffi | With a knife in his hand: his knife blows and his walks cost 3/4 of the AP (rounded up, at least 1), and he walks 5 points quieter. His knife chance counts agility x 3 + dexterity. |
-| **Bastion** | Turtle | Armour gives him AP: +1 when he wears any armour item, plus the square root of armour x 64 / 95 (rounded down). At his floor of 8 AP: no armour 8, the basic helmet and Kevlar vest 13, a full kit 17. **Dug In:** his gun shots cost 1/4 less AP (rounded up) when he did not walk this turn or last turn; turns, posture changes and shots are not walks. A sector entry or a fight start counts as a walk. He keeps Cannot Swim. |
-| **Quick Draw** | Tex | The first pistol shot at a new target costs 2 AP less (at least 1) and has +15 chance to hit. A walk order or a hit that he takes starts a new draw. |
-| **Pacifist** | Biff | +10 chance to hit, but his hits never take a soldier below 1 health, so no death counts as his kill. This takes the place of his 1.13b trait (he never gets a kill, so he never quits after one). |
-| **Blast Proof** | Kaboom | He takes 1/10 of the damage of a blast (rounded down). Stun and gas work as in 1.13b at Rank I (see Ranks). He keeps Forgetful. |
-| **Pitcher** | Wink | His throws reach 2 squares farther and have +10 chance to hit. A thrown item that does not explode hits for 1 to 4 + dexterity / 10. A thrown rock comes back to his empty hand. His rock aims for the head and knocks the wind out (2 x breath loss). Starts with a baseball: + 2 damage in his hand. Any merc can throw the baseball like a rock; it lands as a baseball. The store does not take it. |
-| **Lab Rat** | Larry | On 1 morning in 3, one of seven stats (agility, dexterity, wisdom, medical, explosives, mechanical, marksmanship) moves 5 to 15 points for that day: up in 60 % of the mornings (never above 100), else down (never below 85 % of his base). He says a line for it at his next turn. He keeps Forgetful. |
-| **Body Slam** | It | His bare hand fights as a knife with +15 chance to hit; a hit knocks a standing target down and stuns it. Shots and blasts never knock him down, and a blast stuns him half as much. He keeps Cannot Swim. |
-| **Lone Wolf** | Wolf, Lynx | Alone (no merc who can act within 5 squares): +10 chance to hit with every weapon, and he walks 5 points quieter. A merc who can act within 2 squares: -5 chance to hit. Wolf and Lynx side by side are both crowded. No AP rule. |
-| **Lazarus** | Needle | Insert #15515 part 1 (design #76 c15356; kind Good, ranked). A team merc whose health reaches 0 at the end of his fall (anim word 0x1EC) lies **dying** at 1 health with the bleeding mark, when Needle is on the team, in the sector and able to act (alive, health 15+) and has a save left today; Needle says DAY 17 ("We won't leave the wounded behind!"). 1 save a day (Rank III: 2; the count starts again on a new day number). While dying, a bleed tick deals no damage and counts his timer down: 3 ticks (in combat 1 a turn), then he dies. **Pick (code read):** first aid by any merc that starts on a dying merc ends the dying; from then the 1.13b bleed and bandage rules hold (bleeding stops at health 15). A new hit on a dying merc kills him (no second save while dying). Needle cannot save himself; deep water, scripted leaves and Reuban's night kill stay 1.13b (they call the kill directly). **Rank II:** Needle's first aid gives 3/2 of the points for the same kit charges (stacks with the medical kit; charges = the points without the 3/2, rounded up), and on the doctor duty he heals 3/2 of the points for the same supplies. **Rank III:** + 15 chance to hit with every weapon (gun shots, throws, knife and fist blows; before the 1..99 clamp). State (save day, saves used, dying timer per profile) in the side file version 6. He keeps Poor Shot. |
-| **Roachburn Blood** | Gary | Insert #15515 part 2 (design #76 c15365; kind Mixed, not ranked: it follows his level). **Learns fast:** each level point he gains counts x 2: stat 9 practice (kills, new sightings, damage taken, the morning 25) and the level share of every other stat practice. **Pick (code read):** a loss (practice mode 2) counts x 1. **Family training:** at each new level of the morning stat changes he gains + 5 marksmanship, + 3 agility, + 3 dexterity, + 2 health (health and health max; the top 100 holds, for the health max too); the morning count shows the totals. **Downside:** at each new level his salary step is x 1.75, not x 1.5 (the same rounding); a level loss keeps x 2/3. He keeps Informer. |
-| **Sibling Rivalry** | Gary, Larry | Insert #15515 part 2 (design #76 c15365 + c15367; kind Good, a New trait). With Gary and Larry on one team (a merc record 0..7 in the sector), the brother with fewer kills this contract (+0x1D9) gets + 10 chance to hit (gun shots, throws, blows; before the 1..99 clamp); a tie = none. A kill that takes a brother past the other says DAY 2 ("I'm gonna make this guy sorry he ever messed with me!"). **Pick (code read):** from a tie counts as a pass. The Gary-Larry pair skips the three 1.13b hate rules: A.I.M. refusal 8, the morning ultimatum, the night grudge start and the night leave. No save data. **Display (Insert #15515 part 2 rest):** Gary always shows it; Larry shows it only while Gary is on the team (team records in use). **Picks:** the A.I.M. header uses the short names (Roachburn, Rivalry) when the full line is wider than the text panel (Gary); the TRAIT page leaves the header out when the cards do not fit under it (Gary's three cards); the tactical TRAIT rows use the short names too; in discover mode the name shows once the pair rule fired (Gary's FOUND bit, both brothers). |
-| **Old Hand** | Sam | Insert #15515 part 3 (design #76 c15425; kind Mixed, not ranked). **Mentor:** while Sam is in the sector, a team merc (row 0..7) with a lower level gets level points x 1.5 (stat 9 practice and the level share of each stat practice, after Roachburn Blood); a loss counts x 1. **Pick (code read):** the half point carries to the next gain of the row; it is port state, not saved (a load drops at most half a point). **Trap sense:** in his view (each look, so each walk step), the tile next to him (ray step 0) with a hidden armed mine and no object: when he holds no working detector (item 0x4D, condition 10+), one roll per tile per look with chance wisdom / 2 % (Sam 91: 45 %). A find = op 118 blue flag (path planned again), as the detector. DAY 4 ("This area looks kinda setup to me!") with the first find in a sector. **Pick (code read):** the sector of the last DAY 4 is port state, not saved (after a load he may say it once more there); with a working detector the 1.13b detector path alone runs. **Out of breath (downside):** each breath cost of a step or an action (op 31) x 5/4 rounded up (a run step 10 -> 13); a hit on him takes the 1.13b breath. No save data. |
-| **Fix the Unfixable** | Boss | Insert #15515 part 4 (design #109 c15387; kind Mixed; ranks I-III built). **Team repair:** on the repair duty, the points left after his own places 1, 7..11 go to the same places of the other team mercs (records 0..7 with health above 0, team order), with the same steps (unjam 2 points, condition to 100, the extra rounds of step 2c). **Pick (code read):** the morning team is one group at the base, so "in the sector" = every team merc alive; the practice (stat 7) counts all points he used. **Tool kit:** his kit does not wear (step 4 skipped, no random drawn). **Rank II** (level 4; NEWPROF level 3): a jam in his hand clears at once: the clear step of a jammed gun needs no roll (1.13b: 0..99 < 20 + mechanical / 2), no random drawn; the clear practice (stat 7) stays. Short name for narrow rows: Unfixable; the Rank III label is "Unfixable III" (the full name passes the 21 cells of a tip line). **Demanding** (Rank I): at the morning pay, when the 1.13b "Not enough funds" box would open (balance below 0, and not a lone merc with no guide), a live Boss in the team leaves first with PST quote 4 ("...I'm leavin' now while mine ain't been touched!"), paid nothing: the box's dismiss path (non-payments + 1, the Merc leaves step, the team close-up, the day accounts again); then the box's stop test runs again for the rest. **Pick (code read):** the pay balloon (ops 276/277) speaks PST 0 only, so the quote goes through op 289 (the morning-quote box of AimComplainQuote 0x44D28) with no name; a dead Boss does not leave this way (the box asks his family as in 1.13b). **Rank III** (level 5): his repair (own and team places) goes to condition 110, the main condition byte only (the extra rounds of step 2c stay at 100). **Pick:** with the mod on, a condition already above the repair top stays as it is for every repairer (1.13b adds the points past 127 and wraps, strategic.md "Repair"); mod off = the 1.13b loop. Readers of 110: the condition bar shows full (h = 10 - 110 / 10 < 0 draws nothing over the full bar), the item card shows 110%; at 110 a gun never jams or breaks (design, ruled). Known limits: a kit merge caps at 100 and a sector load clamps dropped items to 100 (1.13b rules, kept). Card: "Repair duty also fixes team gear; his kit never wears. Short of pay, he leaves first." + " Jams clear at once." (II) + " Repairs to 110%." (III). Smokes `merc_perks_boss` (Rank I + III at a real morning) + `merc_perks_boss_jam` (Rank II in a fight) + `merc_perks_boss_pay` (Demanding at a real morning). |
-| **Smart Charges** | Smoke | Insert #15515 part 5 (design #109 c15389; kind Mixed; ranks I-III). **Built so far (the disarm):** at the disarm roll (combat.md "Disarming an explosive" step 6) a fail (random(100) >= chance) cancels as the "no" answer (no blast, the action stops, he can try again; the fail practice of stat 6 stays) when the miss is less than 15 (Rank I, level 1) or always (Rank II+, level 2). **Salvage:** a disarmed Mine, Detonator or Plastic Explosive comes back at condition 50 (Rank I) / 100 (Rank II+), in place of 1.13b's 1..9 / 1..10; the random draw stays (the later rolls do not shift), the stack units keep their -5..+4 spread around it. **Pick (code read):** no new message for a cancelled fail (the mine stays on the tile with its flag). Smoke `merc_perks_smoke` (real disarm in a fight). **Never dud** (Rank I): his thrown explosive (blast kind > 1 at Projectile impact) goes off with no dud roll and no random drawn (1.13b: condition >= 10 and random(100) - random(50) < condition); a condition below 10 still stops the throw at the hand (1.13b, kept). Smoke step: condition 10, seed 9 = a 1.13b dud. **Rank III** (level 3): his explosions (blast kinds 2 and 3 whose blaster, Explode step 8, is Smoke) reach one ring farther (grenade radius 2 -> 3, big blast 4 -> 5); the outer ring takes the 1.13b ring cut (-20 % a ring); gas clouds keep their size. **Pick (code read):** the blaster field also covers a mine he sets off, so that blast grows too. Card adds " Blasts +1 ring." **Probation** (downside): when a blast whose blaster is Smoke (a merc slot) does damage to another merc slot (BlastTile step 6 damage call, the soldier not dead), A.I.M. takes one day of his pay (his soldier record salary +0x110) from the balance, once per explosion (a new Explode clears the mark). **Pick (code read):** only damage counts (a stun-only gas hit is no hurt); the fine goes straight to the balance, not into a day ledger row; the day log (ui_revamp on) gets "A.I.M. FINES SMOKE $N: PROBATION". Card (all ranks): Rank I "Disarms failed by under 15 do not blow. Disarmed charges: 50%. No duds. Teammate hurt: day's pay fine."; Rank II+ "Failed disarms never blow. Disarmed charges: 100%. ..."; Rank III + " Blasts +1 ring." (7-line card limit). **Prankster** (joke trait, `joke_traits`): at each morning (after Lab Rat's dose) its own splitmix64 seed (day, Smoke's id, salt "PRNK"; the game random does not move) rolls 1 in 5; on a roll, with Smoke alive in the team (the 8 merc slots in the sector, as Murderer's team), one live teammate who is not Smoke gets the mark for the day (the next morning ends it); the day log (ui_revamp on) gets "SMOKE PLAYED A PRANK ON NAME: SHORT FUSE TODAY". The mark goes into the perks side file (version 7, 1 byte; an old file = no mark; a new game clears it). **Short throw:** perks::prank_throw moves the target 2 squares toward the thrower (one step on each axis, never past him) and uses the mark up. **Pick (code read):** the hook sits in Throw follow-up (op 122, the start of every throw: it reads +0xDC before Throw aim), for the marked merc's first throw whose blast kind (+0x1C9, Start attack step 7) is above 1; the hit roll and scatter then run on the short target. Fire gun is not on the throw path. Card: "1 morning in 5 a teammate's first throw lands 2 squares short." Smoke `merc_perks_prank` (morning mark; the marked merc's grenade blows on 1427 in place of 1481). |
-| **In and Out** | Jimmy | Insert #15515 part 6 (design #109 c15393; kind Mixed; ranks I-III). **Built so far (the lock pick):** at a door (door effect, library op 70, lock pick step) his skill is mechanical x dexterity / 100 + level x 5 (1.13b: wisdom x mechanical / 100 x dexterity / 100 + level x 5; 77 for him at level 2), every rank; from Rank II (level 3) the mission safe (combat.md safe steps, step 3) uses mechanical x dexterity / 100 in place of dexterity x mechanical x wisdom / 10000 (the u8 steps of the original stay). A failed pick (door or safe) never wears his kit; the Random call stays. **Pick (code read):** the opens test (condition x skill / 100 >= lock) is unchanged. **Smash and grab:** a pick-up costs 3 / 2 / 1 AP (Rank I / II / III; 1.13b 4). **Pick (code read):** both 4-AP pick-ups take it: the hand click on his own tile (click.md step 11, Use cost 4) and the first ground pick-up of a screen in the inventory (inventory.md, picked[S]); the 5-AP hand use on a next tile is no pick-up and stays. **Crates:** the crowbar rule (combat.md "Crowbar, exact steps" step 1) scales a crate's lock value (sector +0x30 pairs, standable tiles only; a door keeps value x 2) by 3/4, 2/3, 1/2 (floor, at least 1) before the force test. **Honest Criminal** (downside, all ranks): at the morning pay (pay_mercs runs-off test) his greed byte 3 counts as 2: he runs off when he carries 2 days of pay ($1,600) in place of 3; a greed byte of 2 or less stays. **AP back + buff:** a picked door lock (door effect success, r = 10) gives max AP / 2 back at once, never above max AP (an AP left already above max stays); then the buff runs: + 3 / 3 / 5 max AP and + 0 / 10 / 10 to hit (Rank I / II / III) for 2 / 2 / 3 refills. **Pick (code read):** max AP = the Max AP routine (strength.rs, the same that the turn refill uses: refill = max AP + up to 5 saved AP, cap 25), read at the pick, so a running buff counts in it; the buff AP goes into Max AP, so the refill gives it; the count goes down after each mercs' New-turn refill (turns.rs step 12), so the first refill after the pick is buff turn 1; the to-hit bonus holds while the count is above 0 (the pick turn too). Once per door tile a day: a list of (sector, tile) (32 doors at most; full = no more AP back that day), cleared at the morning (dawn.rs). A new door restarts the count (no stacking). The mission safe gives no AP back (the design names doors). Perks side file version 8 (+98 bytes: turns left, door count, 32 x [sector, tile u16]); an older side file loads with no buff and no door. Card: "Lock[, safe]: no wisdom, no kit wear. Pick: AP/2 back, +N AP[ +10 hit] T turns. Grab N AP, crates xa/b. Runs at 2 days' pay." (7-line card limit at Rank III: "no wisdom" = the skill drops the 1.13b wisdom factor). **Smokes in the real game:** `merc_perks_jimmy_crate` (crowbar on crate 1244, lock 25, in a fight: with hp 30 every rank opens it and 1.13b does not; with hp 20 only Rank III; at full hp 1.13b wears the bar and the mod does not; the morning: $1,600 = 2 days of pay runs off with the mod, stays in 1.13b, $2,400 runs off in 1.13b). Unit tests in_out_lock_pick (door AP back) + in_out_rules + in_out_buff + honest_criminal_greed + side_round_trip; smokes `merc_perks_jimmy` (sector 11 doors, lock 82 at level 3; pick-up AP by rank; in a fight with sector 11's enemy bytes set: AP back 0 -> 5, to hit 14 -> 24 at Rank II, next turn 17 -> 20 at Rank I for 2 turns, 18 -> 23 at Rank III). |
-| **Triage** | Doc | Insert #15515 part 7 (design #109 c15406; kind Mixed; ranks I-III; start level 2). **Built so far:** "Doc bandages" = Doc (profile 6) in a team record 0..7 in the sector, task 5 (a teammate) or 6 (himself), a first aid kit (0x49) or a medical kit (0x4A) in his hand, animation 14..16 (bandage start 0xE, loop 0xF). **Cover (Rank I):** in the hit chance (aim.rs step 8 b, combat.md:37) the merc on his task 5 tile (+0xD6) gets the same -20 that the 1.13b animation term gives Doc, but not on top of his own animation term (a patient lying in 5..7 keeps one -20). **Rank III:** -10 more for Doc (task 5 or 6) and for his patient. Any shooter (the enemy target pick reads the same routine). **Rank II (level 3):** first aid start (op 191, combat.md:1084) costs 2 AP (1.13b 5); in Apply first aid step 6 his first point (points > 0) clears +0x186 / +0x187 at any health (1.13b: only at 15 health), so the rest of the points close wounds (1.13b at 20 health and bleeding: kit charges go, wounds stay). **Improving Shot (all ranks):** a marksmanship practice gain (stat 8) counts x 2 in his own progress; the level share and losses stay. Card: "Bandage: patient -20 to be hit[, both -10 more].[ Aid: 2 AP to start, stops bleeding.] Shot practice x2. Won't leave the hurt." **No One Left Behind (all ranks, downside):** in the Traverse check (traverse.rs, after step 5, in and out of a fight) Doc refuses the sector exit while he is in the sector and alive, another merc there (in-sector + alive) bleeds (+0x186 = 1) or has under 15 health, and a merc there carries a first aid kit or a medical kit in one of his 12 places; Doc says DAY 17 (host op 54, the same text 1.13b gives the selected merc when a teammate is under 15 health) and the squad stays. 1.13b already refuses under 15 health, so the new case a player sees is a bleeding teammate at 15+ health. Unit tests triage_rules + triage_cover_in_hit_chance (the real hit chance routine); smoke `merc_perks_doc` (the leave: held in sector 59 with Doc + kit + a bleeding teammate, sector 49 with the mod off, no kit, no bleeding or no Doc; a fight: AP after the start 19 at Rank II, 16 in 1.13b and Rank I; marksmanship progress +10 vs +5; a day: wounds 70 -> 55 and no bleeding at Rank II, 1.13b still bleeding at 70). |
-| **Eager Student** | Beth | Insert #15515 part 8 (design #109 c15408 + c15416; kind Mixed; ranks I-III; start level 1; she keeps Informer). **Watch and Learn:** In the morning duties (duties.rs, the ON DUTY branch, after the health practice): when Beth (profile 8) was ON DUTY (duty 0, in the team), each of MED, MRK and DEX in which a teammate ON DUTY (duty 0, in the team, health > 0) has 20 or more over her value gets TRAIN practice (flag 1): (100 - her value) x 12 for MED and MRK, x 4 for DEX (the TRAIN amounts), half at Rank I, full from Rank II (level 2). **Follow My Lead:** in the hit chance (aim.rs, after the In and Out term) Beth gets +10 (Rank I, II) / +20 (Rank III, level 3) when the soldier on the target tile (not a merc slot) carries a mark. A merc slot other than Beth marks its target in Fire gun step 4 (the tile's occupant, after that shot's chance). **Pick (code read):** "since her last turn" = a mark holds for the mercs' turn it was made in and the next one: after each mercs' turn refill (turns.rs New turn after step 12) this turn's marks become the old ones and the old ones go, so a teammate's shot and an interrupt shot in the enemies' turn both count; the morning and a new game clear the marks. Perks side file version 9 (+16 bytes: the two marks u64 LE; QUICK.FND 666); an older file loads with no marks. **Benched** (downside, design #109 c15416, every rank): in the morning after a day on REST duty (duty 1), in Morning duties (before the stat changes), each of her progress values for AGI, DEX, WIS, MED, EXPL, MECH, MRK above 0 becomes 0; a value below 0, health and level progress stay. Card: "Duty day with a mate 20+ better: [half ]a train day in MED, MRK, DEX. +10 (+20) hit on a mate's target. Rest day: gains lost." Unit test eager_student_rules; smoke `merc_perks_beth` (a night to day 4: MED / DEX progress gains at Rank I and II, 1.13b none, MRK with a teacher only 5 better: none; a REST night: AGI / MED progress 90 / 50 -> 0 / 0, MRK -40 stays, 1.13b keeps all; a fight: Beth's chance at an enemy merc 2 shot at 24 / 34 at Rank I / III, 1.13b 14, no shot before: 14). |
-| **Brown Noser** | Bud | Insert #15515 part 9 (design #109 c15411; kind Mixed; ranks I-III; start level 2; he keeps Informer). **Loyal Pay:** each level he gains raises his pay x 1.25 in place of x 1.5 (stats.rs stat changes 6a, the same step rounding; a level loss stays x 2/3): $1,100 -> $1,375 -> $1,700. **Teacher's Pets** (Rank II, level 3): while a live Bud at Rank II+ is in the morning team (records 0..7 up to the first not in the sector), the other Informers (personality +0x19C = 1) also gain levels at x 1.25; Gary keeps his Roachburn Blood x 1.75. **Inside Track:** in the hit chance (aim.rs) Bud gets +3 (Rank I, II) / +5 (Rank III) per other Informer in the sector (alive, personality 1), up to +12 / +20. **Not With My Hands** (downside, every rank): his duty menu leaves out DOCTOR and REPAIR (the duty flags F3 and F5, as 1.13b does for a merc with no kit). **Pick (code read):** no DAY 6 quote, since a left-out menu entry gets no click; the Leave check (a selected merc on DOCTOR or REPAIR without the flag goes back ON DUTY) also covers an old save. The profile salary copy at the morning (profile sync) keeps the lower pay. Card: "Level pay x1.25[, Informers too]. +3 (+5) hit per Informer on the team (max +12 / +20). No DOCTOR or REPAIR duty." Unit test brown_noser_rules. **TEST PASS (2026-12-02):** smoke `merc_perks_bud` (morning pay 410 -> 510, 1.13b 620; Beth with Bud at Rank II 330 -> 410, Rank I / 1.13b 495; chance 14 -> 17 / 20 with 1 / 2 Informers, 24 at Rank III; duty menu greys DOCTOR / REPAIR, Grunty's menu the same both ways; A.I.M. card); 4 planted faults red; grab #76 c15595. No side-file state (pure rules). |
-| **Competent** | Vicki | Insert #15515 part 10 (design #109 c15412; kind Mixed; ranks I-III; start level 3, Rank II at 4, Rank III at 5+). Every shot of Vicki gets floor((rank + 1) x L - n1) to hit, at most +20: L = the average level (+0x192) of the team in the sector (alive, +0x182 / +0x183 non-zero, Vicki included), n1 = the level 1 mercs there. Below 0 is a malus. Counted again at each shot (aim.rs, after Bud's Inside Track). No save data. Card: "+2 (+3, +4) hit per average team level, -1 per level 1 mate (max +20)." Unit test competent_rules (the design's table and examples); smoke `merc_perks_vicki` (team at level 3 / 4 / 5 / 6: +6 / +12 / +20 / +20 over 1.13b; Vicki 3 with seven level 1 mates: -5; A.I.M. card); 3 planted faults red. |
-| **Big Ears** | Ears | Kind Mixed; ranks I-III; start level 1; he keeps Informer (design #109 c15413). **Hearing:** +3 / +5 / +7 (Rank I / II / III) on his hearing bonus; 1 point is about 1 tile of hearing range. The bonus is set at the sector start, at each inventory change and at 1.15m wear. **Master of None** (downside, every rank): practice raises none of his stats 1 to 8 above 75. A stat that is already above 75 keeps its value. Card: "Hearing +N: hears noises from farther away. Practice stops at 75 in every stat." Smoke `merc_perks_ears`. |
+The numbers are not final. A later balance pass can change them.
+
+## How to read this page
+
+- **To hit** numbers are added to the chance to hit, before the game limits the chance to 1..99.
+- **AP** = action points. "Rounded up" means a cost never drops to 0 by the rule.
+- **Rank I** is the trait when the merc joins. **Rank II** comes after 1 level gained, **Rank III** after 2 or
+  more. A level lost drops the rank again. On the A.I.M. page, the rank follows the merc's level there.
+- "He keeps X" means the merc still has his 1.13b trait X next to the new one.
+
+## The new traits, merc by merc
+
+### Knife Surgeon (Raffi)
+
+Raffi is deadly and quiet with a knife in his hand.
+
+- With a knife in his hand, knife attacks and walking cost 3/4 of the AP (rounded up).
+- With a knife in his hand, his steps are 5 points quieter.
+- His knife hit chance uses agility x 3 + dexterity.
+- **Rank II:** + 10 to hit with a knife in his hand.
+- **Rank III:** his steps are 10 points quieter in all.
+
+### Bastion (Turtle)
+
+Turtle turns heavy armour into action, and shoots best when he holds his ground.
+
+- Armour gives him AP: + 1 for any armour, and more for better armour. Examples: no armour 8 AP, basic helmet
+  and Kevlar vest 13 AP, a full kit 17 AP.
+- **Dug In:** his gun shots cost 1/4 less AP (rounded up) when he did not walk this turn or last turn. Turns,
+  posture changes and shots are not walks. A sector entry or the start of a fight counts as a walk.
+- **Rank II:** Dug In shots also get + 10 to hit.
+- **Rank III:** Dug In needs only "no walk this turn".
+- He keeps Cannot Swim.
+
+### Quick Draw (Tex)
+
+Tex is fast with a pistol on a new target.
+
+- His first pistol shot at a new target costs 2 AP less (at least 1) and gets + 15 to hit.
+- A walk order, or a hit that he takes, gives him a new draw.
+- **Rank II:** + 20 to hit on the draw shot. **Rank III:** + 25.
+
+### Pacifist (Biff)
+
+Biff shoots well but never kills.
+
+- + 10 to hit.
+- His hits never take a soldier below 1 health, so no death counts as his kill.
+- This trait takes the place of his 1.13b trait Quits After a Kill: he never gets a kill, so he never quits.
+- **Rank II:** + 15 to hit. **Rank III:** + 20.
+
+### Blast Proof (Kaboom)
+
+Kaboom shrugs off explosions.
+
+- A blast does 1/10 of its damage to him (rounded down).
+- **Rank I:** stun and gas work on him as in 1.13b.
+- **Rank II:** gas does half its stun and half its damage.
+- **Rank III:** gas does not affect him at all: no stun, no damage, no cough.
+- He keeps Forgetful.
+
+### Pitcher (Wink)
+
+Wink is the team's throwing arm.
+
+- His throws go 2 squares farther and get + 10 to hit.
+- A thrown item that does not explode hits for 1 to 4 + dexterity / 10.
+- A rock that he throws comes back to his empty hand. His rock aims for the head and knocks the wind out of the
+  target (2 x breath loss).
+- He starts with a **baseball**: + 2 damage when he throws it. Any merc can throw a baseball like a rock, and it
+  lands as a baseball. The store does not buy it.
+- **Rank II:** throws go 3 squares farther. His baseballs become **worn baseballs** (+ 2 damage).
+- **Rank III:** throws go 4 squares farther. His baseballs become **spiked baseballs** (+ 4 damage).
+
+The balls change at the morning when his rank goes up, but only the balls in his hands and vest pockets. A ball on
+the ground or with another merc stays as it is.
+
+### Lab Rat (Larry)
+
+Larry's experiments change him from day to day.
+
+- On 1 morning in 3, one of seven stats changes by 5 to 15 points for that day: agility, dexterity, wisdom,
+  medical, explosives, mechanical or marksmanship.
+- The stat goes up 6 times in 10 (never above 100), else it goes down (never below 85 % of his normal value).
+- He says a line about it at his next turn. The changed stat shows in blue.
+- **Rank II:** up 7 times in 10. **Rank III:** up 8 times in 10.
+- He keeps Forgetful.
+
+### Body Slam (It)
+
+It fights with his bare fist, and nothing knocks him down.
+
+- His empty hand fights as a knife with + 15 to hit. A hit knocks a standing target down and stuns it.
+- Shots and blasts never knock him down, and a blast stuns him half as much.
+- His fist shows in his empty hand box.
+- **Rank II:** + 20 to hit with his fist. **Rank III:** + 25.
+- He keeps Cannot Swim.
+
+### Lone Wolf (Wolf, Lynx)
+
+Wolf and Lynx work best alone.
+
+- Alone (no merc who can act within 5 squares): + 10 to hit with every weapon, and steps 5 points quieter.
+- Crowded (a merc who can act within 2 squares): - 5 to hit. Wolf and Lynx next to each other are both crowded.
+- **Rank II:** + 15 to hit when alone. **Rank III:** + 20. The crowded - 5 stays at every rank.
+
+### Lazarus (Needle)
+
+Needle does not let a teammate die.
+
+- When a teammate drops to 0 health, he lies **dying** at 1 health instead. This needs Needle in the same sector,
+  alive with 15 or more health, and a save left today. Needle says "We won't leave the wounded behind!"
+- Needle has 1 save a day.
+- A dying merc has 3 bleed ticks to live (in a fight, about 3 turns). First aid from any merc saves him; after that
+  the normal bleeding rules hold.
+- A new hit on a dying merc kills him.
+- Needle cannot save himself. Drowning and deaths of the story are not saved.
+- **Rank II:** his first aid gives 1.5 times the points for the same kit use, and on doctor duty he heals 1.5
+  times as much with the same supplies.
+- **Rank III:** 2 saves a day, and + 15 to hit with every weapon.
+- He keeps Poor Shot.
+
+### Roachburn Blood (Gary)
+
+Gary learns fast, but his family name costs money. This trait has no ranks.
+
+- **Learns fast:** the experience that raises his level counts double. A loss counts normally.
+- **Family training:** at each new level he gains + 5 marksmanship, + 3 agility, + 3 dexterity and + 2 health
+  (never above 100).
+- **Downside:** at each new level his pay goes up 1.75 times, not 1.5 times.
+- He keeps Informer.
+
+### Sibling Rivalry (Gary, Larry)
+
+The Roachburn brothers try to beat each other. This trait has no ranks.
+
+- With Gary and Larry in the same sector, the brother with fewer kills this contract gets + 10 to hit. A tie
+  gives no bonus.
+- When a kill puts one brother ahead, he says "I'm gonna make this guy sorry he ever messed with me!"
+- The 1.13b hate rules between the two are off: they do not refuse to join, give ultimatums, fight at night or
+  leave because of each other.
+- Gary always shows this trait. Larry shows it only while Gary is on the team.
+
+### Old Hand (Sam)
+
+Sam teaches the young mercs and smells a trap, but he gets out of breath. This trait has no ranks.
+
+- **Mentor:** while Sam is in the sector, a teammate with a lower level gets 1.5 times the experience for his
+  level.
+- **Trap sense:** with no working mine detector, each time he looks around he can find a hidden mine next to him.
+  The chance is wisdom / 2 % (Sam: 45 %). A find marks the mine with a blue flag, as a detector does. At his first
+  find in a sector he says "This area looks kinda setup to me!"
+- **Downside:** steps and actions cost him 1.25 times the breath (rounded up).
+
+### Fix the Unfixable (Boss)
+
+Boss keeps the whole team's gear running, but he wants his pay.
+
+- **Team repair:** on repair duty, the repair points left after his own gear go to the gear of his teammates.
+- His tool kit never wears out.
+- **Demanding (downside):** when the morning pay is short, Boss leaves first, unpaid, with a parting line.
+- **Rank II:** a jam in his gun clears at once, with no roll.
+- **Rank III:** his repairs go up to 110 % condition. A gun at 110 % never jams or breaks. A kit merge and a
+  sector load still limit items to 100 %.
+
+### Smart Charges (Smoke)
+
+Smoke handles explosives well, but A.I.M. fines him when his blasts hurt the team.
+
+- **Safe disarm:** a failed disarm that misses by less than 15 does not explode. It counts as a stop, and he
+  can try again.
+- **Salvage:** a mine, detonator or plastic explosive that he disarms comes back at 50 % condition (1.13b: 1 to
+  10 %).
+- **Never dud:** an explosive that he throws always goes off. An explosive below 10 % condition still does not
+  leave his hand, as in 1.13b.
+- **Probation (downside):** when his blast hurts a teammate, A.I.M. takes one day of his pay from your money,
+  once per explosion.
+- **Rank II:** every failed disarm is safe, and disarmed charges come back at 100 %.
+- **Rank III:** his explosions reach 1 ring farther (grenade 2 -> 3, big blast 4 -> 5). Gas clouds keep their
+  size.
+
+### In and Out (Jimmy)
+
+Jimmy is a thief: fast with locks and loot, and tempted by cash.
+
+- **Lock pick:** his skill is mechanical x dexterity / 100 + level x 5 (1.13b also multiplies by wisdom). A
+  failed pick never wears his kit.
+- **Pick reward:** when he picks a door lock, he gets half his maximum AP back at once, then + 3 maximum AP for
+  2 turns. This works once per door per day.
+- **Smash and grab:** picking up an item costs 3 AP (1.13b: 4).
+- **Crates:** with a crowbar, a crate lock counts as 3/4 as strong.
+- **Honest Criminal (downside):** a merc who carries the team's cash can run off with it. Jimmy does so at 2 days
+  of pay ($1,600), not 3.
+- **Rank II:** the mission safe also uses his lock formula. Pick-up 2 AP. Crates 2/3 as strong. Pick reward
+  + 3 AP and + 10 to hit for 2 turns.
+- **Rank III:** pick-up 1 AP. Crates 1/2 as strong. Pick reward + 5 AP and + 10 to hit for 3 turns.
+
+### Triage (Doc)
+
+Doc protects his patients and will not leave the wounded.
+
+- **Cover:** while Doc bandages a teammate, the patient gets the same - 20 to be hit that Doc gets.
+- **Improving Shot:** his marksmanship practice counts double.
+- **No One Left Behind (downside):** Doc refuses to leave the sector while a teammate there bleeds or has under
+  15 health, and someone there carries a first aid kit or a medical kit. (1.13b already refuses under 15 health;
+  the new case is a bleeding teammate with 15 or more.)
+- **Rank II:** first aid starts for 2 AP (1.13b: 5), and his first aid stops bleeding at any health.
+- **Rank III:** Doc and his patient get - 10 more to be hit.
+
+### Eager Student (Beth)
+
+Beth learns from better mercs and follows their lead, but she hates to sit out.
+
+- **Watch and Learn:** after a day ON DUTY with a teammate on duty who is 20 or more points better in medical,
+  marksmanship or dexterity, she gets half a training day in that stat.
+- **Follow My Lead:** + 10 to hit on an enemy that a teammate shot at since her last turn.
+- **Benched (downside):** after a REST day she loses the progress toward her next stat points.
+- **Rank II:** a full training day. **Rank III:** + 20 to hit on a teammate's target.
+- She keeps Informer.
+
+### Brown Noser (Bud)
+
+Bud is cheap and well connected, but he does not get his hands dirty.
+
+- **Loyal Pay:** at each new level his pay goes up 1.25 times, not 1.5 times ($1,100 -> $1,375 -> $1,700).
+- **Inside Track:** + 3 to hit for each other Informer in the sector, at most + 12.
+- **Not With My Hands (downside):** he takes no DOCTOR and no REPAIR duty.
+- **Rank II:** the other Informers on the team also get the 1.25 pay rise (Gary keeps his 1.75).
+- **Rank III:** + 5 to hit for each other Informer, at most + 20.
+- He keeps Informer.
+
+### Competent (Vicki)
+
+Vicki shoots better with a seasoned team.
+
+- Each shot gets + 2 to hit for each point of the team's average level, minus 1 for each level 1 merc in the
+  sector, at most + 20. The result can be below 0.
+- Example: a team at average level 3 with no level 1 merc gives + 6.
+- **Rank II:** + 3 per average level. **Rank III:** + 4.
+
+### Big Ears (Ears)
+
+Ears hears everything, but he is a jack of all trades.
+
+- **Hearing:** + 3 hearing (about 3 tiles more hearing range).
+- **Master of None (downside):** practice never raises one of his stats above 75. A stat already above 75 keeps
+  its value.
+- **Rank II:** hearing + 5. **Rank III:** hearing + 7.
+- He keeps Informer.
 
 ## 1.13b traits with a new rule
 
-| 1.13b name (strategy guide) | Name with the mod | Mercs | 1.13b rule | Rule with the mod on |
-|---|---|---|---|---|
-| Over-Enthusiastic (OverEnth) | **Relentless** | Screw, Reuban, Fidel, Leech, Skitz | After he fires at a target he refuses other orders while that target lives. | His shots at the locked target cost 1 AP less (at least 1). The lock uses the OverEnth fix rule (below) even when the OverEnth fix row is off. |
-| Nervous | **Nervous Alone** | Speck | With no merc within 5 squares he gets nervous and says so. | After 2 turn ends in a row with no merc who can act within 5 squares: +2 AP per turn, but he tires half again as fast while he stays alone. A friend who comes near resets the count. |
-| Native (no name in the strategy guide) | **Native** (same name) | Elio, Hamous, Juan, Wahan (native guides) | Heat tires him 1/5 as much (as in shade or deep water); no pay. | Rough ground (brush, swamp, deep grass) costs him less AP: the AP a step costs above plain ground is halved, rounded up (2 more becomes 1 more, 4 more becomes 2, 6 more becomes 3). The Path AP number shows his price. The path search keeps the 1.13b prices. A step onto rough ground tires him 3/4 as much. The heat rule stays. Hector, the guards and the tappers carry the same trait value and get no new rule. |
+### Relentless (1.13b: Over-Enthusiastic) — Screw, Reuban, Fidel, Leech, Skitz
 
-The OverEnth fix rule (setup row "OverEnth fix", `fixed_perks = on`): the lock holds only while his gun can fire
-(rounds left, not jammed, not broken) and while he sees his target himself; the lock follows the soldier, not the
-square; his hand boxes stay closed while it holds; a knife locks him only next to his target.
+In 1.13b, after he fires at a target he refuses other orders while that target lives.
+
+- With the mod, his shots at the locked target cost 1 AP less (at least 1).
+- The lock follows the **OverEnth fix** rules even when that setup row is off: the lock holds only while his gun
+  can fire (rounds left, not jammed, not broken) and while he sees the target himself. It follows the soldier,
+  not the square. His hand boxes stay closed while it holds. A knife locks him only next to the target.
+- **Rank II:** + 5 to hit on the locked target. **Rank III:** + 10.
+
+### Nervous Alone (1.13b: Nervous) — Speck
+
+In 1.13b, with no merc within 5 squares, he gets nervous and says so.
+
+- **Rank I:** after 2 turn ends in a row with no merc who can act within 5 squares, he gets + 2 AP a turn, but he
+  tires 1.5 times as fast while he stays alone. A friend who comes near starts the count again.
+- **Rank II, Steady Alone:** + 2 AP as soon as he is alone, with no extra tiring.
+- **Rank III, Steady Hands:** also repairs 1.5 times as fast, and a failed lock pick never wears his kit.
+
+### Native — the native guides Elio, Hamous, Juan, Wahan
+
+In 1.13b, heat tires him only 1/5 as much, and he takes no pay.
+
+- With the mod, rough ground (brush, swamp, deep grass) costs him less AP: the extra AP over plain ground is
+  halved, rounded up (2 more becomes 1 more, 4 becomes 2, 6 becomes 3). The path AP number shows his price.
+- A step onto rough ground tires him 3/4 as much. The heat rule stays.
+- Hector, the guards and the tappers have the same trait value in the game files, but get no new rule. Native
+  has no ranks.
 
 ## 1.13b traits with a new name only
 
@@ -53,101 +298,74 @@ square; his hand boxes stay closed while it holds; a knife locks him only next t
 | Forgets | Forgetful | Larry, Moses, Bernie, Pops, Kaboom |
 | Non Swim | Cannot Swim | Hitman, Turtle, Sparky, It |
 | Bad Shot | Poor Shot | Needle, Eli, Wally |
-| Wimpy Conscience | Quits After a Kill | Biff (with the mod his Pacifist trait replaces it) |
+| Wimpy Conscience | Quits After a Kill | Biff (with the mod, Pacifist takes its place) |
 
 ## Rules for every merc
 
-| Rule | Mercs | Rule with the mod on |
+- **Concussed:** a head hit that the helmet does not stop can give a concussion (2 % per point of damage, at most
+  50 %). For 2 days he is Forgetful. A merc who is already Forgetful forgets 1 step in 8, not 1 in 15. A new
+  head hit starts the 2 days again. "NAME has a concussion!" shows with the head-hit message, and the stat card
+  shows CONCUSSED and the days left in red. Death or dismissal ends it.
+- **Throw practice:** a thrown rock or baseball trains dexterity, not explosives. Grenades and other thrown
+  explosives train explosives, as in 1.13b.
+
+## Joke traits
+
+**Setup:** tab CAMPAIGN, row **Joke traits** under New traits, off by default. Joke traits work only with New
+traits on.
+
+### Evil Eye (Needle)
+
+Enemies get - 15 to hit when they shoot, throw at or strike Needle. Enemies may pick other targets because of it.
+It shows as a second trait name after Lazarus.
+
+### Murderer (Reuban)
+
+Some mornings Reuban picks a victim on the team and says "I fix NAME tonight!". That night he kills the victim. After
+each kill he takes part of every stat in which the victim was better.
+
+| Rule | Fair (Joke traits off) | Joke (Joke traits on) |
 |---|---|---|
-| **Concussed** | every merc | A head hit that the helmet does not stop can give a concussion (2 % per point of damage, at most 50 %). For 2 days he is Forgetful; a merc who is already Forgetful forgets 1 in 8 steps in place of 1 in 15. A new head hit sets the 2 days again. The message "NAME has a concussion!" comes with the head-hit message; the stat card and the inventory tip show CONCUSSED and the days left in red. His own trait stays. Death or a dismiss ends it. |
-| **Throw practice** | every merc | A thrown rock or baseball trains dexterity, not explosives (the throw; a hit trains no stat in 1.13b either). Grenades and other thrown explosives train explosives as in 1.13b. |
+| Chance each morning | 5 % + 5 % per kill, at most 50 % | 25 % + 15 % per kill, at most 100 % |
+| Victim | a live teammate, not a native guide, level no higher than his | any level from Rank III |
+| Stat gain per kill | 1/4 of the gap (Rank II 1/3, Rank III 1/2), rounded up | the whole gap, + 3 to all 8 stats |
+| Level experience | victim level x 500 | victim level x 1000 |
+| Top (Reuban only) | stats 100, level 10 | stats 127, level 20 |
 
-## Name colours (Insert #15420)
+The 8 stats are health, agility, dexterity, wisdom, medical, explosives, mechanical and marksmanship. Example (Rank
+I, fair, Reuban at level 1 kills Ivan): health 66, agility 56, dexterity 53, wisdom 42, medical 1, explosives 11,
+mechanical 3, marksmanship 47.
 
-Each trait name shows in the colour of its kind (A.I.M. merc page and TRAIT page, held stat card, inventory tip). Only
-the name changes colour: "Trait:", commas, the card text and the "TRAIT:" label keep theirs, and the discover "?" keeps
-the old colour. The colours go with the "Traits" row (`perk_display`); off = no trait names. Gold and brick red differ
-mainly in brightness, so a red-green colour blind player still sees two kinds.
+### Prankster (Smoke)
 
-| Kind | Colour (A.I.M. / tactical palette) | Traits |
-|---|---|---|
-| Good | gold 0x10 / 237 | Knife Surgeon, Bastion, Quick Draw, Blast Proof, Pitcher, Body Slam, Native, Informer (Snitch), Steady Alone, Steady Hands, Lazarus, Sibling Rivalry |
-| Mixed | gray 0xE7 / 231 | Lab Rat, Lone Wolf, Pacifist, Relentless (Over-Enthusiastic, OverEnth), Nervous Alone (Rank I), Roachburn Blood, Old Hand, Fix the Unfixable, Smart Charges, In and Out, Triage, Eager Student, Brown Noser, Competent, Big Ears |
-| Bad | brick red 0x5E / 94 | Forgetful (Forgets), Cannot Swim (Non Swim), Poor Shot (Bad Shot), Quits After a Kill (Wimpy Conscience, WimpCon), Nervous, Concussed |
-| Joke | a colour per letter: 0x42 0x16 0x91 0x17 / 66 22 135 160 | Murderer, Evil Eye, Prankster |
+On 1 morning in 5, Smoke plays a prank on one live teammate. That teammate's first grenade or other explosive throw
+of the day lands 2 squares short, toward the thrower. The next morning ends the prank. With UI revamp on, the day log
+names the victim.
 
-The table is `perks::trait_kind` (every name listed, no default; unit test `trait_kind_every_name`).
+## How the traits show
 
-## Ranks (Insert #14891)
+**Setup:** tab CAMPAIGN, row **Traits**.
 
-A trait grows when its merc gains levels. Rank = 1 + the levels he gained since the start of the game (his level in
-the new-game table), at most Rank III. A level lost drops the rank. With the mod off there are no ranks.
+- **Show:** the A.I.M. page has a line "Trait: NAME". The GEAR / BIO button also opens a TRAIT page with a short
+  card for each trait. The merc's stat card and inventory tip list his traits. A trait bonus (Larry's dose,
+  Bastion or Nervous Alone AP) shows in blue.
+- **Find:** the same places show "Trait: ?" until the trait acts once in play. What you saw stays seen in your
+  saves.
+- **Off:** no trait line, no TRAIT page and no trait rows, as in 1.13b.
 
-| Trait | Rank II | Rank III | Built |
-|---|---|---|---|
-| Quick Draw (Tex) | draw shot +20 to hit | +25 | yes |
-| Pacifist (Biff) | +15 to hit | +20 | yes |
-| Body Slam (It) | bare hand +20 to hit | +25 | yes |
-| Lone Wolf (Wolf, Lynx) | alone +15 to hit | +20 (crowded -5 at every rank) | yes |
-| Bastion (Turtle) | Dug In shots +10 to hit | Dug In needs only "no walk this turn", keeps the +10 | yes |
-| Knife Surgeon (Raffi) | +10 to hit with a knife in hand | + walks 5 points quieter again (10 in all) | yes |
-| Pitcher (Wink) | throws 3 squares farther (was 2); his baseballs become worn baseballs (+2 damage) | 4 squares farther; his baseballs become spiked baseballs (+4 damage) | yes |
-| Lab Rat (Larry) | the stat goes up in 7 of 10 doses (was 6) | 8 of 10 | yes |
-| Speck: Nervous Alone -> Steady Alone -> Steady Hands | Steady Alone: +2 AP as soon as he is alone, no extra tiring | Steady Hands: + repairs 3/2 as fast, a failed lock pick never wears his kit | yes |
-| Relentless (Reuban, Fidel, Leech, Skitz, Screw) | shots at the locked target +5 to hit (keeps 1 AP less) | +10 | yes |
-| Blast Proof (Kaboom) | gas stun and gas damage half (blasts stay 1/10) | gas does not affect him: no stun, no damage, no cough | yes |
-| Lazarus (Needle) | his first aid gives 3/2 of the points | 2 saves a day (1 before); +15 to hit | yes |
-| Murderer (Reuban) | takes 1/3 of each better stat (Rank I 1/4) | takes 1/2; with Joke traits on, any victim level | yes |
-| Fix the Unfixable (Boss) | a jam in his hand clears at once | his repairs go to 110% | yes |
-| Smart Charges (Smoke) | every failed disarm cancels (Rank I: only a miss under 15); disarmed charges come back at 100% (Rank I 50%) | + his explosions reach 1 ring farther | yes |
-| In and Out (Jimmy) | pick-up 2 AP (3 before); crates x2/3 (3/4 before); the mission safe uses his lock formula; door buff +3 AP, +10 to hit, 2 refills | pick-up 1 AP; crates x1/2; buff +5 AP, +10 to hit, 3 refills | yes |
-| Triage (Doc) | first aid starts for 2 AP and stops bleeding | -10 more to be hit for Doc and his patient | yes |
-| Eager Student (Beth) | a full train day (half before); +10 to hit on a mate's target | +20 to hit on a mate's target | yes |
-| Brown Noser (Bud) | other Informers also gain levels at x1.25; +3 to hit per Informer (max +12) | +5 per Informer (max +20) | yes |
-| Competent (Vicki) | +3 to hit per average team level (+2 before) | +4 per average team level | yes |
-| Big Ears (Ears) | hearing +5 (+3 before) | hearing +7 | yes |
+A trait at Rank II or III shows its rank after its name ("Quick Draw II"), and its card gives the numbers of that
+rank.
 
-Native, Roachburn Blood (Gary), Sibling Rivalry (Gary, Larry) and Old Hand (Sam) have no ranks.
+Each trait name has the colour of its kind:
 
-**Wink's balls (Insert #14893):** three items: Baseball (+2 damage in his hand), Worn baseball (+2), Spiked
-baseball (+4). The damage follows the ball. At the morning stat changes, when his rank goes up, each ball in his
-hands and vest pockets changes: a baseball becomes worn at Rank II; a baseball or a worn one becomes spiked at Rank
-III. A ball on the ground or with another merc does not change. Any merc throws all three like a rock; each lands as
-itself; the store takes none.
+- **Gold** = good: Knife Surgeon, Bastion, Quick Draw, Blast Proof, Pitcher, Body Slam, Native, Informer, Steady
+  Alone, Steady Hands, Lazarus, Sibling Rivalry.
+- **Gray** = mixed: Lab Rat, Lone Wolf, Pacifist, Relentless, Nervous Alone (Rank I), Roachburn Blood, Old Hand,
+  Fix the Unfixable, Smart Charges, In and Out, Triage, Eager Student, Brown Noser, Competent, Big Ears.
+- **Brick red** = bad: Forgetful, Cannot Swim, Poor Shot, Quits After a Kill, Nervous, Concussed.
+- **A colour per letter** = joke: Murderer, Evil Eye, Prankster.
 
-**How a rank shows:** a ranked trait at Rank II or III shows its rank after its name ("Quick Draw II", "Pitcher III")
-on the stat card TRAIT row, the inventory tip and the A.I.M. TRAIT page, and its card gives the numbers of that rank.
-On the A.I.M. page the rank comes from the merc's level there. A trait whose ranks are not built yet keeps its plain
-name.
+Gold and brick red differ mostly in brightness, so a player with red-green colour blindness still sees two kinds.
 
-## Joke traits (setup row "Joke traits", `joke_traits`; Insert #15349)
-
-A group switch under Traits, off at the start. It counts only with New traits on. Each joke trait gets a row here.
-
-**Evil Eye (Needle; Insert #15515 part 1, design #76 c15356).** An enemy (slot 0x28 and up) gets - 15 chance to hit when the target is Needle on the team: gun shots (the soldier on the target tile), throws (the soldier on the target tile) and blows, before the 1..99 clamp. The enemy aim pick reads the same chance, so enemies may pick other mercs. Shown as a second trait name after Lazarus, only with Joke traits on; it shares Needle's FOUND bit with Lazarus.
-
-**Murderer (Reuban, ranked).** Design #76 c15348. Wired (2026-12-01): trait name + card (kills, chance of the next morning), morning roll + warning (op 291 with the victim; "I fix NICK tonight!", text box always, the retail voice only for Ivan; no roll after his retail ultimatum that morning), night kill in the overnight departures (retail kill path), absorb into record + profile + level progress, joke tops 127 / level 20 in the morning step, side file version 5 (kills, pick). Joke tops in other formulas (2026-12-01): in the hit chance wound cut and tired cut Reuban's level counts at most 10 and his dexterity at most 100 (above level 11 or dexterity 110 the retail terms turn negative, so a wound or low energy would raise his chance); the panel and assignment health bars draw a health max above 100 at the scale of 100 (the card number stays real). Some mornings Reuban picks a victim, says "I fix
-NAME tonight!", and kills the victim that night by the retail Over-Enthusiastic kill. After each kill (the retail Ivan
-kill too) he takes part of each stat where the victim is better.
-
-| rule | fair (Joke traits off) | joke (Joke traits on) |
-|---|---|---|
-| morning chance | 5 + 5 per kill, top 50 % | 25 + 15 per kill, top 100 % |
-| victim | team merc, alive, not a native guide, level <= his | any level from Rank III |
-| stat gain | 1/4, 1/3, 1/2 of the gap by rank, half up | the whole gap, + 3 to all 8 stats |
-| level progress | victim level x 500 | victim level x 1000 |
-| top (Reuban only) | 100, level 10 | 127, level 20 |
-
-The 8 stats: health, agility, dexterity, wisdom, medical, explosives, mechanical, marksmanship. Example (rank I, fair,
-Reuban L1 kills Ivan): HLT 66, AGI 56, DEX 53, WIS 42, MED 1, EXP 11, MECH 3 (2.5 rounds up), MRK 47.
-
-## How the traits show (setup row "Traits", `perk_display`)
-
-- **Show**: the A.I.M. page has a line "Trait: NAME" at the top of the text panel. The GEAR / BIO button goes
-  BIO -> GEAR -> TRAIT: the TRAIT page shows a short card for each trait. The stat card of a merc lists his
-  traits. A bonus of a trait (Larry's dose, Bastion or Nervous Alone AP) shows in blue.
-- **Find**: the same places show "Trait: ?" until the trait acts once in play; what you saw stays seen in your saves.
-- **Off**: no trait line, no TRAIT page and no trait rows, as in 1.13b.
-
-The Traits row works with New traits off too. Then it shows only the 1.13b trait, under its strategy guide name, with
-the 1.13b rule. A merc never shows both names of one trait.
+The Traits row works with New traits off too. Then it shows only the 1.13b trait, under its strategy guide name
+(Snitch, Forgets, Over-Enthusiastic, Nervous, Non Swim, Bad Shot, Wimpy Conscience), with the 1.13b rule.
