@@ -27,7 +27,7 @@ signatures         333   verified 120, traced 213
 ```
 <!-- status:end -->
 
-Original bugs that the port keeps: [docs/original_bugs.md](docs/original_bugs.md).
+Original bugs that the port keeps: [docs/original_bugs.md](original_bugs.md).
 
 ## Run the port
 
@@ -38,23 +38,23 @@ cd port/ja1front
 ```
 
 `build/game113b/` comes from `validate/patch113b.sh` (`./t check` runs it). The window needs SDL2 dev files. Other
-modes (`--play SAVE`, `--script`, `--serve`, `--png`): [port/ja1front/README.md](port/ja1front/README.md),
-[docs/serve.md](docs/serve.md).
+modes (`--play SAVE`, `--script`, `--serve`, `--png`): [port/ja1front/README.md](../port/ja1front/README.md),
+[docs/serve.md](serve.md).
 
 ## Inside
 
 | Path | What it holds |
 | --- | --- |
-| [`port/ja1logic/`](port/ja1logic/README.md) | the port's game logic: Rust library with a C interface (`include/ja1logic.h`) |
-| [`port/ja1front/`](port/ja1front/README.md) | the port's front end: window, screens, input, file reads from the CD image |
-| [`tools/`](tools) | RE tools behind `./t` (LE loader, disassembler, Unicorn emulator, live bridge), and Python analysis copies of original routines used by the diff tests (not the port) |
-| [`validate/`](validate/README.md) | checks against the original: diff tests, gate tests, live checks in DOSBox-X, save states |
-| [`defs/`](defs) | struct layouts, typed globals and function signatures (`types.toml` is the single source of truth) |
-| [`labels.csv`](labels.csv) | names and comments for addresses in `JA.EXE` |
-| [`docs/`](docs/README.md) | behaviour notes (`spec/`), the strategy guide pages, mode notes |
-| [`REVERSE.md`](REVERSE.md) | the RE notes: binary layout, memory map, findings per game system |
-| [`THIRD_PARTY.md`](THIRD_PARTY.md) | credits for third-party work the port uses (the 1.15m fan fixes, #70) |
-| [`scripts/`](scripts) | player launchers that the ja1-port packages carry (`setup.sh` / `setup.bat`, `dgconvert.sh` / `dgconvert.bat`) and `package.sh` (the package folder, default build/pkg; no game data) |
+| [`port/ja1logic/`](../port/ja1logic/README.md) | the port's game logic: Rust library with a C interface (`include/ja1logic.h`) |
+| [`port/ja1front/`](../port/ja1front/README.md) | the port's front end: window, screens, input, file reads from the CD image |
+| [`tools/`](../tools) | RE tools behind `./t` (LE loader, disassembler, Unicorn emulator, live bridge), and Python analysis copies of original routines used by the diff tests (not the port) |
+| [`validate/`](../validate/README.md) | checks against the original: diff tests, gate tests, live checks in DOSBox-X, save states |
+| [`defs/`](../defs) | struct layouts, typed globals and function signatures (`types.toml` is the single source of truth) |
+| [`labels.csv`](../labels.csv) | names and comments for addresses in `JA.EXE` |
+| [`docs/`](.) | behaviour notes (`spec/`), the strategy guide pages, mode notes |
+| [`REVERSE.md`](../REVERSE.md) | the RE notes: binary layout, memory map, findings per game system |
+| [`THIRD_PARTY.md`](../THIRD_PARTY.md) | credits for third-party work the port uses (the 1.15m fan fixes, #70) |
+| [`scripts/`](../scripts) | player launchers that the ja1-port packages carry (`setup.sh` / `setup.bat`, `dgconvert.sh` / `dgconvert.bat`) and `package.sh` (the package folder, default build/pkg; no game data) |
 | `t` | the command entry point: `./t <name>` runs `tools/<name>.py` |
 
 Not in git (regenerate or supply): `rom/` (game files), `analysis/` (Ghidra output), `build/`, `gfx/`,
@@ -94,11 +94,11 @@ Common commands:
 ./t check              # all automated checks; run before a commit
 ```
 
-Read first: [CONTRIBUTING.md](CONTRIBUTING.md) and [REVERSE.md](REVERSE.md) (binary layout, memory map, findings).
+Read first: [CONTRIBUTING.md](../CONTRIBUTING.md) and [REVERSE.md](../REVERSE.md) (binary layout, memory map, findings).
 
 ## Starting the port
 
-![Setup tab VIEW: Face marks, Hit chance, Enemy row, Item ping](docs/shots/mods/setup_tabs.png)
+![Setup tab VIEW: Face marks, Hit chance, Enemy row, Item ping](shots/mods/setup_tabs.png)
 
 *The setup screen, tab VIEW.*
 
@@ -206,7 +206,7 @@ ships with the port. One fix (sneak practice once per step) has no changelog lin
 Not included: 1.15m drops ordinary items in a leaving merc's last two inventory places. The port keeps the 1.13b rule:
 they go to the team store.
 
-Details: [THIRD_PARTY.md](THIRD_PARTY.md).
+Details: [THIRD_PARTY.md](../THIRD_PARTY.md).
 
 ## Port fixes
 
@@ -218,7 +218,7 @@ Fixes level **All** adds our own fixes for bugs that this project found in 1.13b
 - voices and battle sounds that stopped too early
 - an enemies' turn that could freeze
 
-One line per fix: [THIRD_PARTY.md](THIRD_PARTY.md) "Port fixes".
+One line per fix: [THIRD_PARTY.md](../THIRD_PARTY.md) "Port fixes".
 
 ## Quick keys
 
@@ -328,7 +328,7 @@ Setup tab CAMPAIGN, row **New traits**. Default: off (1.13b).
 - A head hit can give any merc a concussion.
 - Every trait but Native gets a new name.
 
-All rules: [docs/mods/new_traits.md](docs/mods/new_traits.md).
+All rules: [docs/mods/new_traits.md](mods/new_traits.md).
 
 Row **Traits** (tab CAMPAIGN) picks how the traits show. Values: Show (default), Find, Hide.
 
@@ -339,11 +339,11 @@ Row **Traits** (tab CAMPAIGN) picks how the traits show. Values: Show (default),
 It works with New traits off too. Then it shows the 1.13b trait under its strategy guide name.
 
 Row **Joke traits** (under New traits; counts only with New traits on). Default: off. Reuban's Murderer gets its strong numbers,
-Needle gets Evil Eye and Smoke gets Prankster. Not for a fair game. Rules: [docs/mods/new_traits.md](docs/mods/new_traits.md).
+Needle gets Evil Eye and Smoke gets Prankster. Not for a fair game. Rules: [docs/mods/new_traits.md](mods/new_traits.md).
 
 ## A.I.M. grid (mod)
 
-![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png)
+![A.I.M. grid with 24 faces, sort and filter](shots/mods/aim_grid.png)
 
 *The A.I.M. grid: 24 faces per page, the filter on CAN HIRE.*
 
@@ -357,7 +357,7 @@ A page of A.I.M. with all mercs on one grid.
 
 ## Hit chance (mod)
 
-![Combat aim step with 23% under the red reticule](docs/shots/mods/hit_chance.png)
+![Combat aim step with 23% under the red reticule](shots/mods/hit_chance.png)
 
 *Hit chance: 23 % in yellow under the reticule (trees lower the line of fire).*
 
@@ -379,7 +379,7 @@ The chance of a shot, under the aim cursor.
 
 | Stat card | Inventory |
 | --- | --- |
-| ![Stat card with AP/TURN, HEAD HIT, WOUNDS and BREATH rows](docs/shots/mods/stat_tips_card.png) | ![Inventory stat box with a red wisdom value](docs/shots/mods/stat_tips_inventory.png) |
+| ![Stat card with AP/TURN, HEAD HIT, WOUNDS and BREATH rows](shots/mods/stat_tips_card.png) | ![Inventory stat box with a red wisdom value](shots/mods/stat_tips_inventory.png) |
 | *The card: AP per turn, the red row of a critical hit to the head, and the AP and hit chance that wounds and low breath cost.* | *The inventory: wisdom lost today to that hit shows red.* |
 
 What wounds and low breath cost a merc.
@@ -396,7 +396,7 @@ What wounds and low breath cost a merc.
 
 | Progress view | Hover tip |
 | --- | --- |
-| ![Inventory stat box with a gold bar per stat](docs/shots/mods/stat_progress_view.png) | ![Larry's red bars and the tip AGI: -1/100 LOSING](docs/shots/mods/stat_progress_larry.png) |
+| ![Inventory stat box with a gold bar per stat](shots/mods/stat_progress_view.png) | ![Larry's red bars and the tip AGI: -1/100 LOSING](shots/mods/stat_progress_larry.png) |
 | *Grunty: a gold bar per stat shows the practice toward the next point.* | *Larry: red bars show what is left before he loses a point; the tip gives the number.* |
 
 A bar for each stat in the inventory stat box.
@@ -413,7 +413,7 @@ A bar for each stat in the inventory stat box.
 
 | Strip | MENU list |
 | --- | --- |
-| ![Top strip with DONE, INV and MENU](docs/shots/mods/menu_bar_strip.png) | ![The MENU list open under MENU, MAP lit](docs/shots/mods/menu_bar_list.png) |
+| ![Top strip with DONE, INV and MENU](shots/mods/menu_bar_strip.png) | ![The MENU list open under MENU, MAP lit](shots/mods/menu_bar_list.png) |
 | *The top strip keeps DONE and INV; MENU takes the place of ABORT; the well between them holds the enemy busts.* | *MENU opens a list: MAP, TRAV, OPT, HELP, MODS and, after a gap, ABORT.* |
 
 A top strip with three buttons in place of six.
@@ -454,7 +454,7 @@ A much bigger map view in a big window.
 
 | Action bar | Minimap and log | Cards on the big view |
 | --- | --- | --- |
-| ![The ACT bar open over the slot row: CROUCH to LOOK, CAMO grey](docs/shots/mods/ui_revamp_act.png) | ![The minimap under MAP and the log window under LOG](docs/shots/mods/ui_revamp_map_log.png) | ![Mark card above a slot, enemy card under the strip, help card in the middle, hold hint](docs/shots/mods/ui_revamp_cards.png) |
+| ![The ACT bar open over the slot row: CROUCH to LOOK, CAMO grey](shots/mods/ui_revamp_act.png) | ![The minimap under MAP and the log window under LOG](shots/mods/ui_revamp_map_log.png) | ![Mark card above a slot, enemy card under the strip, help card in the middle, hold hint](shots/mods/ui_revamp_cards.png) |
 | *960 x 540: the ACT tab open; CAMO is grey because Grunty carries no camouflage kit.* | *640 x 360: MAP opens the minimap, LOG opens the log window (with Event log on).* | *640 x 360: the cards of the other mods open on the big view.* |
 
 Three tabs open and close parts of the big view. The setup keeps which tabs are open.
@@ -476,7 +476,7 @@ Rows under UI revamp (all off by default except Edge scroll):
 
 ## Face marks (mod)
 
-![Merc portraits with a red eye on seven mercs and an amber eye on Hector](docs/shots/mods/spotted_eye.png)
+![Merc portraits with a red eye on seven mercs and an amber eye on Hector](shots/mods/spotted_eye.png)
 
 *Left: an enemy sees seven mercs (red eye); IT stands far away (no mark). Right: Hector walked away and the turn
 ended: the enemies saw him before (amber eye).*
@@ -512,7 +512,7 @@ Rows under Face marks:
 
 ## Event log (mod)
 
-![The log window under the map: fight start, turn heads, interrupts and a hit](docs/shots/mods/event_log.png)
+![The log window under the map: fight start, turn heads, interrupts and a hit](shots/mods/event_log.png)
 
 *The log window on the base screen: turn heads, INTERRUPT! lines and an enemy shot with its damage.*
 
@@ -543,7 +543,7 @@ The game writes every log line to `events.log` in its save folder. The window re
 
 A thin bar at the window's right edge shows which part of the span is on screen. A click on the bar above or below its light part goes one window up or down. When the view is scrolled back and new lines come, a yellow `N NEW` line shows at the bottom. A click on it goes to the newest line.
 
-![The log window with ROLLS on: an enemy shot with its to-hit roll and damage lines](docs/shots/mods/event_log_rolls.png)
+![The log window with ROLLS on: an enemy shot with its to-hit roll and damage lines](shots/mods/event_log_rolls.png)
 
 ## Enemy row (mod)
 
@@ -654,7 +654,7 @@ It searches the same places as the setup. Give another place with `--dg DIR` (an
 
 | DG mercs | DG voices off / on | DG faces off / on |
 | --- | --- | --- |
-| ![A.I.M. page of Malice](docs/shots/mods/dg_mercs_malice.png) | ![Hurl's report with the JA1 line](docs/shots/mods/dg_voices_off.png) ![Hurl's report with the Deadly Games line](docs/shots/mods/dg_voices_on.png) | ![Gary with the JA1 face](docs/shots/mods/dg_faces_off.png) ![Gary with the Deadly Games face](docs/shots/mods/dg_faces_on.png) |
+| ![A.I.M. page of Malice](shots/mods/dg_mercs_malice.png) | ![Hurl's report with the JA1 line](shots/mods/dg_voices_off.png) ![Hurl's report with the Deadly Games line](shots/mods/dg_voices_on.png) | ![Gary with the JA1 face](shots/mods/dg_faces_off.png) ![Gary with the Deadly Games face](shots/mods/dg_faces_on.png) |
 | *Malice, one of the 9 Deadly Games mercs, at A.I.M.* | *The same report of Hurl: the JA1 line, then the Deadly Games line on a day that picks it.* | *Gary: the JA1 face, then the older Deadly Games face (stubble).* |
 
 Lines that Deadly Games does not have for its 9 mercs (Brenda and Fallow story remarks, payday, quit, raise and informer lines) show a short neutral text with no voice.

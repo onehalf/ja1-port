@@ -7,9 +7,9 @@ The setup row **Fixes** can remove many of these bugs:
 
 - **Off** (default): the game as 1.13b, bugs included.
 - **1.15m**: turns on the fixes of the unofficial 1.15m patch. Each has an id from F01 to F75. The list is in
-  [THIRD_PARTY.md](THIRD_PARTY.md).
+  [THIRD_PARTY.md](../THIRD_PARTY.md).
 - **All**: also turns on the fixes of the port, with ids from P01 to P27. The list is in
-  [THIRD_PARTY.md](THIRD_PARTY.md), section "Port fixes".
+  [THIRD_PARTY.md](../THIRD_PARTY.md), section "Port fixes".
 
 A row with "none" in the last column has no fix.
 

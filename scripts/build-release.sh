@@ -21,10 +21,14 @@ stage() {   # stage DIR BINARY
   rm -rf "$1"; mkdir -p "$1"
   cp "$2" "$1/"
   cp LICENSE THIRD_PARTY.md ja1.cfg.example "$1/"
-  cp docs/PLAYER.md "$1/README.md"
-  cp docs/README-dev.md "$1/README-dev.md"
-  cp docs/mods/new_traits.md "$1/NEW_TRAITS.md"
-  cp docs/keys.md docs/original_bugs.md "$1/"
+  # Pages are written for the repo; links to packed files get the packed name, the rest point at GitHub.
+  REF=$(git describe --tags --exact-match 2>/dev/null || echo main)
+  PACKED="LICENSE=LICENSE THIRD_PARTY.md=THIRD_PARTY.md ja1.cfg.example=ja1.cfg.example \
+docs/PLAYER.md=README.md docs/README-dev.md=README-dev.md docs/mods/new_traits.md=NEW_TRAITS.md \
+docs/keys.md=keys.md docs/original_bugs.md=original_bugs.md"
+  for p in $PACKED; do
+    case ${p%%=*} in *.md) python3 scripts/md_links.py package "${p%%=*}" "$1/${p#*=}" "$REF" $PACKED;; esac
+  done
   mkdir -p "$1/game" "$1/saves" "$1/logs" "$1/help" "$1/dgconvert"
   cp game/README.txt "$1/game/"
   cp docs/help/*.tsv "$1/help/"
