@@ -73,7 +73,7 @@ settings:
 | Switch | What it does |
 | --- | --- |
 | Grab mouse, Speed | take the mouse as the original did in DOS (Ctrl+F10 frees it), and its speed; off = the desktop pointer, the map still scrolls at the window edge |
-| Fullscreen, Size | full screen with black bars, or a window at 2x to 5x (640 x 400 to 1600 x 1000) |
+| Fullscreen, Window | full screen with black bars, or a window at 2x to 5x (640 x 400 to 1600 x 1000) |
 | Soft pixels, Scanlines | smooth scaling; dark lines as on an old monitor |
 | Music, Mute away | music on or off; no sound while another window has the focus |
 | Subtitles | always show the text of speech |

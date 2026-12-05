@@ -1,57 +1,93 @@
 # ja1front (program: ja1-port)
 
-Front-end (window, screens, input) of the JA1 port. **How to port: see CONTRIBUTING.md "How the port was written" (the maintainer 2026-10-31,
-issue #37).**
+The front end of the port: window, screens, input, sound, music and the file reads from the CD image. The crate is
+`ja1front`; the program it builds is `ja1-port`. This page is for developers: build, command-line modes, C
+interface and source layout. It links the game logic, [`port/ja1logic`](../ja1logic/README.md), as a path
+dependency.
+
+How to port: see "How the port was written" in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-the-port-was-written).
 
 ## Build and run
 
-    ~/.cargo/bin/cargo build --release && ~/.cargo/bin/cargo test
+    cargo build --release && cargo test
     ./target/release/ja1-port ../../rom/JA1.gog ../../build/game113b/JA.EXE --menu [SAVE_DIR]   # the game
 
-`--menu` opens the window at the main menu (world_load.md section 12); day saves go to SAVE_DIR (or `JA1_SAVE_DIR`).
-`build/game113b/` comes from `validate/patch113b.sh` (`./t check` runs it). Other modes (`./target/release/ja1-port`
-with no arguments prints this list):
+- `--menu` opens the window at the main menu ([world_load.md](../../docs/spec/world_load.md) section 12). Day saves
+  go to SAVE_DIR (or `JA1_SAVE_DIR`).
+- `build/game113b/` comes from `validate/patch113b.sh` (`./t check` runs it).
+- The window needs the `gui` feature (default; SDL2 development files). `--no-default-features` builds without
+  SDL; then the modes without a window still work.
+- Read at run time: the CD image `rom/JA1.gog` (own ISO 9660 reader, `src/iso.rs`) and the game folder
+  (`build/game113b`, then the CD; `iso::game_file`). Nothing from `rom/` is copied into the repo.
+
+## Command-line modes
+
+`ja1-port` with a bad argument prints the usage list. The two paths `<JA1.gog> <JA.EXE>` come first. Without them
+(no arguments, or the first argument starts with `--`) the program finds the game folder itself
+([docs/PLAYER.md](../../docs/PLAYER.md)).
+
+Modes with a window:
 
 | Mode | What it does |
 |---|---|
+| (no arguments) | the game: finds the game folder, plays the title films, opens the main menu |
+| `--setup` | the setup screen (play settings in `ja1.cfg`), then the game |
+| `--menu [SAVE_DIR]` | the window at the main menu |
 | `--play SAVE [SEED] [--png OUT]` | the window from a day save; no SEED = the clock, as the original |
-| `--script SAVE\|menu SEED SCRIPT OUT` | runs a play script with no window (world_load.md section 8); the tests use it |
-| `--serve SAVE\|menu SEED LOG OUT` | the same, script lines from stdin ([docs/serve.md](../../docs/serve.md)) |
-| `--world SAVE OUT`, `--enter SAVE SEED OUT` | world image of a day save; sector entry (below) |
-| `--walk`, `--save-copy`, `--new-game` | one walk, a save round trip, a new-game save (diff tests) |
 | `[sector 1..60] [--png OUT]` | the first viewer: one sector's static scene |
 
-The window needs the `gui` feature (default; SDL2 dev files). `--no-default-features` builds without SDL; then the
-modes without a window still work.
+Modes without a window (tests):
 
-Reads at run time: the CD image `rom/JA1.gog` (own ISO 9660 reader, `src/iso.rs`) and the game folder
-(`build/game113b`, then the CD; `iso::game_file`). Nothing from `rom/` is copied into the repo.
+| Mode | What it does |
+|---|---|
+| `--script SAVE\|menu SEED SCRIPT OUT` | runs a play script (world_load.md section 8) |
+| `--serve SAVE\|menu SEED LOG OUT` | the same, script lines from stdin ([docs/serve.md](../../docs/serve.md)) |
+| `--world SAVE OUT` | the world image of a day save |
+| `--enter SAVE SEED OUT` | sector entry, then the world image |
+| `--walk SAVE SEED SLOT TILE TICKS OUT` | one walk (diff tests) |
+| `--save-copy SAVE OUT` | a save round trip (diff tests) |
+| `--new-game D Q OUT` | a new-game day save (world_load.md section 11; diff tests) |
+| `--sab ARCHIVE MEMBER`, `--credits`, `--title`, `--film-cue CASES`, `--effect-slot CASES`, `--face-anim CASES` | test logs for single diff tests; not in the usage list |
+| `--dgconvert install JA_DIR DG_DIR`, `--dgconvert remove JA_DIR` | the Deadly Games converter that the setup screen runs; must be the first argument, no game paths |
 
-## Older modes
+### The first viewer (`[sector]`)
 
-In the first viewer (`[sector]`): arrows scroll one tile (clamped to the map), PageUp / PageDown = previous / next
-sector (1..60), Escape quits.
+Arrows scroll one tile (clamped to the map). PageUp / PageDown = previous / next sector (1..60). Escape quits.
+
+### `--world`
 
     ./target/release/ja1-port ../../rom/JA1.gog ../../rom/JA.EXE --world SAVE OUT
 
 writes the world built from JA.EXE, JAGGED.DAT and the day save SAVE ([world_load.md](../../docs/spec/world_load.md)
 sections 1-3, no sector entry) to OUT as the section 6 world image (94,042 bytes) and exits 0. Loader: `src/world.rs`.
 
+### `--enter`
+
     ./target/release/ja1-port ../../rom/JA1.gog ../../rom/JA.EXE --enter SAVE SEED OUT
 
 enters the save's sector (world_load.md section 4: map from TERRAIN.DAT, `ja1_enter_sector` of `port/ja1logic`
-with the front-end as host, one draw of the view), writes the world image to OUT and prints `seed S draws D` (end
+with the front end as host, one draw of the view), writes the world image to OUT and prints `seed S draws D` (end
 seed, count of random numbers drawn). SEED = start seed (decimal u32). Works without the `gui` feature.
+
+### `--play`
 
     ./target/release/ja1-port ../../rom/JA1.gog ../../rom/JA.EXE --play SAVE [SEED] [--png OUT]
 
 enters the sector the same way (no SEED = the clock) and shows it with its soldiers in the window (arrows scroll,
 Escape quits), or writes the 14 x 12 tile view to OUT. The first view is the world's view_x / view_y.
 
-The host (`src/host.rs`, section 7) answers ops 86 open_patch, 87 read, 88 close, 96 seek from the CD image, 92
-open_tmp = -1, 93 sector_resets = one random(3), 89 / 94 / 95 = 0; any other op (and 47 div_zero) stops with an
-error naming the op. A sector with a saved sector file (sectors row byte 0xA9 != 0) is refused. `host_ops` = 0.
-Random numbers: section 5 (Watcom rand).
+### The host at sector entry
+
+The host (`src/host.rs`, world_load.md section 7) answers these ops:
+
+- 86 open_patch, 87 read, 88 close, 96 seek: from the CD image.
+- 92 open_tmp = -1.
+- 93 sector_resets = one random(3).
+- 89 / 94 / 95 = 0.
+- Any other op (and 47 div_zero) stops with an error that names the op.
+
+A sector with a saved sector file (sectors row byte 0xA9 != 0) is refused. `host_ops` = 0. Random numbers: section
+5 (Watcom rand).
 
 ## C interface (`libja1front.so`)
 
@@ -65,21 +101,36 @@ Random numbers: section 5 (Watcom rand).
     int32_t ja1f_map_frame(const char *iso, const char *exe, int32_t sector /*0..59*/, int32_t colour,
                            uint8_t *screen /*320x200, in/out*/);   /* 0 = done, < 0 = error */
 
-`ja1f_island_map` draws the island map picture (strategic.md "The island map picture", `src/island.rs`). In the
-`--play` window, key M shows it from the world's sector table (marks all 0) with the map palette. In the map view
-(`src/mapui.rs`; strategic.md "Sector click on the island map" and "Mouse over the island map"): the mouse frames the
-sector under it; left or right click = `ja1_map_click` with the map mode; keys T / P / G = mode 0 / 1 / 2 (mode 0,
-process warning flag 0 each time the view opens); Enter = `ja1_map_start` (0 leaves the view, else the message shows);
-M or Escape leaves the view. The message text shows at the bottom (y >= 170, wrapped) until the next click. Host op
-302 prints "guide says quote 47" to stderr; the click sound is not played. The world's `accounts` and `sector_order`
-come from the day save (game state block at 0x50CC, 0xA8 bytes; sector order at 0x5436). With env `JA1_MAP_PNG=OUT`
-the picture is written as PNG while the view shows.
+**`ja1f_render_view`** writes 16*cols x 14*rows palette indexes (row-major) for the view with top-left tile
+(c0, r0). Loaded data is cached per CD image, JA.EXE and tileset. Errors:
 
-`ja1f_render_view` writes 16*cols x 14*rows palette indexes (row-major) for the view with top-left tile (c0, r0).
-Errors: -1 bad argument, -2 sector not 1..60, -3 view off the map or wider than the buffer (cols 1..22,
-rows 1..56), -4 missing / bad file, -5 internal panic. Loaded data is cached per CD image, JA.EXE and tileset.
+| Code | Meaning |
+|---|---|
+| -1 | bad argument |
+| -2 | sector not 1..60 |
+| -3 | view off the map or wider than the buffer (cols 1..22, rows 1..56) |
+| -4 | missing / bad file |
+| -5 | internal panic |
+
+**`ja1f_island_map`** draws the island map picture (strategic.md "The island map picture", `src/island.rs`). In
+the `--play` window, key M shows it from the world's sector table (marks all 0) with the map palette.
+
+The map view (`src/mapui.rs`; strategic.md "Sector click on the island map" and "Mouse over the island map"):
+
+- The mouse frames the sector under it.
+- Left or right click = `ja1_map_click` with the map mode.
+- Keys T / P / G = mode 0 / 1 / 2 (mode 0, process warning flag 0 each time the view opens).
+- Enter = `ja1_map_start` (0 leaves the view, else the message shows).
+- M or Escape leaves the view.
+- The message text shows at the bottom (y >= 170, wrapped) until the next click.
+- Host op 302 prints "guide says quote 47" to stderr; the click sound is not played.
+- The world's `accounts` and `sector_order` come from the day save (game state block at 0x50CC, 0xA8 bytes; sector
+  order at 0x5436).
+- With env `JA1_MAP_PNG=OUT` the picture is written as PNG while the view shows.
 
 ## Layout
+
+The crate has about 100 source files, most of them one screen, box or mod each. The files of the first steps:
 
 - `src/iso.rs`: ISO 9660 (primary volume descriptor, directory records, ";1" suffix ignored).
 - `src/sprite.rs`: compiled sprite x86 code (mov byte/word/dword [edi+k], imm; add edi, ebx; ret) to pixel lists.
@@ -90,13 +141,14 @@ rows 1..56), -4 missing / bad file, -5 internal panic. Loaded data is cached per
 - `src/enter.rs`: sector entry (map, `ja1_enter_sector`, first draw) and the world view with soldiers.
 - `src/island.rs`: the island map picture (cells and markers), sector under the mouse, sector frame.
 - `src/mapui.rs`: the map view of the play window (mouse, click, keys, status line).
-- `src/lib.rs`: cache and C entry points; `src/main.rs`: SDL2 viewer and PNG writer.
-
-Links `port/ja1logic` as a path dependency (its `#[no_mangle]` C entry points).
+- `src/lib.rs`: cache and C entry points.
+- `src/main.rs`: the program `ja1-port` (command line, window, script modes, PNG writer).
+- `src/setup.rs`, `src/config.rs`: the setup screen and `ja1.cfg`. `src/aimgrid.rs`: the A.I.M. grid.
 
 Spec gaps are marked `// SPEC GAP:` in the code.
 
 ## History
 
 The first steps (to 2026-10-29) were written only from `docs/spec/` (clean room): step 3a drew one sector's static
-scene, later steps added the library world, sector entry and play. Git history holds the details.
+scene, later steps added the library world, sector entry and play. See
+[docs/spec/README.md](../../docs/spec/README.md#history-to-2026-10-29).

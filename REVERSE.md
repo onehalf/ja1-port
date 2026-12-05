@@ -1,4 +1,12 @@
-# Jagged Alliance (DOS, 1994 — GOG v1.13) — Reverse Engineering Notes
+# Reverse-engineering notes: Jagged Alliance (DOS, 1994, GOG v1.13)
+
+The working notes of the reverse engineering of `JA.EXE`, for people who read or continue that work: binary layout, memory map, file formats, structs and routines, each with its address ([notation](CONTRIBUTING.md#how-the-port-was-written)).
+They are a dated log, not a manual: a later section can correct an earlier one, a `?` marks a guess, and some scripts and folders named here (`analysis/`, `validate/shots/`, smoke and gate tests) are generated or were not published.
+The checked description of each game system is in [docs/spec/](docs/spec/README.md). To find an address or a name, search this file and [labels.csv](labels.csv).
+
+**Contents:** [Binary Identification](#binary-identification) · [Memory Map](#memory-map) · [Data-Range Map](#data-range-map) · [Key Findings](#key-findings) (Architecture; Data Structures: file formats, structs, combat rules, speech, screens; Pathfinder and enemy AI; State Machine; Soldier update per frame; Sector start) ·
+[Intermediate Output Files](#intermediate-output-files) · [Verification Checklist](#verification-checklist) · [Reference Resources](#reference-resources) · [Next Tasks](#next-tasks) (a work log: most items are done) ·
+[Merc panel](#merc-panel-tactical-view-2026-10-23) · [Tactical inventory](#tactical-inventory-first-map-2026-10-23) · [Game cursor](#game-cursor) · [Game end and SAB scripts](#game-end-and-sab-scripts) · [Control Panel](#control-panel)
 
 ## Binary Identification
 
@@ -16,8 +24,6 @@
 | Data files | 53 MB in rom/ (sound drivers, FX/, INTRO/, DAT/, INV/, SNDS/, EDT/), 390 MB CD image (AIM/, NAMES/, DAY/, PST/, MISC/, DAT/ …) — see analysis/inventory.txt |
 | Libraries | Watcom clib; Miles AIL v3 (AIL_* debug-trace strings present: they name the API functions) |
 
----
-
 ## Memory Map
 
 | Address Range | Purpose |
@@ -26,8 +32,6 @@
 | 0x00090000–0x0009CB37 | obj2: initialized data (strings, tables) |
 | 0x0009CB37–0x0033A730 | obj2: bss (≈2.6 MB: game state, buffers, stack at top) |
 | 0x000A0000 (real-mode) | VGA framebuffer, reached through DOS/4GW's 1:1 low-memory mapping |
-
----
 
 ## Data-Range Map
 
@@ -38,13 +42,9 @@
 | 0x90000 | 0x9CB37 | 0xCB37 | data | 1145 strings (analysis/strings.txt) |
 | 0x9CB37 | 0x33A730 | | bss | unclassified |
 
----
-
 ## Key Findings
 
 ### Architecture
-
-*(call graph, module boundaries, entry points, execution flow)*
 
 - Startup: `_cstart_` (0x66F6C) → `__InitRtns` (0x7CA48) → `__CMain` (0x7C9F9) → `main_` (0x10150) → `exit_` (0x755B4).
 - `main_`: per-argv `ParseCmdArg` (0x1008C: NOCRITICAL, RESET, ALLOWSAVE) → printf banner "Loading Jagged Alliance %s" +
@@ -921,7 +921,7 @@ InitXraEnemy, MercEntry, StepTile, DirStep). Corrections to the draft below:
 - Sector start port: batch 1 (slot reset, item reset, equipment roll) in docs/spec/sector_start.md +
   port/ja1logic/src/sector.rs, ai_diff --port slot_reset / equip 0 mismatches on the first run (port-mode fuzz keeps
   the game's ranges: 136 item types, classes 1..5, difficulty 0..2). Batch 2 (placing soldiers) is specified, not
-  ported yet (todos in sticky #1).
+  ported yet at this date (it is ported now: port/ja1logic/README.md).
 
 Written by an analysis agent from analysis/decomp + `./t disas`; next step = a mirror in tools/ and a diff test
 (Random counts inside 0x2FCE4 / 0x53708 are data-dependent: trace them in Unicorn, do not trust this list).
@@ -994,7 +994,7 @@ Per-slot flag f(k) = g_sectors[cur] + 0x96 + (k - 0x28), k = 0x28..0x2F (record 
    - If specialItem (+0x9E) != 0 and not yet given (local_18 == 0): items[9] = {type = specialItem, qty = item table field (kind>>0x18 < 99 ? field_0x5 : 99), condition = 100, +3..+6 = 0}; local_18 = 1 (only the first present enemy gets it).
    Enemies with flag <= 0 are never touched: they keep tile 0xC41, inCurSector = 0 (not in sector).
 
-####### InitXraEnemy (0x2B6D0), complete, in order
+**InitXraEnemy (0x2B6D0), complete, in order**
 1. Random(4) #A -> +0x1E0.
 2. +0x182 (inCurSector? "present") = 1 (decomp: s->inCurSector = 1) and +0x138 = 1 (inPlay = 1).
 3. Random(3) #B = r: pick the 32-bit read `dword [s+0x112+2*r]` then sar 16 = word at +0x114 (r=0), +0x116 (r=1), +0x118 (r=2). That is the chosen start tile T (word, sign-extended to int).
@@ -1187,7 +1187,7 @@ Source order of the whole function: R1, [tmp load], [XRA read: R2], [enemy loop 
 
 ## Next Tasks
 
-### Agreed work queue (2026-10-18, user approved; do in this order, commit after each step)
+### Work queue of 2026-10-18 (done, in this order)
 
 1. [x] **Bridge fixes** (tools/jactl.py, validate/run_x.sh) — done 2026-10-18: `Live.frozen()`/`Game.frozen()`
    (re-entrant, waits for state T; state ≈2 ms, 16 MB dump ≈8 ms frozen, 0 bytes change inside). Gotcha found: tmux
@@ -1221,10 +1221,10 @@ Source order of the whole function: R1, [tmp load], [XRA read: R2], [enemy loop 
    g_soldiersPtr-derived pointers (scan with capstone: lea/mov of 0xFA958+k*0x200 into EAX before call),
    (c) functions dereferencing a parameter at soldier offsets (+0x114, +0x183, +0x192 ...). Type g_soldiersPtr as
    soldier*. Check with ./t ghidra that e.g. CheckSectorTileTriggers reads `s->tile`, `s->level`.
-4. After each step: update REVERSE.md / validate/README.md where tools changed, `./t check`, commit
-   (no need to ask: see memory). Then report to the user.
+4. After each step: update REVERSE.md / validate/README.md where tools changed,
+   run `./t check`, commit.
 
-Decided, no action: git history keeps the old screenshots (user doesn't care); machine changes stay
+Decided, no action: git history keeps the old screenshots; machine changes stay
 (build/dosbox-x capability-free copy, build/ptrace_any.so preload); library work is done (Watcom 10.0a signatures,
 146 unnamed functions left in the library region, mostly AIL internals: only name them when game code needs them).
 
@@ -1399,7 +1399,7 @@ Decided, no action: git history keeps the old screenshots (user doesn't care); m
 
 ### Port
 
-- Popup pointer rule (Insert #15179, 2026-11-30): every modal screen, list or box in the window prints
+- Popup pointer rule (2026-11-30): every modal screen, list or box in the window prints
   `popup pointer NAME 0|1` when it is up (`popup_pointer` in port/ja1front/src/main.rs) and gets a row in the smoke
   `window_popup_pointer` (validate/smoke_play.py) in the same commit. The row opens it with the mouse over the tactical
   map, where the system pointer is off, and asserts that the pointer shows while it is up.
@@ -1526,7 +1526,10 @@ compound 17 + armour -> treated (always), 3 = explosives + detonator, molotov pa
 conditions, explosives - Random(100), 10..100), 4 = kit + same kit (conditions added up to 100, the rest stays).
 Result type takes the table's result; a result type with clip +5 = 99 also sets the count to 99.
 
-## Game cursor (read 2026-10-24; drawing in docs/spec/cursor.md + ported, hover notes there)
+## Game cursor
+
+Read 2026-10-24. The drawing is in docs/spec/cursor.md and is ported; the hover notes are there too.
+
 - Mouse pointer (drawn by the game into VGA): SetMouseShape? 0x674B0 (shape 0 = panel element 78 arrow, 200 = element
   62 (button held), 201 = 63, 202 = 97, 203 = 98; any other shape < 0xC9 = the item picture of that item type, 42 x 16);
   hotspot offsets 0x229C70 (x, default -3) / 0x229C48 (y). Poll 0x678E8 swaps 0 <-> 200 / 0xCA <-> 0xCB while a button is
@@ -1563,7 +1566,10 @@ Result type takes the table's result; a result type with clip +5 = 99 also sets 
   item b6 > 0, t1 < 0x75), t7 marks (high nibble: sprite 644 + v for v < 10 else 595; low nibble: 652 + v) and t3 1..9
   animations: the front-end draws none of these yet.
 
-## Game end and SAB scripts (read 2026-10-25; spec: docs/spec/ending.md, which corrects the notes below)
+## Game end and SAB scripts
+
+Read 2026-10-25. The spec is docs/spec/ending.md; it corrects the notes below.
+
 - **Game end code** = byte 0x93449 (world `leave_reason`). PlayLoop 0x4FB94 after TacticalLoop: 0 -> DayEndScreen?
   (day verdict writes 2/3/4 here), then a jump table 0x4FB84 on values 1..4:
   1 (win: Santino spoke in sector 0 and the squad left, leave path step 2d) -> delay 2000 (0x67250), WinGameSequence?
@@ -1605,7 +1611,9 @@ Result type takes the table's result; a result type with clip +5 = 99 also sets 
   sound, FLC); it plays LOS1 (2367 steps), LOS2 (1652) and WINGAME (5451) to the end; `--png DIR` = pictures (Jack at
   the helicopter, Brenda + Jack, HELILIFT / HELILEAV films stubbed). `--port` waits for `ja1front --sab`.
 
-## Control Panel (scout 2026-10-26, asm read by a helper agent; '?' = guess)
+## Control Panel
+
+Scout of 2026-10-26 from the asm. `?` = guess.
 
 Tactical part (sections 1-4) VERIFIED 2026-10-26 18:50: asm of 0x4B788 / 0x4BAA4 re-read (place loop, S/R rule,
 search + Sound FX / Subtitles refusal, button loop runs after the switch search in every case, hover colours,
@@ -1622,7 +1630,8 @@ pictures and the rules differ:
   SwitchBoxScreen? 0x4D310 + input loop 0x4D114 + ToggleSwitch? 0x4CF10.
 music.md "0x4BF8C / 0x4D075" = the two SetMusic calls (0x4BF8C in the tactical input, 0x4D075 in ToggleSwitch?).
 
-## The 16 bytes
+### The 16 bytes
+
 g_options 0x1163B8..0x1163C7 (u8 0/1), names at 0x9675F (12 B each): 0 Sound FX 0x1163B8, 1 Music 0x1163B9,
 2 Fast Scroll 0x1163BA, 3 Alt Scroll 0x1163BB, 4 Shadows 0x1163BC (g_shadowsOn), 5 Subtitles 0x1163BD,
 6 Item Info 0x1163BE, 7 Show Paths 0x1163BF, 8 Pal Cycling 0x1163C0, 9 Fast Anims 0x1163C1, 10 Follow move
@@ -1633,7 +1642,8 @@ opt_path_marks 0x5429 (7), opt_ambient 0x542A (8), opt_half_delay 0x542B (9), op
 0x542D (11), opt_confirm_move 0x5430 (14), opt_move_fx 0x5431 (15). The offsets agree with the order above.
 Evidence: labels.csv 0x1163B8; peek 0x9675F; docs/spec/world_load.md lines 164-171.
 
-## 1. Entry points and callers
+### 1. Entry points and callers
+
 1. ControlPanel? 0x4B788 (no args). Two callers, both in TacticalKeyHandler 0x13490:
    - key F10: extended key (GetKey 0 then scan 0x44) at 0x13563/0x13570 -> 0x137B9 CursorItemBack? 0x53660 (the
      cursor item goes back first), then call 0x137BE.
@@ -1643,7 +1653,8 @@ Evidence: labels.csv 0x1163B8; peek 0x9675F; docs/spec/world_load.md lines 164-1
 3. ControlPanel? does nothing unless 0x92DCC ≠ 0 (? = player's turn / input allowed; NextTurn? clears it,
    InterruptTurn? sets it). Evidence: 0x4B791.
 
-## 2. Tactical panel: drawing (0x4B788)
+### 2. Tactical panel: drawing (0x4B788)
+
 1. 0x92E4F = 1 while open (?). Quick-save allowed A = (0x92DCB = 0 (? enemies in sector)) or 0x92DC3 ≠ 0 or
    g_quickSaveInCombat 0x22A1F9 ≠ 0. Restore allowed R = FileExists?("quick.sav" 0x90C40).
 2. 0x93DBE = 1; tactical redraw 0x1CB78(byte 0x92DD4). If 0x92DE0 = 0: 0x92DE0 = 1, 0x92DE2 = 1, 0x92DE5 = 0
@@ -1660,7 +1671,8 @@ Evidence: labels.csv 0x1163B8; peek 0x9675F; docs/spec/world_load.md lines 164-1
 7. Show mouse, then ControlPanelInput?(EAX = A, EDX = R).
 Evidence: 0x4B788..0x4BA20, strrefs, peek 0x96248 / 0x9A11F.
 
-## 3. Tactical panel: input loop (0x4BAA4), returns the chosen index
+### 3. Tactical panel: input loop (0x4BAA4), returns the chosen index
+
 1. Each pass: MousePoll?(1). Hover h = first entry k = 0..16 with the mouse in (x, y-4, x+95, y+9). It is a
    valid target only when:
    - k = 1 (Music): a MIDI driver is installed (0x9639A ≠ 0);
@@ -1679,7 +1691,8 @@ Evidence: 0x4B788..0x4BA20, strrefs, peek 0x96248 / 0x9A11F.
    QuickRestore(1). 16 / -1: nothing else (the tactical loop redraws ?).
 Evidence: 0x4BAC4..0x4BFE9 (asm /tmp/cpin.asm), 0x4BA25..0x4BA99.
 
-## 4. What a toggle changes at once (both panels)
+### 4. What a toggle changes at once (both panels)
+
 1. Show Paths (7): if it was on before the click, PathMarksOff? 0x1D8A4 (tactical only, 0x4BE93).
 2. The byte flips (xor 1).
 3. Tactical: the value area (x+75, y, 20 x 13) is put back from g_backBuffer 0x22A4EF (pitch 0x180, col x -
@@ -1691,7 +1704,8 @@ Evidence: 0x4BAC4..0x4BFE9 (asm /tmp/cpin.asm), 0x4BA25..0x4BA99.
    Subtitles -> Santino/guide balloons 0x5F4C4/0x5F5AC, Item Info -> panel.md, Safety Move -> MoveMercTo).
 Evidence: 0x4BE93..0x4BFC0; ToggleSwitch? 0x4CF10..0x4D10F.
 
-## 5. Office switch box (0x4D310)
+### 5. Office switch box (0x4D310)
+
 VERIFIED 2026-10-26 (Unicorn: validate/diff/switchbox_diff.py runs 0x4D310 with 0x4D114 / 0x4CF10 / OfficeHighlight
 (8, ..) / ScaledBlit / dissolve 0x52C98 for real; spec strategic.md "The switch box (Control Panel)"). Corrections to
 the draft: OfficeHighlight(8, ..) = the box door, 50 x 74 at (0, 9), frames PANBRUSH (50 j, 0), off sound = main bank
@@ -1722,7 +1736,11 @@ effect 0; the room save 0x22A521 = g_backBuffer + 50 (the door's own save sits a
    (0x961AE, 0x960C6/0x960C8).
 Evidence: decomp 04D310/04D114/04CF10, peek 0x96110..0x9619F, strrefs 0x4D310.
 
-## 6. Front-end port today
+### 6. Front-end port on 2026-10-26
+
+Out of date: the port now has both screens (port/ja1front/src/ctlpanel.rs, port/ja1front/src/switchbox.rs). The
+state at the scout:
+
 - No Control Panel screen. port/ja1front/src/iteminfo.rs: constants OPT_INFO = true, OPT_SUB = false (env
   JA1_SUBTITLES=1); "the front-end has no Control Panel yet".
 - World image already carries 8 of the 16 bytes as named opt_* fields (world.rs ~145-230, world_load.md
@@ -1730,7 +1748,8 @@ Evidence: decomp 04D310/04D114/04CF10, peek 0x96110..0x9619F, strrefs 0x4D310.
 - panel.md line 768: `opt` button = SPEC GAP (pressed face only); strategic.md line 708: office hot spot 6 =
   SPEC GAP; F10 not mentioned in the specs.
 
-## Open points (?)
+### Open points (?)
+
 - 0x92DCC, 0x92DCB, 0x92DC3, 0x92DE0/2/5, 0x92E4F, 0x284F06, 0x229D48, 0x93DBE, 0x67C54, 0x682AC: names guessed.
 - Whether 0x96399 = digital driver installed (only pattern: next to 0x9639A MIDI).
 - Continue Game hover shadow from 0x1163C8 looks like an index-16 side effect.

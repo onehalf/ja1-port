@@ -1,15 +1,41 @@
-# ja1-port — the long project page
+# ja1-port: the long project page
 
-This page comes from the development repo. It describes every setup option and mod in detail. Questions and
-bug reports: https://github.com/onehalf/ja1-port/issues
+This page describes every setup option and mod in detail. It also tells developers how the project works. It
+comes from the development repo. For a short start, read the [README](../README.md) first.
 
+For developers:
+
+- [Status](#status), [Run the port](#run-the-port), [Inside](#inside), [How it works](#how-it-works),
+  [Work on it](#work-on-it)
+
+For players:
+
+- **Start**: [Starting the port](#starting-the-port) (setup screen, defaults, games, quick saves and cheats),
+  [Game version](#game-version)
+- **Fixes**: [Fan fixes](#fan-fixes), [Port fixes](#port-fixes)
+- **Keys and clicks** (tab CONTROLS): [Quick keys](#quick-keys), [Turn warning](#turn-warning), [Hand](#hand),
+  [Quiet pickup](#quiet-pickup)
+- **Rules and campaign** (tabs RULES, CAMPAIGN): [Extras](#extras-115m-switches) (with Arrow keys and New
+  Game+), [OverEnth fix](#overenth-fix-mod), [Cover](#cover-mod), [New traits](#new-traits-mod),
+  [Deadly Games mods](#deadly-games-mods)
+- **Tactical view** (tab VIEW): [UI revamp](#ui-revamp-mod-experimental), [Menu bar](#menu-bar-mod),
+  [Enemy row](#enemy-row-mod), [Face marks](#face-marks-mod), [Hit chance](#hit-chance-mod),
+  [Item ping](#item-ping-mod), [Event log](#event-log-mod), [Noises](#noises-mod)
+- **Cards and boxes** (tab INFO): [Help card](#help-card-mod), [A.I.M. grid](#aim-grid-mod),
+  [Stat costs](#stat-costs-mod), [Stat bars](#stat-bars-mod), [Item box mods](#item-box-mods) (Item stats, Short
+  text, Item voice), [Task chance](#task-chance-mod)
+
+Questions and bug reports: https://github.com/onehalf/ja1-port/issues
+
+## The project
 
 This project reverse engineers Sir-tech's **Jagged Alliance** (DOS, 1994) from its binary and ports it to Rust.
 The target is version 1.13b: GOG v1.13 plus the official 1.13b patch files. No source code or source port of JA1
 exists (the 2004 source release and Stracciatella are JA2 only). Behaviour comes from the asm, the Ghidra decomp
 and live checks in the running original, not from guesses.
 
-- **You need your own copy.** The repo holds no game files. Extract the GOG installer into `rom/` (see Setup).
+- **You need your own copy.** The repo holds no game files. Extract the GOG installer into `rom/` (see
+  [Work on it](#work-on-it)).
 - **The port is not finished.** It aims to be "faithful-ish": the original's behaviour and bugs stay, the internal
   structure may differ.
 - **AI agents do most of the work.** Claude Code and other models write most of the code. The maintainer makes
@@ -33,7 +59,7 @@ Original bugs that the port keeps: [docs/original_bugs.md](original_bugs.md).
 
 ```sh
 cd port/ja1front
-~/.cargo/bin/cargo build --release
+cargo build --release
 ./target/release/ja1-port ../../rom/JA1.gog ../../build/game113b/JA.EXE --menu   # window, starts at the main menu
 ```
 
@@ -51,10 +77,10 @@ modes (`--play SAVE`, `--script`, `--serve`, `--png`): [port/ja1front/README.md]
 | [`validate/`](../validate/README.md) | checks against the original: diff tests, gate tests, live checks in DOSBox-X, save states |
 | [`defs/`](../defs) | struct layouts, typed globals and function signatures (`types.toml` is the single source of truth) |
 | [`labels.csv`](../labels.csv) | names and comments for addresses in `JA.EXE` |
-| [`docs/`](.) | behaviour notes (`spec/`), the strategy guide pages, mode notes |
+| [`docs/`](.) | behaviour notes (`spec/`), the player pages ([keys](keys.md), [original bugs](original_bugs.md), [new traits](mods/new_traits.md)), mode notes ([serve](serve.md), [fight event log](events.md)) |
 | [`REVERSE.md`](../REVERSE.md) | the RE notes: binary layout, memory map, findings per game system |
-| [`THIRD_PARTY.md`](../THIRD_PARTY.md) | credits for third-party work the port uses (the 1.15m fan fixes, #70) |
-| [`scripts/`](../scripts) | player launchers that the ja1-port packages carry (`setup.sh` / `setup.bat`, `dgconvert.sh` / `dgconvert.bat`) and `package.sh` (the package folder, default build/pkg; no game data) |
+| [`THIRD_PARTY.md`](../THIRD_PARTY.md) | credits for third-party work the port uses (libraries, the 1.15m fan fixes) and the list of all fixes |
+| [`scripts/`](../scripts) | player launchers that the ja1-port packages carry (`setup.sh` / `setup.bat`, `dgconvert.sh` / `dgconvert.bat`, `install-from-gog.sh`) and `build-release.sh` (the release archives; no game data) |
 | `t` | the command entry point: `./t <name>` runs `tools/<name>.py` |
 
 Not in git (regenerate or supply): `rom/` (game files), `analysis/` (Ghidra output), `build/`, `gfx/`,
@@ -102,8 +128,10 @@ Read first: [CONTRIBUTING.md](../CONTRIBUTING.md) and [REVERSE.md](../REVERSE.md
 
 *The setup screen, tab VIEW.*
 
-Start `ja1-port` with no arguments. It plays the game found next to the program (or in the folder `JA1_GAME_DIR`
-names). You see the title films, then the main menu. `ja1-port --setup` opens the setup screen. Its lever opens the main menu.
+- **Play**: start `ja1-port` with no arguments. It plays the game found next to the program (or in the folder
+  that `JA1_GAME_DIR` names). You see the title films, then the main menu.
+- **Setup screen**: `ja1-port --setup` (or `setup.sh` / `setup.bat` in the package) opens the setup screen. Its
+  lever opens the main menu.
 
 Each option has one row on one of 6 tabs:
 
@@ -114,21 +142,23 @@ Each option has one row on one of 6 tabs:
 - **RULES**: fixes and rule changes, mostly 1.15m switches.
 - **CAMPAIGN**: the level of a new game, merc traits and Deadly Games.
 
-Click a tab, or press Tab / Shift+Tab or PgDn / PgUp, to change the tab. The tab and the row under the pointer light up.
-A row with the └ mark depends on the row above it. It is dim while that row is off. A tab with more than one page shows
-a SHEET plate left of PULL TO PLAY.
+How the setup screen works (all keys: [keys.md](keys.md)):
 
-The setup keeps its choices in ja1.cfg. The music and sound volume (volume keys, VOLUME gauges on the H card) is also
-kept there for the next start. With no volume line, the game starts at the 1.13b volume. The game changes only an
-existing ja1.cfg.
+- Click a tab, or press Tab / Shift+Tab, to change the tab. The tab and the row under the pointer light up.
+- A tab with many rows has more than one sheet. It shows a SHEET plate left of PULL TO PLAY. PgDn / PgUp show the
+  next sheet or the sheet before.
+- A row with the └ mark depends on the row above it. It is dim while that row is off.
+
+The setup screen keeps its choices in `ja1.cfg`. The music and sound volume (volume keys, VOLUME gauges on the H
+card) is also kept there for the next start. With no volume line, the game starts at the 1.13b volume. The game
+changes only an existing `ja1.cfg`.
 
 ### Defaults
 
 Each setup row is also a line in `ja1.cfg`. `ja1.cfg.example` in the package lists every key, its values and its
 default.
 
-Every mod is off by default, except **Quick keys**, **Help card** and **Item voice**. Hand is Now (as 1.13b). Quiet
-pickup is off. UI revamp is experimental.
+Every mod is off by default, except **Quick keys**, **Help card** and **Item voice**. UI revamp is experimental.
 
 | Tab | Rows |
 | --- | --- |
@@ -139,18 +169,24 @@ pickup is off. UI revamp is experimental.
 | RULES | Fixes (with Old bandages), OverEnth fix, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Cover |
 | CAMPAIGN | New Game+, New traits (with Joke traits), Traits, DG mercs, DG voices, DG faces |
 
-Some options have no setup row. You change them on the MODS page of the H card in play: Face, Rsv AP, Unseen enemy,
-Last seen, Sector intel, Edge scroll, Middle, Pan.
+Some options have no setup row. You change them in play:
+
+- On the MODS page of the H card: Face, Rsv AP, Place, Show marks, Unseen enemy, Last seen, Sector intel, Edge
+  scroll, Middle, Pan.
+- On the LOG tab of the H card (or with key J): Log window.
+- With the MAP and ACT tabs of UI revamp: Minimap, Action bar.
 
 ### Games, quick saves and cheats
 
-The plate `GAME: NAME` on tab SETUP picks the **game**. The port has this, the original does not. A game is one folder of save
-files. The files in `saves/` are the game MAIN. Game N lives in `saves/N/`. The picked game goes to ja1.cfg (no line =
-MAIN). The office Save / Restore list, Quick Save and "Continue last day in progress?" work as in 1.13b inside the
-picked folder.
+The plate `GAME: NAME` on tab SETUP picks the **game**. The port has this, the original does not.
 
-The `<` and `>` buttons of the plate step through the games. A click on the name opens the GAMES sheet. It has the tabs
-GAMES, QUICK SAVES and CHEATS.
+- A game is one folder of save files. The files in `saves/` are the game MAIN. Game N lives in `saves/N/`.
+- The picked game goes to ja1.cfg (no line = MAIN).
+- The office Save / Restore list, Quick Save and "Continue last day in progress?" work as in 1.13b inside the
+  picked folder.
+
+The `<` and `>` buttons of the plate step through the games. A click on the name opens the GAMES page. It has the
+sheets GAMES, QUICK SAVES and CHEATS.
 
 - **GAMES**: one row per game. A click on a row picks the game.
   - NEW makes an empty game. Type its name: 1 to 8 letters or digits. The setup refuses a bad or reserved name and says why.
@@ -195,7 +231,7 @@ Setup tab RULES, row **Fixes**. Values: Off (default), 1.15m, All.
 
 - **Off**: the game as Sir-tech made it (1.13b).
 - **1.15m**: the bug fixes of the unofficial 1.15m patch.
-- **All**: 1.15m plus our own port fixes (see "Port fixes").
+- **All**: 1.15m plus our own port fixes (see [Port fixes](#port-fixes)).
 
 We wrote the fix code ourselves, from the 1.15m changelog, and checked each fix against the 1.15m exe. No 1.15m file
 ships with the port. One fix (sneak practice once per step) has no changelog line: we found it in the 1.15m exe.
@@ -375,7 +411,7 @@ The chance of a shot, under the aim cursor.
 - Punch and rocket weapons show nothing: 1.13b has no punch (the empty hand picks up) and no rocket weapon.
 - Saves and replays stay the same.
 
-## Wound costs (mod)
+## Stat costs (mod)
 
 | Stat card | Inventory |
 | --- | --- |
@@ -392,14 +428,14 @@ What wounds and low breath cost a merc.
 - The inventory stat box shows the same rows under the pointer.
 - Saves stay the same.
 
-## Progress view (mod)
+## Stat bars (mod)
 
 | Progress view | Hover tip |
 | --- | --- |
 | ![Inventory stat box with a gold bar per stat](shots/mods/stat_progress_view.png) | ![Larry's red bars and the tip AGI: -1/100 LOSING](shots/mods/stat_progress_larry.png) |
 | *Grunty: a gold bar per stat shows the practice toward the next point.* | *Larry: red bars show what is left before he loses a point; the tip gives the number.* |
 
-A bar for each stat in the inventory stat box.
+A bar for each stat in the inventory stat box (the progress view).
 
 - Setup tab INFO, row **Stat bars**. Default: off.
 - A left click on the inventory stat box (no item on the pointer) shows a bar per stat in place of the numbers. Another click shows the numbers again.
@@ -446,7 +482,7 @@ A much bigger map view in a big window.
 - Row **Scale** (under UI revamp). Values: Auto (default), 2x to 8x. Auto picks the biggest scale with 540 game pixels of height (else 360). 2x to 8x pick that scale, or the biggest smaller one that fits.
 - Past a sector edge the map shows the next sector's ground under a black checker. A click there does nothing.
 - A click anywhere else on the map reaches the game at its tile. The tile cursor shows there.
-- The mouse wheel over the map moves it one step up or down. Shift + wheel moves it left or right. Ctrl + wheel changes the scale.
+- The mouse wheel over the map moves it one step up or down. Shift + wheel moves it left or right. Ctrl + wheel zooms the map (so do PgUp and PgDn).
 - Other screens (office, A.I.M., island map, guard screen) show at the largest whole scale in the middle of the window, with stone round them.
 - A merc on the map part you see counts as on the screen. An arrow at a sector edge moves the map on past the edge.
 - When the view jumps (a new sector, a load, a merc select), it moves on if a merc would stand under the top strip or the slot row. After a sector entry the whole squad shows above the slot row.
@@ -465,7 +501,7 @@ Three tabs open and close parts of the big view. The setup keeps which tabs are 
 
 The cards of the other mods (mark card, enemy card, hold hint, help card, enemy row) open on the big view at their own places.
 
-Rows under UI revamp (all off by default except Edge scroll):
+Options under UI revamp. None has a setup row: you change them in play. All are off by default except Edge scroll.
 
 - **Minimap**: shows the minimap at the top right of the big view. The MAP tab switches it.
 - **Action bar**: shows the action bar above the merc faces. The ACT tab switches it.
@@ -504,11 +540,11 @@ Small marks on each merc portrait that show what the enemies know of the merc.
 - The marks show on the plain tactical screen only. A right click on a portrait (the switch view) hides them.
 - With place "only in the card" (key B), the mark words in the stat card are yellow, apart from the stat rows.
 
-Rows under Face marks:
+Rows under Face marks (H card MODS page only):
 
 - **Place** (Face, Row, Card). The same choice as key B.
 - **Show marks** (on by default). The same choice as Shift+B.
-- **Unseen enemy** (on by default; also on the H card MODS page). On: an enemy that you do not see can give a merc the eye too. Off: only an enemy your mercs see now gives the eye.
+- **Unseen enemy** (on by default). On: an enemy that you do not see can give a merc the eye too. Off: only an enemy your mercs see now gives the eye.
 
 ## Event log (mod)
 
@@ -519,7 +555,7 @@ Rows under Face marks:
 A window that lists what happens in a fight.
 
 - Setup tab VIEW, row **Event log**. Default: off. Off = 1.13b.
-- Key **J** shows or hides the log window over the lower part of the map. Row **Log window** (under Event log) is the same choice.
+- Key **J** shows or hides the log window over the lower part of the map. The LOG WINDOW switch on the help card's LOG tab is the same choice.
 - It lists the turn heads, interrupts, kills, each shot with HIT and its damage or MISS, and what the mercs say.
 - The mouse wheel over the window scrolls back.
 - The window is a hole in the map. A click there does nothing in the game, and the pointer is the arrow. A hold that starts on the map keeps its map point when the mouse goes over the window.
@@ -617,12 +653,12 @@ The numbers come from the same formulas as the roll.
 
 Three mods take mercs, voices and faces from **Jagged Alliance: Deadly Games** (Sir-tech, 1995) into the port. You need your own copy of Deadly Games (the GOG version). No Deadly Games file ships with the port. A converter makes the mod files from your copy, once.
 
-**What you need**
+### What you need
 
 - the port with its Jagged Alliance game folder (the GOG folder with `JA1.gog` and `JA.EXE`);
 - Deadly Games from GOG, installed (the folder with `DG.EXE` and `jadg.gog`).
 
-**The main way: the setup converts by itself**
+### The main way: the setup converts by itself
 
 Put the GOG Deadly Games folder in the `game` folder beside the program (or leave it where GOG installed it: `C:\GOG Games\Jagged Alliance - Deadly Games`, the GOG Galaxy games folder, `~/GOG Games` or the Heroic games folder). Then open the setup (`setup.sh` / `setup.bat`).
 
@@ -635,7 +671,7 @@ When a DG row has no files yet, the setup finds Deadly Games and converts it int
 
 Open the tab CAMPAIGN and switch the DG rows on. Each mod is off by default. With the mods off, the port plays as before.
 
-**By hand (only the installer, or a converter run of your own)**
+### By hand (only the installer, or a converter run of your own)
 
 The port cannot unpack the GOG installer `setup_jagged_alliance_-_deadly_games_*.exe`. With only the installer, install Deadly Games with it (or with GOG Galaxy) first, or use the converter script. It needs Python 3 (Linux: the `python3` package; Windows: python.org or the `py` launcher).
 
@@ -644,7 +680,9 @@ The port cannot unpack the GOG installer `setup_jagged_alliance_-_deadly_games_*
 
 It searches the same places as the setup. Give another place with `--dg DIR` (and `--ja DIR` for Jagged Alliance). On Linux, with only the Deadly Games installer in `game/` or `~/Downloads`, it first unpacks the installer (with `innoextract`) into `game/Deadly-Games`. `--remove` puts the game folder back as it was. If you also play the DOS original from the same folder, run `--remove` first: nobody tested the DOS original with the mod files.
 
-**The three mods** (setup tab CAMPAIGN, all off by default)
+### The three mods
+
+All three are on setup tab CAMPAIGN and off by default.
 
 | Setup row | What you see |
 | --- | --- |
@@ -667,10 +705,12 @@ Developer notes: `./t dgconvert --check` builds the files from `third_party/dead
 
 ## Issues
 
-- https://github.com/onehalf/ja1-port/issues
+Questions and bug reports: https://github.com/onehalf/ja1-port/issues
 
 ## Legal
 
 This is an independent reverse engineering project for research, preservation and compatibility. Jagged Alliance
-and its assets belong to their owners. The repo holds no game files, no game art and no output derived from the
-binary (`analysis/` stays local). You need a legal copy of the game to use any of it.
+and its assets belong to their owners. The repo holds no game files and no game art, and the Ghidra output
+(`analysis/`) stays local. You need a legal copy of the game to use any of it.
+
+The full statement and the licence: [README, "Legal"](../README.md#legal).

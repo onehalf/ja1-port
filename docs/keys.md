@@ -1,11 +1,19 @@
 # Keys and mouse
 
-Every key and click per screen, for version 1.2.
+This page is for players. It lists every key and click of the game, screen by screen, for version 1.2 of the
+port. The keys are those of the original game 1.13b, plus the keys that the port's mods add.
 
 - A key or click with "(mod: Name)" exists only in the port. It works only while the setup row "Name" is on. A mod
   that is off leaves the key as 1.13b has it.
 - Quick keys, Help card and Item voice are on by default. All other mods are off.
-- In a fight, key H opens a help card with the same table (setup row "Help card").
+- In the tactical view, key H opens a help card with the keys and clicks of that screen (setup row "Help card").
+
+On this page: [Tactical](#tactical) · [Tactical (fight)](#tactical-fight) · [Inventory](#inventory) ·
+[Control Panel](#control-panel) · [Guard screen](#guard-screen) · [Island map](#island-map) ·
+[Assignment screen](#assignment-screen) · [Office](#office) · [A.I.M.](#aim) · [Payroll](#payroll) ·
+[Day end](#day-end) · [Main menu](#main-menu) · [Message / question box](#message--question-box) ·
+[Day replay](#day-replay) · [Any screen](#any-screen) · [Setup screen](#setup-screen-port-only) ·
+[Debug keys](#debug-keys-hidden-feature-of-113b) · [Control Panel switches](#control-panel-switches-f10)
 
 ## Tactical
 
@@ -47,7 +55,7 @@ Every key and click per screen, for version 1.2.
 | Enter | In a fight: the view goes to the next enemy in sight (the next one each press). With none in sight it shows "No enemies visible!". |
 | X | The selected merc swaps places with the merc or guard under the mouse, next to it. Both pay the step AP. Too far, too weak or too few AP shows a message. |
 | + and - | Music volume up or down by 1 (0 to 100, start 100). The first press sets the volume, so the music can get quieter even with +. Port: also while the H card is open; a changed volume is kept in ja1.cfg for the next start. |
-| . and , | Sound volume up or down by 1 (0 to 100, start 70). The first press sets the volume, so the sounds get quieter even with "." . Port: also while the H card is open; a changed volume is kept in ja1.cfg for the next start. |
+| . and , | Sound volume up or down by 1 (0 to 100, start 70). The first press sets the volume, so the sounds can get quieter even with ".". Port: also while the H card is open; a changed volume is kept in ja1.cfg for the next start. |
 | V | Shows the version text "Release  v1.13b  Sep 07-95" in the message box. |
 | P | Pause. A wristwatch with the time shows at the map corner. Any key or click ends the pause. |
 | Z | Zooms the item or sign on the tile under the mouse. Any key or click ends it. |
@@ -61,22 +69,38 @@ Every key and click per screen, for version 1.2.
 | Alt+S | Quick Save, then Y to confirm. Not in a fight. |
 | Alt+R | Quick Restore, then Y to confirm. Needs a quick save file. |
 | Alt+X | Asks "Exit to DOS?". Yes asks "Save day in progress?" (yes saves the quick save), then the game ends with a farewell line. |
+
+### Tactical: keys of the mods
+
+| Key / click | What it does |
+|---|---|
 | Mouse wheel (mod: Quick keys) | On the help card (H): one notch moves the MODS row mark; Shift + wheel shows the next or the previous page (MODS: sheet). |
 | Middle click on a merc portrait (mod: Quick keys) | Chooses that merc and centers the view on them, also when they are on the screen (H card row "Face" = Look: centers the view only, the selected merc stays). |
 | B (mod: Face marks) | Moves the merc marks: portrait corners, then a row beside the portrait, then only in the card. The choice stays after a restart. |
-| Right button hold (mod: Hold hint) | After a quarter second a box beside the press point shows what the hold does: Down = automap, Left click = turn, Release = walk / weapon. |
 | R (mod: Item ping) | A ring pulses on every item on the ground in the view that your mercs saw, for 2 seconds; longer while R is down. |
 | Shift+Enter (mod: Enemy row) | The view moves to the next gray bust of the enemy row (where your mercs last saw that enemy) and its bust gets a gold frame for 2 s; the next press takes the next gray bust. No gray bust = nothing. Enter with the row on also puts the gold frame on the bust of the enemy it goes to. In 1.13b Shift+Enter is Enter. |
 | Left click on an enemy bust in the top strip (mod: Enemy row, Menu bar) | The view moves to that enemy (red bust) or to the place where your mercs last saw it (gray bust). Rest the mouse half a second on a bust: its card shows under the strip. With Menu bar off the row stands on the map and takes no click. |
 | Left click on MENU (mod: Menu bar) | Opens the MENU list: MAP, TRAV, OPT, HELP, MODS, ABORT. A click on an item does what its 1.13b button does; a click outside, a right click or Escape closes the list. M, T, F10, H and A pick their item while the list shows. |
 | Shift+B (mod: Face marks) | Hides or shows the merc marks. The choice stays after a restart. |
 | Rest the mouse on a merc mark (mod: Face marks) | After half a second a card opens beside the portrait: the merc's name and one line per mark (SEEN NOW, BLEEDING ...). The mouse off the mark, a click or a key closes it. |
-| H (mod: Help card) | Opens the help card over the sector: pages KEYS and MOUSE with the keys and clicks of the tactical screen (the keys of the mods that are on show under MODS ON), MERCS (the selected merc's panel, the bar colors and the portrait marks) and MODS with the switches that change while you play, under their setup tab names (a click or Up / Down + Enter switches one, ja1.cfg keeps it; the other options change on the setup screen). H or Escape closes it, a click outside the card closes it, a click inside does nothing else; Left / Right or a click on a tab changes the page. H opens it again on the page it showed last. The game clock stands still while it shows. With the help card off, H (and MENU, MODS) opens the MODS page alone while Quick keys, Turn warning, UI revamp, Face marks or Enemy row is on: their MODS-only rows stay in reach. |
+| H (mod: Help card) | Opens the help card over the sector. The game clock stands still while it shows. Its pages are listed under this table. |
+| Left, Right, or a click on a tab (help card) | Changes the page. H opens the card again on the page it showed last. |
+| Up, Down + Enter, or a click on a row (help card, MODS page) | Switches that row. ja1.cfg keeps the choice. The other options change on the setup screen. |
+| H, Escape, or a click outside the card (help card) | Closes the card. A click inside the card does nothing else. |
+| H with Help card off | Opens the MODS page alone while Quick keys, Turn warning, UI revamp, Face marks or Enemy row is on, so their MODS-only rows stay in reach. MENU, MODS (mod: Menu bar) does the same. |
 | Ctrl + mouse wheel (mod: UI revamp) | One notch up shows the map one zoom step closer, down one step farther, kept on the map spot under the mouse. The strip, faces and windows keep their size. The port keeps the zoom for the next start. |
 | PgUp, PgDn (mod: UI revamp) | PgUp shows the map one zoom step farther (more of the sector), PgDn one step closer, kept on the map spot in the middle; from 1x to 8x, never past the sector and its border band. The strip, faces and windows keep their size, the view modes of 1.13b do not change. The port keeps the zoom for the next start. |
 | Mouse wheel over the map (mod: UI revamp) | One notch moves the map one step up or down, the same as an arrow key; Shift + wheel moves it left or right. |
 | Hold the middle button on the map (mod: UI revamp) | H card row "Middle" = Drag: the map follows the mouse while the button is down. Auto: the map moves toward the mouse, faster when the mouse is farther from the press point. |
 | J (mod: Event log) | Shows or hides the event log window over the lower part of the map. The log lists the turns, interrupts, shots and speech of a fight. The mouse wheel over the window scrolls back. |
+
+The pages of the help card:
+
+- **KEYS** and **MOUSE**: the keys and clicks of the tactical screen. The keys of the mods that are on show under
+  MODS ON.
+- **MERCS**: the selected merc's panel, the bar colors and the portrait marks.
+- **MODS**: the switches that change while you play, under their setup tab names.
+- **LOG** (only with Event log on): the choices of the event log.
 
 ## Tactical (fight)
 
@@ -180,7 +204,7 @@ Every key and click per screen, for version 1.2.
 | Click on INFO or GEAR (BIO) (mod: Traits) | INFO opens the statistics page. GEAR and BIO switch the text panel between gear and biography. Traits shown (setup row Traits): the button goes BIO -> GEAR -> TRAIT, and the TRAIT page shows the trait cards. |
 | Escape or click on EXIT | Leaves the screen. Pending hires are paid with the helicopter charge. |
 | V | Shows the version message. |
-| L | The port does not do this. Shows the text of the last quote again. |
+| L | 1.13b shows the text of the last quote again. The port does not do this. |
 | T | Turns the Subtitles option on or off and shows "Text  on" or "Text  off". |
 | Alt+X | Asks "Exit to DOS?". Yes ends the game with a farewell line. With no quick save, the saves of the current day are deleted. |
 
@@ -231,25 +255,28 @@ Every key and click per screen, for version 1.2.
 
 ## Setup screen (port only)
 
-The setup screen opens with `setup.sh` or `setup.bat`, or with `ja1-port --setup`.
+The setup screen opens with `setup.sh` or `setup.bat`, or with `ja1-port --setup`. It has 6 tabs: SETUP, CONTROLS,
+VIEW, INFO, RULES and CAMPAIGN. A tab with many rows has more than one sheet, and then shows a SHEET plate.
 
 | Key / click | What it does |
 |---|---|
-| Up, Down | Choose a row on the shown page. |
+| Up, Down | Choose a row on the shown sheet. |
 | Space, Right, Left | Change the chosen row to the next value (Right, Space) or the value before (Left). |
 | Left click, right click on a row | The next value, the value before. |
 | Tab, Shift+Tab | Show the next tab, the tab before. |
-| PgDn, PgUp | Show the next page, the page before. A tab with more than one page shows a SHEET plate. |
+| PgDn, PgUp | Show the next sheet, the sheet before. After the last sheet of a tab comes the next tab. |
 | Left click on a tab | Shows that tab. |
 | Enter or P | Pulls the lever: starts the game. |
 | Left click on the lever | Starts the game. |
 | Escape | Closes the setup without the game. |
 | Left click on the door | Closes the setup without the game. The sign EXIT shows under the pointer. |
-| Mouse wheel (mod: Quick keys) | One notch moves the row mark, like Up and Down. Shift + wheel shows the next or the previous page. |
+| Mouse wheel (mod: Quick keys) | One notch moves the row mark, like Up and Down. Shift + wheel shows the next or the previous sheet. |
 | Left click on the `<` or `>` plate of the GAME plate (tab SETUP) | Picks the game before or the next game. A game is one folder of saved games. |
 | Left click on the name of the GAME plate | Opens the GAMES page. |
 
-The GAMES page has the sheets GAMES, QUICK SAVES and CHEATS.
+### GAMES page
+
+The GAMES page has the sheets GAMES, QUICK SAVES and CHEATS. Each row below names the sheet where the key works.
 
 | Key / click | What it does |
 |---|---|
@@ -264,10 +291,10 @@ The GAMES page has the sheets GAMES, QUICK SAVES and CHEATS.
 | Tab, G | QUICK SAVES and CHEATS: go back to GAMES. |
 | Escape or Enter | Closes the GAMES page and goes back to the setup tab. |
 
-
 ## Debug keys (hidden feature of 1.13b)
 
-The original game has these keys for its authors. The game shows nothing about them. They work in the port as in 1.13b. They are not for normal play: they change the game and can break a saved game.
+The original game has these keys for its authors. The game shows nothing about them. They work in the port as in
+1.13b. They are not for normal play: they change the game and can break a saved game.
 
 | Key / click | What it does |
 |---|---|
@@ -286,6 +313,9 @@ The original game has these keys for its authors. The game shows nothing about t
 | Shift + left click on a soldier | Opens the inventory screen of that soldier (also an enemy), then the four data pages. |
 
 ## Control Panel switches (F10)
+
+The 16 switches of the original game's Control Panel (key F10, or the box on the office wall), and the program
+option ALLOWSAVE.
 
 | Switch | What it does |
 |---|---|

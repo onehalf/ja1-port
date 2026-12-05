@@ -1,24 +1,32 @@
 # ja1logic
 
-Rust port of Jagged Alliance (1994) game logic. Plain C interface, see `include/ja1logic.h`. A separate harness
-compares it with the original through ctypes.
+The game logic of the port: a Rust library with a plain C interface. It never draws, plays sound or reads input;
+the front end, [`port/ja1front`](../ja1front/README.md), does that as its host. This page is for developers:
+build, test, and the notes of the first slices.
 
-**How to port: see CONTRIBUTING.md "How the port was written" (the maintainer 2026-10-31, issue #37).** Understand the original function from the
-asm and the decomp first; the tests check that understanding.
+How to port: see "How the port was written" in [CONTRIBUTING.md](../../CONTRIBUTING.md#how-the-port-was-written).
+Understand the original function from the asm and the decompiler output first; the tests check that understanding.
 
 ## Build and test
 
-    ~/.cargo/bin/cargo build --release && ~/.cargo/bin/cargo test
+    cargo build --release && cargo test
 
-Output: `target/release/libja1logic.so` (cdylib; also an rlib that `port/ja1front` links). The diff tests load the
-.so through `validate/diff/port_lib.py` (ctypes; `JA1_PORT_LIB` points them at another copy) with `--port`;
-`./t check` builds it first. The C interface is `include/ja1logic.h`, described in `docs/spec/port_api.md`.
+- **Output**: `target/release/libja1logic.so` (cdylib; also an rlib that `port/ja1front` links).
+- **C interface**: `include/ja1logic.h`, described in [docs/spec/port_api.md](../../docs/spec/port_api.md).
+- **Diff tests**: with `--port` they load the .so through `validate/diff/port_lib.py` (ctypes) and compare it
+  with the original in Unicorn. `JA1_PORT_LIB` points them at another copy. `./t check` builds the library first.
+- **Fix switches**: `src/fanfix.rs` (the 1.15m fixes F01..F75 and the port fixes P01..P27).
 
 ## History (slice notes, oldest first)
 
-The first slices (to 2026-10-29) were written only from
-`docs/spec/` and `defs/types.toml`, with no decompiler output; `// SPEC GAP:` marks places where the spec was silent.
-The first slice was terrain move codes, step AP cost and A* path search.
+These notes cover the first slices only: the AI, the animation, the sector start, the soldier update and the
+sector click. Each note names the source file, the spec section it came from, the new entry points, the new world
+fields and the host ops. "Op N is now a library op" means: the library runs its own code for that host op unless
+the op's bit is set in `host_ops`. The interface as it is today is in `docs/spec/port_api.md`.
+
+The first slices (to 2026-10-29) were written only from `docs/spec/` and `defs/types.toml`, with no decompiler
+output; `// SPEC GAP:` marks places where the spec was silent. The first slice was terrain move codes, step AP
+cost and A* path search.
 
 Slice 2a (`src/ai.rs`): the enemy AI decision layer from `docs/spec/ai.md` ("One tick", "Alert state", "Choosing an
 action" with Calm / Alerted / Combat / Engaged and AP cost, "Starting an action") behind the C API of

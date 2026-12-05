@@ -1,19 +1,25 @@
 # Bugs of the original game
 
-The port plays the original game 1.13b, and it keeps the bugs of that game. This page lists the bugs that were
-found while the port was written. Each row says what happens in the game, and when.
+This page is for players and for people who work on the port. It lists the bugs of the original game 1.13b that
+this project found while it wrote the port. The port keeps these bugs by default. Each row says what happens in
+the game, and when.
 
-The setup row **Fixes** can remove many of these bugs:
+The unofficial 1.15m patch fixes many more bugs than this page lists. [THIRD_PARTY.md](../THIRD_PARTY.md) has
+all of them.
+
+## How to read the tables
+
+**Fix** names the fix that removes the bug. The setup row **Fixes** (tab RULES) turns the fixes on:
 
 - **Off** (default): the game as 1.13b, bugs included.
-- **1.15m**: turns on the fixes of the unofficial 1.15m patch. Each has an id from F01 to F75. The list is in
-  [THIRD_PARTY.md](../THIRD_PARTY.md).
-- **All**: also turns on the fixes of the port, with ids from P01 to P27. The list is in
-  [THIRD_PARTY.md](../THIRD_PARTY.md), section "Port fixes".
+- **1.15m**: the fixes of the unofficial 1.15m patch, with ids from F01 to F75.
+- **All**: 1.15m plus the fixes of the port, with ids from P01 to P27.
+- **none**: the bug has no fix.
 
-A row with "none" in the last column has no fix.
+[THIRD_PARTY.md](../THIRD_PARTY.md) lists every fix: the F ids in the section "Unofficial patch 1.15m", the P ids
+in the section "Port fixes".
 
-The column "Seen" says how sure the bug is:
+**Seen** says how sure the bug is:
 
 - **Seen**: it happened in the original game in normal play.
 - **Forced**: it happened in the original game after a game state was changed to reach it.

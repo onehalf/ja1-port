@@ -1,29 +1,49 @@
 # Fight event log (`JA1_EVENTS=1`)
 
-Issue #25 item 5. With the environment variable `JA1_EVENTS=1`, `ja1front` (script mode and the window) prints one
-line per fight event on stderr. Each line starts with `ev `. Without the variable the output does not change.
+This page is for developers and for people who write tools that read the port's event log. It gives the format
+of each `ev` line and says where the port writes the lines. Players see the same events in the log window of the
+mod **Event log** ([README-dev.md](README-dev.md), section "Event log (mod)").
 
-The log only reads the world (port/ja1front/src/events.rs): at each host call, each random number and each end of
-a library call it compares the soldier records and the sector table with the copy of the last poll. It never
-writes the world and never draws a random number. A script run gives the same world image, stdout and other
-stderr lines with and without the variable (validate/gate_events.py part 4). One record comes from outside the
-world: port/ja1logic/src/trace.rs keeps each won interrupt contest, because a win and its queue pop can both fall
-between two polls. The game never reads this record.
+## Where the lines go
 
-## Recorder (`JA1_RECORD_DIR=DIR`, #69)
+| Switch | Output |
+|---|---|
+| `JA1_EVENTS=1` | `ja1front` (script mode and the window) prints one line per fight event on stderr. Each line starts with `ev `. Without the variable the output does not change. |
+| `JA1_RECORD_DIR=DIR` | The recorder writes the same lines to `DIR/events.log`, with day copies and `meta.txt` (see "Recorder"). stderr gets the lines only with `JA1_EVENTS=1`. |
+| Event log mod (`event_log` in ja1.cfg, `JA1_EVENT_LOG=1`) and no `JA1_RECORD_DIR` | The recorder writes only `events.log`, into the save folder of the game (see "Recorder"). |
 
-port/ja1front/src/record.rs. With `JA1_RECORD_DIR=DIR` the same lines also go to `DIR/events.log` (stderr gets
-them only with `JA1_EVENTS=1`). The recorder also keeps `DIR/day<N>.SAV`, a copy of each day start's DAY.SAV
-(N = game day; an existing copy is never overwritten, the new one gets `-2`, `-3`, ...), and `DIR/meta.txt`:
-`port_commit`, `exe`, `exe_sha256`, `program_start` (unix seconds), then one `start <unix seconds> <mode>` line
-per game start (`new game`, `continue`, `quick continue`, `save FILE`). It only reads the world:
-validate/record_diff.py runs one script with and without it and compares saves, world, stdout and event lines.
+## The log only reads the game
 
-Insert #15332 part 2: with the event log mod on (`event_log`, `JA1_EVENT_LOG=1`) and no `JA1_RECORD_DIR`, the
-recorder writes only `events.log`, into the game folder of the play (the save folder: `saves/<GAME>/`, MAIN =
-`saves/`; a script writes it only with `JA1_SAVE_DIR`). No day copies, no meta.txt. Lines are only appended. The
-file holds every kind, `ev rnd` included (about 0.2 MB for a quiet day, 0.7 MB for a day with a 15-turn fight;
-#107 c15405). record_diff step 6 and mods_diff run c check it.
+The code is in `port/ja1front/src/events.rs`.
+
+- At each host call, each random number and each end of a library call, the log compares the soldier records and
+  the sector table with the copy of the last poll.
+- It never writes the world and never draws a random number. A script run gives the same world image, stdout
+  and other stderr lines with and without the variable.
+- One record comes from outside the world: `port/ja1logic/src/trace.rs` keeps each won interrupt contest, because
+  a win and its queue pop can both fall between two polls. The game never reads this record.
+
+## Recorder (`JA1_RECORD_DIR=DIR`)
+
+The code is in `port/ja1front/src/record.rs`. The recorder only reads the world: a run with it and a run without
+it give the same saves, world, stdout and event lines.
+
+With `JA1_RECORD_DIR=DIR` it keeps three things:
+
+- `DIR/events.log`: the event lines.
+- `DIR/day<N>.SAV`: a copy of each day start's DAY.SAV (N = game day). An existing copy is never overwritten: the
+  new one gets `-2`, `-3`, ...
+- `DIR/meta.txt`: `port_commit`, `exe`, `exe_sha256`, `program_start` (unix seconds), then one
+  `start <unix seconds> <mode>` line per game start (`new game`, `continue`, `quick continue`, `save FILE`).
+
+With the event log mod on and no `JA1_RECORD_DIR`, it writes only `events.log`:
+
+- The file goes into the save folder of the game: `saves/<GAME>/` (the game MAIN = `saves/`). A script writes it
+  only with `JA1_SAVE_DIR`.
+- There are no day copies and no `meta.txt`.
+- Lines are only appended.
+- The file holds every kind of line, `ev rnd` included: about 0.2 MB for a quiet day, 0.7 MB for a day with a
+  15-turn fight.
 
 ## Names
 
@@ -33,6 +53,9 @@ file holds every kind, `ev rnd` included (about 0.2 MB for a quiet day, 0.7 MB f
 - Tiles are 56 x 56 tile indexes (row = tile / 56, column = tile % 56).
 
 ## Lines
+
+A, B = a soldier name as above. The file names in the table (combat.md, ai.md, strategic.md, panel.md) are pages
+of [docs/spec/](spec/README.md).
 
 | Line | When |
 |---|---|
@@ -45,26 +68,26 @@ file holds every kind, `ev rnd` included (about 0.2 MB for a quiet day, 0.7 MB f
 | `ev shot A -> B miss ap P->Q` | a shot of A at B that did not wound B (closed by the next shot of A, the end of the turn or of the fight) |
 | `ev shot A -> tile T miss ap P->Q` | a shot at a tile with no soldier |
 | `ev hit B by A hp X->Y` | the bullet of A wounded B, a soldier that A did not aim at |
-| `ev hurt B hp X->Y` / `ev hurt B hp X->0 tile T` | a wound with no open shot (explosion, bleeding, a blow); a wound to 0 names the tile T (#11186) |
+| `ev hurt B hp X->Y` / `ev hurt B hp X->0 tile T` | a wound with no open shot (explosion, bleeding, a blow); a wound to 0 names the tile T |
 | `ev health B H M W` | health H, total health M (`hpMax`) or unbandaged wounds W (`wounds`) of B changed; M - H - W is the bandaged part (panel.md "Health bar") |
-| `ev kill B by A tile T` / `ev kill B tile T` | B dies (in play goes to 0 or health to 0); A = the last shooter that wounded B; T = B's tile (#11186) |
+| `ev kill B by A tile T` / `ev kill B tile T` | B dies (in play goes to 0 or health to 0); A = the last shooter that wounded B; T = B's tile |
 | `ev sees A B` / `ev loses A B` | A's knowledge of B becomes "seen now" (1) or stops being it; mercs of enemies, enemies of mercs |
-| `ev drop B item I tile T` | B died; an item of type I in its record (one line per non-empty slot) lies at tile T (#11186) |
-| `ev pickup A item I tile T` | the number of items of type I in A's record went up (an item arrived from the ground or a stash; not a slot-to-slot move); T = A's tile (#11186) |
+| `ev drop B item I tile T` | B died; an item of type I in its record (one line per non-empty slot) lies at tile T |
+| `ev pickup A item I tile T` | the number of items of type I in A's record went up (an item arrived from the ground or a stash; not a slot-to-slot move); T = A's tile |
 | `ev ammo A out item I` | the gun in A's main hand (item type I) has no rounds left |
 | `ev reload A rounds N` | the empty gun in A's main hand has N rounds again (Reload: a clip from a pocket) |
 | `ev walk A F -> T` / `ev walk A F -> T water` | at the end of a turn (or of the fight, or of the run): A moved from tile F to tile T; `water` = T has move code 5000 or 3600 |
 | `ev wave sector S enemies N` | the enemy count of sector S (0..60) goes up to N, and no enemies left a sector in the same clock minute |
 | `ev day N sector S` | the day counter of the world changes to N (sunrise); S = current sector (255 = none yet, as at each sunrise before the landing) |
-| `ev enter sector S` | a sector entry or traverse setup ran (host.rs enter_sector / setup_sector); S = the new current sector. Written at the next poll (Insert #15332 part 3: the SECTOR divider of the log window) |
+| `ev enter sector S` | a sector entry or traverse setup ran (host.rs enter_sector / setup_sector); S = the new current sector. Written at the next poll (the log window draws its SECTOR divider from it) |
 | `ev load K day N` | a load: K = `quick` (Quick Restore), `day` (Restore Game), `continue` (Continue, Continue last day); N = the loaded world's day. Written at the first poll after the load |
 | `ev clock H:MM` | the game clock (as the wristwatch shows it, 12-hour) before the first of the day clock lines below in a new clock minute |
 | `ev move src S -> D enemies N` | an enemy move (strategic.md Enemy moves): N enemies left S and came into D in the same clock minute (outside a fight and a sector battle) |
 | `ev battle sector S guards G tappers T enemies E mines M` | a sector battle (strategic.md Sector battles) of sector S; the counts at its start (op 332 (0)), M = the mines of the sector record (+0xAF); printed at its result message (op 335) |
 | `ev battle end sector S guards G tappers T enemies E owned O` | the end of that battle (op 332 (8)): the counts after it and the owned bit |
 | `ev gained sector S` / `ev lost sector S` | the owned bit (flags bit 0) of sector S (0..59) turns on or off |
-| `ev quit guards N tappers M` | natives quit (strategic.md Natives quit, op 261): N guards (the guard message), M tappers (the drop of the tappers of all sectors; the game's own tapper message shows the guard count, issue #2 row 13) |
-| `ev say A quote Q tile T turn N` / `... near D` | host op 54 merc_message: soldier A shows merc message (DAY quote) Q at its tile T; N = the turn count of `ev turn`. Q = 4 (a nervous merc alone, update.rs ActiveFrame step 3) adds `near D` = the op 124 NearestMerc answer that call used (Insert #14308). DAY 4 also comes from a sector trigger tile or a sensed mine (FireSectorTrigger 0x19F30, every merc's "this area looks dangerous" line): then `near` is 5 or less (the nervous check asked op 124 and did not fire) or missing (merc not nervous). #84 |
+| `ev quit guards N tappers M` | natives quit (strategic.md Natives quit, op 261): N guards (the guard message), M tappers (the drop of the tappers of all sectors; the game's own tapper message shows the guard count: the bug "Tappers quit" of [original_bugs.md](original_bugs.md)) |
+| `ev say A quote Q tile T turn N` / `... near D` | host op 54 merc_message: soldier A shows merc message (DAY quote) Q at its tile T; N = the turn count of `ev turn`. Q = 4 (a nervous merc alone, update.rs ActiveFrame step 3) adds `near D` = the op 124 NearestMerc answer that call used. DAY 4 also comes from a sector trigger tile or a sensed mine (FireSectorTrigger 0x19F30, every merc's "this area looks dangerous" line): then `near` is 5 or less (the nervous check asked op 124 and did not fire) or missing (merc not nervous) |
 | `ev wage W` | the native wage (Day accounts +0x54) changes to W |
 
 The day clock lines (from `ev day` on) compare the sector table of the first world buffer of the run between polls,
@@ -77,6 +100,9 @@ animation. So the hit line can come after other lines of the same moment.
 
 ## Week file
 
+The week file and its readers belong to the play bot of the development repo. The scripts `week_normal.py` and
+`week_events.py` are not in this public repo. The format stays here for people who read such a file.
+
 `validate/week_normal.py` writes one file per seed: `build/gate/week_normal{TAG}{seed}_events.txt` (TAG = WN_TAG,
 mostly empty). Each line starts with `day N ` (the game day), then an `ev` line of the port or a `plan` line of the
 script. A run replays from the newest day save, so only the run that reaches the next day save (and the last run
@@ -84,6 +110,7 @@ of the seed) is written: each event once. Per day: its `ev day` line, then the `
 run order.
 
 `plan` lines (the script's choices, not the port's):
+
 - `plan threat S:N ...`: per owned sector, the enemies in its neighbours.
 - `plan attacks S:A/E ...`: WN_OUT -2..-4: per owned sector that the game's enemy move attacks with no guards, the
   attacked runs and the enemies sent per try.

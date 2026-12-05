@@ -1,5 +1,7 @@
 # New traits
 
+This page is for players of the mod **New traits**. It gives every rule and number of each trait, merc by merc.
+
 **Setup:** tab CAMPAIGN, row **New traits** (`merc_perks = on` in ja1.cfg). Off by default.
 
 With the mod off, the mercs have the traits of 1.13b, as Sir-tech made them. With the mod on:
@@ -10,6 +12,30 @@ With the mod off, the mercs have the traits of 1.13b, as Sir-tech made them. Wit
 - Most traits grow stronger as the merc gains levels (**ranks**, below).
 
 The numbers are not final. A later balance pass can change them.
+
+On this page:
+
+- [How to read this page](#how-to-read-this-page): to hit, AP and ranks.
+- [The new traits, merc by merc](#the-new-traits-merc-by-merc): the 21 mercs with a trait of their own.
+- [1.13b traits with a new rule](#113b-traits-with-a-new-rule): Relentless, Nervous Alone, Native.
+- [1.13b traits with a new name only](#113b-traits-with-a-new-name-only).
+- [Rules for every merc](#rules-for-every-merc): Concussed and throw practice.
+- [Joke traits](#joke-traits): Evil Eye, Murderer, Prankster.
+- [How the traits show](#how-the-traits-show): the setup row **Traits**, ranks and colours.
+
+| Merc | Trait | Merc | Trait |
+|---|---|---|---|
+| Beth | [Eager Student](#eager-student-beth) | Larry | [Lab Rat](#lab-rat-larry), [Sibling Rivalry](#sibling-rivalry-gary-larry) |
+| Biff | [Pacifist](#pacifist-biff) | Lynx | [Lone Wolf](#lone-wolf-wolf-lynx) |
+| Boss | [Fix the Unfixable](#fix-the-unfixable-boss) | Needle | [Lazarus](#lazarus-needle) |
+| Bud | [Brown Noser](#brown-noser-bud) | Raffi | [Knife Surgeon](#knife-surgeon-raffi) |
+| Doc | [Triage](#triage-doc) | Sam | [Old Hand](#old-hand-sam) |
+| Ears | [Big Ears](#big-ears-ears) | Smoke | [Smart Charges](#smart-charges-smoke) |
+| Gary | [Roachburn Blood](#roachburn-blood-gary), [Sibling Rivalry](#sibling-rivalry-gary-larry) | Tex | [Quick Draw](#quick-draw-tex) |
+| It | [Body Slam](#body-slam-it) | Turtle | [Bastion](#bastion-turtle) |
+| Jimmy | [In and Out](#in-and-out-jimmy) | Vicki | [Competent](#competent-vicki) |
+| Kaboom | [Blast Proof](#blast-proof-kaboom) | Wink | [Pitcher](#pitcher-wink) |
+| | | Wolf | [Lone Wolf](#lone-wolf-wolf-lynx) |
 
 ## How to read this page
 
@@ -311,8 +337,12 @@ In 1.13b, heat tires him only 1/5 as much, and he takes no pay.
 
 ## Joke traits
 
-**Setup:** tab CAMPAIGN, row **Joke traits** under New traits, off by default. Joke traits work only with New
-traits on.
+**Setup:** tab CAMPAIGN, row **Joke traits** under New traits. Off by default. Joke traits work only with New
+traits on. They are not for a fair game.
+
+- Needle gets Evil Eye and Smoke gets Prankster.
+- Reuban's Murderer gets its strong numbers. With Joke traits off, Murderer uses the numbers of the Fair column
+  below.
 
 ### Evil Eye (Needle)
 
@@ -344,14 +374,14 @@ names the victim.
 
 ## How the traits show
 
-**Setup:** tab CAMPAIGN, row **Traits**.
+**Setup:** tab CAMPAIGN, row **Traits**. Values: Show (default), Find, Hide.
 
 - **Show:** the A.I.M. page has a line "Trait: NAME". The GEAR / BIO button also opens a TRAIT page with a short
   card for each trait. The merc's stat card and inventory tip list his traits. A trait bonus (Larry's dose,
   Bastion or Nervous Alone AP) shows in blue.
 - **Find:** the same places show "Trait: ?" until the trait acts once in play. What you saw stays seen in your
   saves.
-- **Off:** no trait line, no TRAIT page and no trait rows, as in 1.13b.
+- **Hide:** no trait line, no TRAIT page and no trait rows, as in 1.13b.
 
 A trait at Rank II or III shows its rank after its name ("Quick Draw II"), and its card gives the numbers of that
 rank.

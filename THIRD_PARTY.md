@@ -1,5 +1,15 @@
 # Third-party software
 
+This page is the credits and licence record of ja1-port. It is for anyone who wants to know whose work the port
+uses. It lists:
+
+- the [libraries](#libraries) in the release builds, with their licences;
+- what the project does [not include](#not-included);
+- the fixes that copy the [unofficial patch 1.15m](#unofficial-patch-115m-fan-fixes), with their credit;
+- the [port fixes](#port-fixes-our-own-level-all) of this project.
+
+## Libraries
+
 The release builds link these libraries into `ja1front`. All have licences that allow use in a GPL-3.0 program.
 
 | Part | Licence | Source |
@@ -15,35 +25,38 @@ The release builds link these libraries into `ja1front`. All have licences that 
 ## Not included
 
 - The game Jagged Alliance (Sir-tech / Madlab, 1994): you need your own copy (GOG).
-- The official 1.13b patch files: optional, supply your own (README "Play").
+- The official 1.13b patch files: optional, supply your own. The port puts the patch's data changes in by
+  itself.
 - For the RE tools: Capstone, Unicorn, Ghidra, DOSBox-X are installed separately; the Watcom libraries that
   `./t libid` compares against are not included.
 
 ## Unofficial patch 1.15m (fan fixes)
 
-The `fixes` setting of the port at level `1.15m` or `all` (ja1.cfg `fixes`, `JA1_FIXES`; off by default; the old
-`fan_fixes` switch reads as `1.15m`) turns on bug fixes that
-copy the behaviour of the unofficial **Jagged Alliance 1.15m** patch (20 April 2021, built on Sir-tech's 1.13b).
-Patch author: **DarzaR** (GOG forum thread "JA1 unofficial 1.15 patch",
-https://www.gog.com/forum/jagged_alliance_series/ja1_unofficial_115_patch). The port ships no file of that patch:
-each fix is written in port code from a study of its changed bytes, and each one is checked against its exe
-(work issue #70 of the project tracker).
+The setup row **Fixes** at level `1.15m` or `all` turns on bug fixes that copy the behaviour of the unofficial
+**Jagged Alliance 1.15m** patch (20 April 2021, built on Sir-tech's 1.13b).
+
+- **Patch author:** **DarzaR**. GOG forum thread "JA1 unofficial 1.15 patch":
+  https://www.gog.com/forum/jagged_alliance_series/ja1_unofficial_115_patch
+- **Setting:** `fixes` in ja1.cfg, or the variable `JA1_FIXES`. Off by default. The old `fan_fixes` switch reads
+  as `1.15m`.
 
 ### Fan fixes (credit)
 
-- **Our own code.** Each fix in the port is our own code, written from the 1.15m changelog
-  (`README_JAm115.TXT`) and checked against the 1.15m exe (`jam115.exe`) in diff tests or by a code read.
 - **DarzaR** found and documented the bugs, and wrote the unofficial 1.15 patch.
 - **MitchShudlem** found the bugs that the 1.15m release fixes (changelog "ver. aug 20 1.15m": "with fixes for
   bugs found by him only"); DarzaR fixed them in 1.15m.
-- Forum: https://www.gog.com/forum/jagged_alliance_series/ja1_unofficial_115_patch
+- **Our own code.** Each fix in the port is our own code, written from the 1.15m changelog
+  (`README_JAm115.TXT`) and a study of the patch's changed bytes, and checked against the 1.15m exe
+  (`jam115.exe`) in diff tests or by a code read.
 - **No 1.15m file ships** with the port: not the exe, not its XRA.DAT. The XRA.DAT spawn fix (F01) is a table of
   27 byte values in port code.
-- In port code, each fix id (`F01`, `F02`, ...) has a comment with the changelog version and item and who found
-  it. The table on issue #70 has a "Found by" column.
+- **Credit in the code.** Each fix id (`F01`, `F02`, ...) has a comment in port code with the changelog version
+  and item and who found it. The table below has the same credit in its "Found by" column.
 - **F70 has no changelog line.** It is a 1.15m change that we found in the exe bytes, not in the changelog.
 - **Not included:** 1.15m drops the ordinary items in the last two inventory places of a merc who leaves the team.
   The port keeps the 1.13b rule: those items go to the team store.
+
+### The 75 fixes
 
 | Fix id | Changelog | Found by | In plain words |
 |---|---|---|---|
@@ -125,10 +138,15 @@ each fix is written in port code from a study of its changed bytes, and each one
 
 ## Port fixes (our own, level `all`)
 
-At level `all` the `fixes` setting also turns on our own fixes (`P01`, `P02`, ...) for bugs of issue #2 that 1.15m
-leaves (work issue #71). This project found each bug in its reverse engineering of `JA.EXE` 1.13b; the "Found"
-column is the date of its issue #2 row. Each fix is checked against the original with the same fix as a small patch
-(a diff test with `--pfix`), or by a unit test. Level `off` and level `1.15m` do not change.
+At level `all` the `fixes` setting also turns on our own fixes (`P01`, `P02`, ...) for bugs of 1.13b that 1.15m
+leaves. Level `off` and level `1.15m` do not change.
+
+- **Found by this project.** This project found each bug in its reverse engineering of `JA.EXE` 1.13b.
+  [docs/original_bugs.md](docs/original_bugs.md) describes the bugs.
+- **Checked.** Each fix is checked against the original with the same fix as a small patch (a diff test with
+  `--pfix`), or by a unit test.
+- **Issue #2 row** is the bug's row in the bug list of the private development tracker. Code comments cite it
+  as "issue #2 row N". **Found** is the date of that row.
 
 | Fix id | Issue #2 row | Found | In plain words |
 |---|---|---|---|
