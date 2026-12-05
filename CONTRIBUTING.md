@@ -11,7 +11,8 @@ The target is the 1.13b game, "faithful-ish": the original's behaviour exactly, 
   effects. The evidence is the disassembly and the Ghidra decompiler output; check the decompiler against the asm,
   because it is often wrong (argument lists, junk CONCATs).
 - Keep the original's game behaviour, its bugs too. Do not fix a bug silently and do not add new differences. A
-  bug goes into [docs/original_bugs.md](docs/original_bugs.md). A fix belongs behind an explicit switch.
+  bug goes into [docs/original_bugs.md](docs/original_bugs.md). A fix belongs behind the setup row "Fixes"
+  (1.15m fixes F01..F75, port fixes P01..P27; see `THIRD_PARTY.md`).
 - DOS, mouse-driver and other platform code may be replaced or left out, after a check that it has no purpose a
   player sees.
 - Port code stays platform agnostic: no `/tmp`, `/proc` or `/dev` paths, no `std::os::unix`, no `libc`, no
@@ -66,7 +67,8 @@ function signatures; `labels.csv` holds names (`?` at the end = tentative). Run 
 - `./t check [--quick] [--allow-skip]` runs the label and type checks, both crates' builds and tests, and every diff
   test; `--allow-skip` counts a test with a missing dump as SKIP.
 
-The development history (about 1,300 commits, the tracker and the review notes) stays private; numbers such as
-`#24` in comments point to it. Comments and specs also name test suites that are not in this repository:
-`smoke_play` (scripted play of the window), `gate_*` (whole-game runs against references), `quest_scenarios`, the
-campaign bot and the live checks (`live_*`). They depended on the original project's machine, saves and states.
+The development history (about 1,300 commits, the issue tracker and the review notes) stays private. Some comments
+in the code carry issue numbers such as `#24`: they point to that history, so you can ignore them. Comments and specs also name test
+suites that are not in this repository: `smoke_play` (scripted play of the window), `gate_*` (whole-game runs against
+references), `quest_scenarios`, the campaign bot and the live checks (`live_*`). They depended on the machine, the
+saves and the states of the original project.

@@ -18,13 +18,13 @@ On top of the faithful port, these things are optional and off by default (see M
 
 - **A setup screen** for the play settings: mouse, window size, fullscreen, scanlines, sound, subtitles, films.
 - **Fixes**: the 75 bug fixes of the unofficial 1.15m fan patch, rewritten as port code, plus 27 fixes of our own.
-- **The A.I.M. grid**, the port's first mod: all mercs on one page, with a sort and a filter.
+- **Mods**: new merc traits, New Game+, an event log, item and stat cards, an experimental wide UI, quick save
+  folders and cheats, Deadly Games mercs from your own copy, and more.
 
 **You need your own copy of the game.** This repository holds no game files. The port reads the data from your
 GOG install (the CD image `JA1.gog` and `JA.EXE`).
 
-**Status: finished as far as this project goes; no longer in active development.** Issues and pull requests may
-get no answer. Fork it and take it further: that is the point of publishing it.
+Issues and pull requests are welcome, but may get a slow answer. You can also fork it and take it further.
 
 ## How complete is it
 
@@ -91,34 +91,26 @@ The port ships no file of the 1.15m patch. Each fix is our own code, written fro
 against its exe in a diff test (or by a code read). Each port fix is checked against the original with the same fix
 as a small byte patch. [THIRD_PARTY.md](THIRD_PARTY.md) lists every fix in plain words, with its credit.
 
-## A.I.M. grid (mod)
-
-With the **A.I.M. grid** switch on, the A.I.M. page of the laptop opens on a grid of all mercs instead of one merc
-at a time: 24 faces per page, a **SORT** menu (number, name, salary or any skill; pick it again to reverse) and a
-**FILTER** menu (all, not away, can hire now, each with its count). Cells mark mercs on the team, on assignment,
-dead, away, or asking for more money. A click on a face opens the original merc page; PREV / NEXT there follow the
-grid's order, and the A.I.M. title goes back to the grid. Hiring, prices and saves stay the original's. Details:
-[docs/README-dev.md](docs/README-dev.md#aim-grid-mod).
-
 ## Mods
 
-Every mod is a setup switch and is off by default, except Quick keys, Help card and Item voice. The dev page in the package
-(`README-dev.md`) describes each mod, and `NEW_TRAITS.md` lists the trait rules. Each line names the setup tab.
+Every mod is a setup switch and is off by default, except Quick keys, Help card and Item voice. Each line names the
+setup tab. [docs/README-dev.md](docs/README-dev.md) (`README-dev.md` in the package) describes each mod, and
+[docs/mods/new_traits.md](docs/mods/new_traits.md) (`NEW_TRAITS.md`) describes each trait.
 
 - **Keys and clicks** (CONTROLS): Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup.
 - **Tactical view** (VIEW): UI revamp (experimental), Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises.
-- **Cards and boxes** (INFO): Help card, A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Item voice, Task chance.
+- **Cards and boxes** (INFO): Help card, A.I.M. grid (all mercs on one page, with sort and filter), Stat costs, Stat bars, Item stats, Short text, Item voice, Task chance.
 - **Rules** (RULES): Fixes, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover.
 - **Campaign** (CAMPAIGN): New Game+ (a fourth level), New traits and Joke traits (new rules for 21 mercs), Traits.
 - **Deadly Games** (CAMPAIGN): DG mercs, DG voices and DG faces, from your own copy of Jagged Alliance: Deadly Games.
 - **Games, quick saves, cheats** (SETUP, GAME plate): several save folders, kept quick saves and cheats on a quick save.
 
-## Optional: the official 1.13b patch
+## The 1.13b patch is built in
 
-The GOG release is version 1.13. The 1.13b patch (Sir-tech, September 1995)
-changes `JA.EXE`, `DAT/XRA.DAT` and `DAT/QUESTS.DAT`. The port reads game-folder files before the CD image, as the
-original does, so if you have those three patch files, put them into the game folder. Without them the port plays
-with the 1.13 data. The patch is not included here.
+The GOG release is version 1.13. The official 1.13b patch (Sir-tech, September 1995) changes only game data: a few
+bytes of `DAT/XRA.DAT` and `DAT/QUESTS.DAT` (the code of `JA.EXE` is the same). The port puts these changes in by
+itself when it reads the GOG 1.13 files, so you play 1.13b with no patch files. If you have the patch files, put them
+into the game folder: you get the same game. No file of the patch ships here.
 
 ## Build
 
