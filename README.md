@@ -7,12 +7,12 @@ the original's bugs included. It runs on Linux and Windows with SDL2.
 <!-- SCREENSHOTS -->
 | | | |
 |---|---|---|
-| ![UI revamp (experimental): the minimap under MAP and the log window under LOG](docs/shots/mods/ui_revamp_map_log.png) | ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Item stats card of the Colt .45](docs/shots/mods/item_stats.png) |
+| ![A sector fight: the enemy turn after an explosion](docs/shots/game/fight.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) | ![The island map with the guard window](docs/shots/game/island_map.png) |
+| Sector fight | A.I.M. grid | Island map |
+| ![UI revamp (experimental): the wide tactical view with the merc row at the bottom](docs/shots/mods/ui_revamp_wide.png) | ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Item stats card of the Colt .45](docs/shots/mods/item_stats.png) |
 | UI revamp (experimental) | New traits | Item stats |
-| ![Event log with to-hit rolls and damage](docs/shots/mods/event_log_rolls.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) |
-| Event log | A.I.M. grid | Deadly Games mercs |
-| ![Setup sheet CHEATS](docs/shots/mods/cheats.png) | ![Setup sheet QUICK SAVES](docs/shots/mods/quick_saves.png) | ![Setup tab VIEW](docs/shots/mods/setup_tabs.png) |
-| Cheats on a quick save | Kept quick saves | Setup screen |
+| ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) | ![Setup sheet CHEATS](docs/shots/mods/cheats.png) | ![Setup tab MODS](docs/shots/mods/setup_mods.png) |
+| Deadly Games mercs | Cheats on a quick save | Setup screen: mods |
 
 On top of the faithful port, these things are optional and off by default (see Mods below):
 
