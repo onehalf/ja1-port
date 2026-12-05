@@ -1,8 +1,11 @@
-# ja1-port — a Rust port of Jagged Alliance (1994)
+# ja1-port: a Rust port of Jagged Alliance (1994)
 
 A reimplementation of Sir-tech / Madlab's **Jagged Alliance** (DOS, 1994) in Rust, built by reverse engineering
-the original `JA.EXE`. The target is the behaviour of version 1.13b (the GOG release plus the official 1.13b patch),
-the original's bugs included. It runs on Linux and Windows with SDL2.
+the original `JA.EXE`. It plays as version 1.13b does (the GOG release plus the official 1.13b patch), the
+original's bugs included. It runs on Linux and Windows with SDL2.
+
+**You need your own copy of the game.** This repository holds no game files. The port reads the data from your
+GOG install (the CD image `JA1.gog` and `JA.EXE`).
 
 <!-- SCREENSHOTS -->
 | | | |
@@ -14,31 +17,31 @@ the original's bugs included. It runs on Linux and Windows with SDL2.
 | ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) | ![Setup sheet CHEATS](docs/shots/mods/cheats.png) |
 | New traits | Deadly Games mercs | Cheats on a quick save |
 
-On top of the faithful port, these things are optional and off by default (see Mods below):
+The port is faithful by default. These additions are optional:
 
-- **A setup screen** for the play settings: mouse, window size, fullscreen, scanlines, sound, subtitles, films.
-- **Fixes**: the 75 bug fixes of the unofficial 1.15m fan patch, rewritten as port code, plus 27 fixes of our own.
-- **Mods**: new merc traits, New Game+, an event log, item and stat cards, an experimental wide UI, quick save
-  folders and cheats, Deadly Games mercs from your own copy, and more.
-
-**You need your own copy of the game.** This repository holds no game files. The port reads the data from your
-GOG install (the CD image `JA1.gog` and `JA.EXE`).
-
-Issues and pull requests are welcome, but may get a slow answer. You can also fork it and take it further.
+- **[Setup screen](#setup-screen)** for the play settings: mouse, window size, fullscreen, scanlines, sound,
+  subtitles, films.
+- **[Fixes](#fixes)**: the 75 bug fixes of the unofficial 1.15m fan patch, rewritten as port code, plus 27 fixes
+  of our own.
+- **[Mods](#mods)**: new merc traits, New Game+, an event log, item and stat cards, an experimental wide UI, quick
+  save folders and cheats, Deadly Games mercs from your own copy, and more.
 
 ## How complete is it
 
-- The whole game runs: main menu, office, A.I.M., the island map, sector fights, the day loop, saves, the endings.
-  A scripted campaign bot (from an early-game save, with cheats) played to the win ending.
-- 941 of the 1,030 game functions in `JA.EXE` (91.4 %; 96.9 % of the game code bytes) are diff-tested: the original
-  function runs in an emulator (Unicorn) and its results are compared with the port's on generated inputs.
-- No person played a full campaign on the port from start to end. Expect bugs, and compare with the original in
+- **The whole game runs**: main menu, office, A.I.M., the island map, sector fights, the day loop, saves, the
+  endings. A scripted campaign bot (from an early-game save, with cheats) played to the win ending.
+- **Most of the code is diff-tested**: 941 of the 1,030 game functions in `JA.EXE` (91.4 %; 96.9 % of the game
+  code bytes). The original function runs in an emulator (Unicorn) and its results are compared with the port's
+  on generated inputs.
+- **Expect bugs**: no person played a full campaign on the port from start to end. Compare with the original in
   DOSBox when something looks wrong.
-- Bugs of the original game that the port keeps on purpose: [docs/original_bugs.md](docs/original_bugs.md).
+- **Original bugs stay on purpose**: [docs/original_bugs.md](docs/original_bugs.md) lists them.
 
 ## Play
 
-1. Download the archive for your system from the Releases page (Windows `.zip`, Linux `.tar.gz`) and unpack it.
+1. Download the archive for your system from the [Releases page](https://github.com/onehalf/ja1-port/releases)
+   (Windows `.zip`, Linux `.tar.gz`) and unpack it into a folder you can write to (not `Program Files`). Saves go
+   to `saves/` beside the program.
 2. Give it your GOG copy of Jagged Alliance:
    - **Windows, game installed by GOG in the default place** (`C:\GOG Games\Jagged Alliance` or GOG Galaxy):
      nothing to do. The port finds it.
@@ -48,19 +51,24 @@ Issues and pull requests are welcome, but may get a slow answer. You can also fo
      `./install-from-gog.sh` (needs `innoextract`: `sudo apt install innoextract`).
 3. Start `ja1-port.exe` (Windows) or `ja1-port` (Linux). The title films play, then the main menu opens.
 
-Saves go to `saves/` beside the program, so unpack the archive into a folder you can write to (not
-`Program Files`).
+More help:
 
-Where the port looks for the game: [docs/PLAYER.md](docs/PLAYER.md). Keys and mouse per screen:
-[docs/keys.md](docs/keys.md).
+- [docs/PLAYER.md](docs/PLAYER.md): where the port looks for the game.
+- [docs/keys.md](docs/keys.md): keys and mouse per screen.
 
 ## Setup screen
 
-Start `setup.bat` (Windows) or `setup.sh` (Linux), or `ja1-port --setup`. The setup screen is a switch box in the
-style of the game's office: click a switch to change it (right click = back), pull the red lever (or press Enter)
-to play, Esc quits. The settings go to `ja1.cfg` beside the program ([ja1.cfg.example](ja1.cfg.example) lists
-them); you can also edit that file by hand. The options sit on 6 tabs: SETUP, CONTROLS, VIEW, INFO, RULES and
-CAMPAIGN. The SETUP tab holds these switches:
+Start `setup.bat` (Windows) or `setup.sh` (Linux), or run `ja1-port --setup`. The setup screen is a switch box in
+the style of the game's office:
+
+- Click a switch to change it. Right click goes back.
+- Pull the red lever or press Enter to play. Esc quits.
+
+The settings go to `ja1.cfg` beside the program. You can also edit that file by hand:
+[ja1.cfg.example](ja1.cfg.example) lists the settings.
+
+The switches sit on 6 tabs: SETUP, CONTROLS, VIEW, INFO, RULES and CAMPAIGN. The SETUP tab holds the play
+settings:
 
 | Switch | What it does |
 | --- | --- |
@@ -71,7 +79,7 @@ CAMPAIGN. The SETUP tab holds these switches:
 | Subtitles | always show the text of speech |
 | Title films, Intro film | Sir-tech logo, title and credits at the start; the island film at a new game |
 
-The other tabs hold the mods (see Mods below). Fixes (Off, 1.15m or All, next section) heads tab RULES.
+The other tabs hold the [mods](#mods). The [Fixes](#fixes) switch is at the top of the RULES tab.
 
 ## Fixes
 
@@ -87,30 +95,36 @@ By default the port plays 1.13b exactly, bugs included ([docs/original_bugs.md](
   engineering. Examples: a Ctrl-click in the inventory screen no longer scrambles a merc, the save name line no
   longer crashes on arrow keys, the End-turn key can no longer freeze the enemies' turn.
 
-The port ships no file of the 1.15m patch. Each fix is our own code, written from the patch's changelog and checked
-against its exe in a diff test (or by a code read). Each port fix is checked against the original with the same fix
-as a small byte patch. [THIRD_PARTY.md](THIRD_PARTY.md) lists every fix in plain words, with its credit.
+The port ships no file of the 1.15m patch. Each 1.15m fix is our own code, written from the patch's changelog and
+checked against the patch's exe in a diff test (or by a code read). Each port fix is checked against the original
+with the same fix as a small byte patch. [THIRD_PARTY.md](THIRD_PARTY.md) lists every fix in plain words, with its
+credit.
 
 ## Mods
 
-Every mod is a setup switch and is off by default, except Quick keys, Help card and Item voice. Each line names the
-setup tab. [docs/README-dev.md](docs/README-dev.md) (`README-dev.md` in the package) describes each mod, and
-[docs/mods/new_traits.md](docs/mods/new_traits.md) (`NEW_TRAITS.md`) describes each trait.
+Every mod is a setup switch. All are off by default, except Quick keys, Help card and Item voice.
 
-- **Keys and clicks** (CONTROLS): Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup.
-- **Tactical view** (VIEW): UI revamp (experimental), Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises.
-- **Cards and boxes** (INFO): Help card, A.I.M. grid (all mercs on one page, with sort and filter), Stat costs, Stat bars, Item stats, Short text, Item voice, Task chance.
-- **Rules** (RULES): Fixes, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover.
-- **Campaign** (CAMPAIGN): New Game+ (a fourth level), New traits and Joke traits (new rules for 21 mercs), Traits.
-- **Deadly Games** (CAMPAIGN): DG mercs, DG voices and DG faces, from your own copy of Jagged Alliance: Deadly Games.
-- **Games, quick saves, cheats** (SETUP, GAME plate): several save folders, kept quick saves and cheats on a quick save.
+| Group | Setup tab | Mods |
+| --- | --- | --- |
+| Keys and clicks | CONTROLS | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup |
+| Tactical view | VIEW | UI revamp (experimental), Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises |
+| Cards and boxes | INFO | Help card, A.I.M. grid (all mercs on one page, with sort and filter), Stat costs, Stat bars, Item stats, Short text, Item voice, Task chance |
+| Rules | RULES | Fixes, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover |
+| Campaign | CAMPAIGN | New Game+ (a fourth level), New traits and Joke traits (new rules for 21 mercs), Traits |
+| Deadly Games | CAMPAIGN | DG mercs, DG voices and DG faces, from your own copy of Jagged Alliance: Deadly Games |
+| Games, quick saves, cheats | SETUP, GAME plate | several save folders, kept quick saves and cheats on a quick save |
+
+Details:
+
+- [docs/README-dev.md](docs/README-dev.md) (`README-dev.md` in the package): each mod.
+- [docs/mods/new_traits.md](docs/mods/new_traits.md) (`NEW_TRAITS.md` in the package): each trait.
 
 ## The 1.13b patch is built in
 
 The GOG release is version 1.13. The official 1.13b patch (Sir-tech, September 1995) changes only game data: a few
-bytes of `DAT/XRA.DAT` and `DAT/QUESTS.DAT` (the code of `JA.EXE` is the same). The port puts these changes in by
-itself when it reads the GOG 1.13 files, so you play 1.13b with no patch files. If you have the patch files, put them
-into the game folder: you get the same game. No file of the patch ships here.
+bytes of `DAT/XRA.DAT` and `DAT/QUESTS.DAT`. The code of `JA.EXE` stays the same. The port applies these changes
+itself when it reads the GOG 1.13 files, so you play 1.13b with no patch files. If you put the patch files into
+the game folder, you get the same game. No file of the patch ships here.
 
 ## Build
 
@@ -124,14 +138,16 @@ cargo build --release
 ./target/release/ja1-port /path/to/JA1.gog /path/to/JA.EXE --menu
 ```
 
-`cargo build --release --features sdl2/bundled,sdl2/static-link` builds SDL2 from source and links it into the
-program (needs CMake and a C compiler); the release builds use it. The crate is `ja1front`, the program it builds
-is `ja1-port`. `scripts/build-release.sh linux|windows` makes the release archives (Windows as a cross build). `cargo test` runs the port's tests; the tests
-that read game files run only when `rom/` (below) holds them.
+The crate is `ja1front`. The program it builds is `ja1-port`.
 
-Command-line modes (`ja1-port` with a bad argument lists them): `--menu`, `--setup`, `--play SAVE`, and modes
-without a window for tests (`--script`, `--serve`, `--world`, `--enter`, `--png`):
-[port/ja1front/README.md](port/ja1front/README.md), [docs/serve.md](docs/serve.md).
+- **Static SDL2**: `cargo build --release --features sdl2/bundled,sdl2/static-link` builds SDL2 from source and
+  links it into the program (needs CMake and a C compiler). The release builds use it.
+- **Release archives**: `scripts/build-release.sh linux|windows` makes them (Windows as a cross build).
+- **Tests**: `cargo test` runs the port's tests. The tests that read game files run only when `rom/` holds them
+  (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- **Command-line modes**: `--menu`, `--setup`, `--play SAVE`, and modes without a window for tests (`--script`,
+  `--serve`, `--world`, `--enter`, `--png`). `ja1-port` with a bad argument lists them. See
+  [port/ja1front/README.md](port/ja1front/README.md) and [docs/serve.md](docs/serve.md).
 
 ## Inside
 
@@ -148,9 +164,14 @@ without a window for tests (`--script`, `--serve`, `--world`, `--enter`, `--png`
 
 ## Continue the work
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md): how the port was written (keep the original's behaviour and bugs, cite
-addresses), how to set up the RE tools, and how the diff tests work. Numbers such as `#24` or "issue #2" in comments
-point to the private development tracker; the facts they carry are in the comment or in `docs/`.
+Issues and pull requests are welcome, but may get a slow answer. You can also fork the project and take it
+further.
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It tells you how the port was written (keep the original's
+behaviour and bugs, cite addresses), how to set up the RE tools, and how the diff tests work.
+
+Numbers such as `#24` or "issue #2" in code comments point to the private development tracker. The facts they
+carry are in the comment or in `docs/`.
 
 ## Credits
 
