@@ -9,10 +9,10 @@ the original's bugs included. It runs on Linux and Windows with SDL2.
 |---|---|---|
 | ![A sector fight: the enemy turn after an explosion](docs/shots/game/fight.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) | ![The island map with the guard window](docs/shots/game/island_map.png) |
 | Sector fight | A.I.M. grid | Island map |
-| ![UI revamp (experimental): the wide tactical view with the merc row at the bottom](docs/shots/mods/ui_revamp_wide.png) | ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Item stats card of the Colt .45](docs/shots/mods/item_stats.png) |
-| UI revamp (experimental) | New traits | Item stats |
-| ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) | ![Setup sheet CHEATS](docs/shots/mods/cheats.png) | ![Setup tab MODS](docs/shots/mods/setup_mods.png) |
-| Deadly Games mercs | Cheats on a quick save | Setup screen: mods |
+| ![UI revamp (experimental): a town building by a river in the wide tactical view, merc row at the bottom](docs/shots/mods/ui_revamp_wide.png) | ![Hit chance: 26% under the aim box over an enemy marked CRITICAL](docs/shots/mods/hit_chance_fight.png) | ![Item stats card of a jammed M16 in a fight](docs/shots/mods/item_stats_fight.png) |
+| UI revamp (experimental) | Hit chance | Item stats |
+| ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) | ![Setup sheet CHEATS](docs/shots/mods/cheats.png) |
+| New traits | Deadly Games mercs | Cheats on a quick save |
 
 On top of the faithful port, these things are optional and off by default (see Mods below):
 
