@@ -296,7 +296,7 @@ impl MapUi {
         let (before, ms) = (gd.rotated, gd.rotated.map_or(i64::MAX, |t| crate::dostime::now_ms() - t));
         self.guard_pass_at(w, ms)?;
         if before.is_some() && self.guard.as_ref().is_some_and(|g| g.rotated != before) {
-            crate::elog!("guard screen water rotates after {} ms", ms);
+            crate::dlog!("guard screen water rotates after {} ms", ms);
         }
         Ok(())
     }

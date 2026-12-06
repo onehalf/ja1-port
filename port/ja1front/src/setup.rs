@@ -75,8 +75,9 @@ pub fn layout(rows: &[(usize, bool, bool)]) -> Vec<Place> {
 pub fn places() -> &'static [Place] {
     static P: std::sync::OnceLock<Vec<Place>> = std::sync::OnceLock::new();
     P.get_or_init(|| {
-        // Insert #14531 item 7: a MODS_ONLY option has no setup row (place tab HIDDEN, never drawn or hit)
-        let shown: Vec<usize> = (0..OPTS.len()).filter(|&i| !crate::config::MODS_ONLY.contains(&OPTS[i].key) && !crate::config::LOG_ONLY.contains(&OPTS[i].key) && !crate::config::TAB_ONLY.contains(&OPTS[i].key)).collect();
+        // Insert #14531 item 7: an option with no setup row (Ui::Mods / Log / Tab) has the place tab HIDDEN, never drawn
+        // or hit
+        let shown: Vec<usize> = (0..OPTS.len()).filter(|&i| OPTS[i].setup_row()).collect();
         let rows: Vec<(usize, bool, bool)> = shown.iter().map(|&i| &OPTS[i])
             .map(|o| (o.cat as usize, o.parent.is_some(), crate::config::RIGHT_TOP.contains(&o.key))).collect();
         let mut out = vec![Place { tab: HIDDEN, sheet: 0, slot: 0 }; OPTS.len()];
@@ -87,7 +88,7 @@ pub fn places() -> &'static [Place] {
     })
 }
 
-/// The tab of an option with no setup row (config::MODS_ONLY).
+/// The tab of an option with no setup row (config::Opt::setup_row false).
 pub const HIDDEN: usize = usize::MAX;
 
 /// The number of sheets of tab `tab`.
@@ -1524,7 +1525,7 @@ pub(crate) mod tests {
             sheet_order(t, 0).into_iter().filter(|&i| places()[i].slot / 10 == c).map(|i| OPTS[i].key).collect()
         };
         assert_eq!(col(0, 0), ["fullscreen", "window_size", "soft_pixels", "scanlines", "capture_mouse", "pointer_speed"]);
-        assert_eq!(col(0, 1), ["music", "mute_when_away", "subtitles", "title_films", "intro"]);
+        assert_eq!(col(0, 1), ["music", "mute_when_away", "subtitles", "title_films", "intro", "start_setup"]);
         // Insert #15806 parts 2 + 3: the tabs SETUP CONTROLS VIEW INFO RULES CAMPAIGN as the Insert table; the 6
         // sub-settings (Face, Rsv AP, Sector intel, Edge scroll, Middle, Pan) are MODS only (no setup row).
         assert_eq!(col(1, 0), ["qol_keys", "arrows", "turn_warn"]);

@@ -31,7 +31,8 @@ pub const BUST: [&[u8]; 7] = [b"0001000", b"0011100", b"0011100", b"0001000", b"
 
 /// The `enemy_row` setting (JA1_ENEMY_ROW = 1, ja1.cfg enemy_row; default off).
 pub fn on() -> bool {
-    crate::config::read::enemy_row(std::env::var("JA1_ENEMY_ROW").ok().as_deref())
+    // Insert #15947 part 3: the cached value index (one atomic load; was an environment read per call)
+    crate::config::val(crate::config::ENEMY_ROW) == 1
 }
 
 /// One socket of the row.

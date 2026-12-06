@@ -87,11 +87,10 @@ pub fn set_files(dir: &Path) -> Vec<(String, PathBuf)> {
     for s in SAVES {
         let p = dir.join(s);
         names.push(s.to_string());
-        for side in [crate::dgsave::side_path(&p), crate::perksave::side_path(&p), crate::daylog::side_path(&p)] {
+        for side in crate::sidesave::side_paths(&p) {
             names.push(side.file_name().unwrap().to_string_lossy().into_owned());
         }
     }
-    names.insert(1, crate::dayloop::QUICK_STS.to_string());
     names
         .into_iter()
         .filter_map(|n| {

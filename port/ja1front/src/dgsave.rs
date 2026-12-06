@@ -48,11 +48,8 @@ fn mod_slot(soldiers: &[u8]) -> Option<usize> {
 }
 
 /// After a save `save` was written to `path`: with the mod on, write its side file (an error: one stderr line).
+/// (Insert #15947 part 4: sidesave::after_write calls it with the other side files.)
 pub fn after_write(path: &Path, save: &[u8], profiles: &[u8]) {
-    // #76 perk_display discover: every save writer comes here, so the FOUND side file goes with it (perksave.rs).
-    crate::perksave::after_write(path, save);
-    // #103 map desk rule 10: the DAY LOG side file goes with every save too (daylog.rs).
-    crate::daylog::after_write(path, save);
     after_write_rule(path, save, profiles, ja1logic::dg_mercs_on())
 }
 
@@ -67,9 +64,8 @@ fn after_write_rule(path: &Path, save: &[u8], profiles: &[u8], on: bool) {
 /// After the save bytes `save` from `path` went into a world (`soldiers`, `profiles`): with the mod on, the records
 /// 67..76 of its side file (none or a stale one: they stay as loaded from EDT\NEWPROF.EDT). Mod off: an error when a
 /// soldier slot holds a mod merc.
+/// (Insert #15947 part 4: sidesave::after_load calls it after the other side files.)
 pub fn after_load(path: &Path, save: &[u8], soldiers: &[u8], profiles: &mut [u8]) -> Result<(), String> {
-    crate::perksave::after_load(path, save);
-    crate::daylog::after_load(path, save, soldiers);
     after_load_rule(path, save, soldiers, profiles, ja1logic::dg_mercs_on())
 }
 

@@ -61,11 +61,9 @@ pub fn rolls_pushed() -> u64 {
     ROLLS_PUSHED.load(Ordering::Relaxed)
 }
 
-/// events.rs `out`: one more line. Insert #15332 part 1: the message box texts (`ev msg TEXT`), the main-stream random
-/// draws (`ev rnd N R`) and the numbers of a shot (`ev roll ...`) are `ev` lines like the others, so the recorder
-/// gets them too. The ring keeps an `ev rnd` line only with the DEBUG and RANDOM switches on and an `ev roll` line only
-/// with ROLLS on (the game draws thousands of times a day; those lines would push the fight lines out of the ring
-/// until the window reads back from events.log, part 4).
+/// events.rs `out`: one more line. Insert #15332 part 1: the message box texts (`ev msg TEXT`) and the numbers of a
+/// shot (`ev roll ...`) are `ev` lines like the others, so the recorder gets them too. The ring keeps an `ev roll` line
+/// only with ROLLS on. (The `ev rnd` draw lines and the RANDOM switch went out 2026-12-05.)
 pub fn push(line: &str) {
     if !PUSH.load(Ordering::Relaxed) {
         return;
@@ -74,11 +72,6 @@ pub fn push(line: &str) {
     if let Some(t) = line.strip_prefix("ev msg ") {
         if click() {
             crate::elog!("event log msg {}", t);
-        }
-    } else if line.starts_with("ev rnd ") {
-        let f = filter();
-        if !(f.debug && f.random) {
-            return;
         }
     } else if let Some(t) = line.strip_prefix("ev roll ") {
         if !filter().rolls {
@@ -120,8 +113,6 @@ pub enum Kind {
     Messages,
     /// Slice 2: the numbers of a shot (`ev roll` lines), under its shot line.
     Rolls,
-    /// Slice 2 (DEBUG): the game's random draws (`ev rnd` lines).
-    Random,
     Walk,
     Sight,
     Ap,
@@ -150,7 +141,6 @@ pub struct Filter {
     pub sight: bool,
     pub ap: bool,
     pub hp: bool,
-    pub random: bool,
     pub items: bool,
     pub ai: bool,
 }
@@ -158,19 +148,19 @@ pub struct Filter {
 impl Default for Filter {
     fn default() -> Filter {
         Filter { fight: true, shots: true, rolls: false, speech: true, messages: true, debug: false, walk: true,
-                 sight: true, ap: true, hp: true, random: true, items: true, ai: true }
+                 sight: true, ap: true, hp: true, items: true, ai: true }
     }
 }
 
 /// The LOG tab switch names, in the order of `Filter::get` (the ja1.cfg `log_filter` words).
-pub const SWITCHES: [&str; 13] = ["fight", "shots", "rolls", "speech", "messages", "debug", "walk", "sight", "ap", "hp",
-    "random", "items", "ai"];
+pub const SWITCHES: [&str; 12] = ["fight", "shots", "rolls", "speech", "messages", "debug", "walk", "sight", "ap", "hp",
+    "items", "ai"];
 
 impl Filter {
     /// Switch i of `SWITCHES`.
     pub fn get(&self, i: usize) -> bool {
         [self.fight, self.shots, self.rolls, self.speech, self.messages, self.debug, self.walk, self.sight, self.ap,
-         self.hp, self.random, self.items, self.ai].get(i).copied().unwrap_or(false)
+         self.hp, self.items, self.ai].get(i).copied().unwrap_or(false)
     }
 
     /// Sets switch i of `SWITCHES` (an index past the end does nothing).
@@ -186,9 +176,8 @@ impl Filter {
             7 => &mut self.sight,
             8 => &mut self.ap,
             9 => &mut self.hp,
-            10 => &mut self.random,
-            11 => &mut self.items,
-            12 => &mut self.ai,
+            10 => &mut self.items,
+            11 => &mut self.ai,
             _ => return,
         };
         *f = on;
@@ -203,7 +192,7 @@ impl Filter {
     /// The filter of ja1.cfg words `w` (each named switch on, the others off; an unknown word is skipped).
     pub fn from_words(w: &str) -> Filter {
         let mut f = Filter { fight: false, shots: false, rolls: false, speech: false, messages: false, debug: false,
-                             walk: false, sight: false, ap: false, hp: false, random: false, items: false, ai: false };
+                             walk: false, sight: false, ap: false, hp: false, items: false, ai: false };
         for word in w.split(',').map(|x| x.trim().to_ascii_lowercase()) {
             if let Some(i) = SWITCHES.iter().position(|s| *s == word) {
                 f.set(i, true);
@@ -226,7 +215,6 @@ impl Filter {
             Kind::Ap => self.ap,
             Kind::Hp => self.hp,
             Kind::Items => self.items,
-            Kind::Random => self.random,
         }
     }
 }
@@ -306,11 +294,8 @@ pub fn render(line: &str, words: &dyn Words) -> Vec<(Kind, Shown)> {
     if let Some(t) = line.strip_prefix("ev msg ") {
         return vec![(Kind::Messages, Shown::Runs(vec![(t.to_uppercase(), YEL)]))];
     }
-    // Slice 2 RANDOM: `ev rnd N R` = a draw in 0..N-1 that gave R.
-    if let Some(t) = line.strip_prefix("ev rnd ") {
-        if let Some((n, r)) = t.split_once(' ') {
-            return vec![(Kind::Random, Shown::Runs(vec![(format!("{:<6} ", "RND"), GREY), (format!("{}: {}", n, r), GREY)]))];
-        }
+    // An `ev rnd` line of an old events.log (the RANDOM kind went out 2026-12-05): nothing.
+    if line.starts_with("ev rnd ") {
         return vec![];
     }
     // Slice 2 ROLLS: `ev roll hit CH R` / `ev roll dmg B F D [PART IN ARMOUR OUT]` / `ev roll loc PART IN ARMOUR OUT`.
@@ -640,9 +625,8 @@ pub fn flip(i: usize) -> (bool, std::io::Result<()>) {
     let now = !f.get(i);
     f.set(i, now);
     *FILTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
-    if matches!(SWITCHES.get(i), Some(&"debug") | Some(&"random")) {
-        // The `ev rnd` lines of events.log come in or go out (`file_tail`): read the span again at the next draw, from
-        // events.log (the ring has only the `ev rnd` lines of the old switches).
+    if SWITCHES.get(i) == Some(&"debug") {
+        // Read the span again at the next draw, from events.log.
         SRC.with(|c| *c.borrow_mut() = None);
         FILE_NEXT.with(|x| x.set(true));
     }
@@ -858,9 +842,8 @@ pub fn window_lines(words: &dyn Words, rows: usize, chars: usize) -> Vec<Shown> 
         let now = crate::dostime::Instant::now();
         let fresh = c.as_mut().and_then(|s| s.go_on(span, &ring, count, now)).is_some();
         if !fresh {
-            let f = filter();
-            let file = || crate::record::events_path().and_then(|p| file_tail(&p, span, f.debug && f.random));
-            // After a DEBUG or RANDOM flip: from events.log, not the ring (no file: the ring).
+            let file = || crate::record::events_path().and_then(|p| file_tail(&p, span));
+            // After a DEBUG flip: from events.log, not the ring (no file: the ring).
             let lines = if FILE_NEXT.with(|x| x.replace(false)) {
                 match file() {
                     Some(f) => {
@@ -934,8 +917,8 @@ pub fn window_lines(words: &dyn Words, rows: usize, chars: usize) -> Vec<Shown> 
 
 /// The events.log lines from the start of span `s` (bug 12-04, a 16 MB events.log): read from the end, the last
 /// 64 KiB, then 4 times more, until the span start shows (or the whole file for ALL or no start). The `ev rnd` lines
-/// stay out unless `rnd` (DEBUG + RANDOM on: the ring rule of `push`); they are 99% of the file.
-fn file_tail(p: &std::path::Path, s: Span, rnd: bool) -> Option<Vec<String>> {
+/// of an old file (before 2026-12-05 they were 99% of it) stay out.
+fn file_tail(p: &std::path::Path, s: Span) -> Option<Vec<String>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(p).ok()?;
     let len = f.metadata().ok()?.len();
@@ -954,7 +937,7 @@ fn file_tail(p: &std::path::Path, s: Span, rnd: bool) -> Option<Vec<String>> {
             // A part line (or a whole one: then the next chunk finds a start that was in it).
             it.next();
         }
-        let lines: Vec<String> = it.filter(|l| rnd || !l.starts_with("ev rnd ")).map(str::to_string).collect();
+        let lines: Vec<String> = it.filter(|l| !l.starts_with("ev rnd ")).map(str::to_string).collect();
         if from == 0 {
             return Some(lines);
         }
@@ -1051,7 +1034,7 @@ pub fn thumb(len: usize, (first, end): (usize, usize), track: i32) -> (i32, i32)
 
 thread_local! {
     static SRC: std::cell::RefCell<Option<Src>> = const { std::cell::RefCell::new(None) };
-    /// A DEBUG or RANDOM flip: the next source read comes from events.log.
+    /// A DEBUG flip: the next source read comes from events.log.
     static FILE_NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The last window_lines: source length, shown source lines (first, end) (the scroll bar).
     static BAR: std::cell::Cell<(usize, (usize, usize))> = const { std::cell::Cell::new((0, (0, 0))) };
@@ -1292,17 +1275,12 @@ mod tests {
     }
 
     #[test]
-    fn random_lines() {
-        // Slice 2 RANDOM: `RND    51: 19` in grey, a debug kind behind DEBUG + RANDOM.
-        assert_eq!(render("ev rnd 51 19", &T),
-                   vec![(Kind::Random, Shown::Runs(vec![("RND    ".into(), GREY), ("51: 19".into(), GREY)]))]);
+    fn old_random_lines_show_nothing() {
+        // The RANDOM kind went out 2026-12-05: an `ev rnd` line of an old events.log shows nothing, and an old
+        // ja1.cfg `random` word is skipped.
+        assert!(render("ev rnd 51 19", &T).is_empty());
         assert!(render("ev rnd 51", &T).is_empty());
-        assert!(Kind::Random.debug());
-        let f = Filter::default();
-        assert!(!f.passes(Kind::Random), "DEBUG off hides RND");
-        assert!(Filter { debug: true, ..f }.passes(Kind::Random));
-        assert!(!Filter { debug: true, random: false, ..f }.passes(Kind::Random));
-        assert!(Filter { debug: true, walk: false, sight: false, ap: false, hp: false, items: false, ..f }.passes(Kind::Random));
+        assert_eq!(Filter::from_words("fight,random,ai").to_words(), "fight,ai");
     }
 
     #[test]
@@ -1552,7 +1530,7 @@ mod tests {
         for k in [Kind::Fight, Kind::Shots, Kind::Rolls, Kind::Speech, Kind::Messages, Kind::Divider] {
             assert!(!k.debug(), "{k:?}");
         }
-        for k in [Kind::Walk, Kind::Sight, Kind::Ap, Kind::Hp, Kind::Items, Kind::Random] {
+        for k in [Kind::Walk, Kind::Sight, Kind::Ap, Kind::Hp, Kind::Items] {
             assert!(k.debug(), "{k:?}");
         }
     }
@@ -1572,23 +1550,21 @@ mod tests {
         assert_eq!((r.len(), n), (RING, 250));
         assert_eq!((r[0].as_str(), r[199].as_str()), ("ev day 50", "ev day 249"));
         clear();
-        // Insert #15332 part 1: msg / rnd / roll lines are `ev` lines; the ring keeps rnd only with DEBUG + RANDOM,
-        // roll only with ROLLS (the switches change only what the ring keeps and the window shows).
+        // Insert #15332 part 1: msg / roll lines are `ev` lines; the ring keeps roll only with ROLLS (the switches
+        // change only what the ring keeps and the window shows).
         let old = *FILTER.lock().unwrap_or_else(|e| e.into_inner());
-        let f = Filter { rolls: false, debug: false, random: true, ..Filter::default() };
+        let f = Filter { rolls: false, debug: false, ..Filter::default() };
         *FILTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
         keep(true);
-        for l in ["ev msg Hi", "ev rnd 51 19", "ev roll hit 58 31"] {
+        for l in ["ev msg Hi", "ev roll hit 58 31"] {
             push(l);
         }
         assert_eq!(lines().0, vec!["ev msg Hi".to_string()]);
         *FILTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Filter { rolls: true, debug: true, ..f });
-        for l in ["ev rnd 51 19", "ev roll hit 58 31"] {
-            push(l);
-        }
+        push("ev roll hit 58 31");
         keep(false);
         *FILTER.lock().unwrap_or_else(|e| e.into_inner()) = old;
-        assert_eq!(lines().0, ["ev msg Hi", "ev rnd 51 19", "ev roll hit 58 31"].map(String::from).to_vec());
+        assert_eq!(lines().0, ["ev msg Hi", "ev roll hit 58 31"].map(String::from).to_vec());
         clear();
         // window_lines (here: it reads the shared ring): at the end, `rows` lines and no NEW line; scrolled back while
         // 3 lines come, the bottom row is `3 NEW` and the rows stay `rows`.
@@ -1691,7 +1667,7 @@ mod tests {
     #[test]
     fn filter_words_round_trip() {
         let d = Filter::default();
-        assert_eq!(d.to_words(), "fight,shots,speech,messages,walk,sight,ap,hp,random,items,ai");
+        assert_eq!(d.to_words(), "fight,shots,speech,messages,walk,sight,ap,hp,items,ai");
         assert_eq!(Filter::from_words(&d.to_words()), d);
         assert_eq!(Filter::from_words("none").to_words(), "none");
         assert_eq!(Filter::from_words(" Fight , debug,bogus"), {
@@ -1711,7 +1687,7 @@ mod tests {
     }
 
     /// Bug 12-04 (J froze a play with a 16 MB events.log): `file_tail` reads from the end until the span start shows,
-    /// keeps `ev rnd` lines only with `rnd`, and gives the whole file for ALL.
+    /// leaves out the `ev rnd` lines of an old file, and gives the whole file for ALL.
     #[test]
     fn file_tail_reads_from_the_end() {
         let dir = std::env::temp_dir().join(format!("ja1_file_tail_{}", std::process::id()));
@@ -1723,19 +1699,18 @@ mod tests {
         }
         t.push_str("ev enter 2 B2\nev walk merc 0 1->2\nev rnd 6 3\n");
         std::fs::write(&p, &t).unwrap();
-        let s = file_tail(&p, Span::Sector, false).unwrap();
+        let s = file_tail(&p, Span::Sector).unwrap();
         assert_eq!(s, vec!["ev enter 2 B2".to_string(), "ev walk merc 0 1->2".to_string()]);
-        assert_eq!(file_tail(&p, Span::Sector, true).unwrap().len(), 3);
         // DAY: the start is 40000 lines back (past the first chunks); here the whole file comes and span_lines cuts it.
-        let d = span_lines(&[], Span::Day, || file_tail(&p, Span::Day, false));
+        let d = span_lines(&[], Span::Day, || file_tail(&p, Span::Day));
         assert_eq!(d, vec!["ev day 1".to_string(), "ev enter 2 B2".to_string(), "ev walk merc 0 1->2".to_string()]);
-        let a = file_tail(&p, Span::All, true).unwrap();
-        assert_eq!(a.len(), 40005);
-        assert_eq!(span_lines(&[], Span::Sector, || file_tail(&p, Span::Sector, false))[0], "ev enter 2 B2");
+        let a = file_tail(&p, Span::All).unwrap();
+        assert_eq!(a.len(), 4);
+        assert_eq!(span_lines(&[], Span::Sector, || file_tail(&p, Span::Sector))[0], "ev enter 2 B2");
         // Agy review: a last line with no line end (a write in progress) stays out.
         std::fs::write(&p, format!("{t}ev turn 3 side")).unwrap();
-        assert_eq!(file_tail(&p, Span::Sector, true).unwrap().len(), 3);
-        assert_eq!(file_tail(&p, Span::All, true).unwrap().len(), 40005);
+        assert_eq!(file_tail(&p, Span::Sector).unwrap().len(), 2);
+        assert_eq!(file_tail(&p, Span::All).unwrap().len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

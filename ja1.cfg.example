@@ -38,6 +38,9 @@ title_films = on
 # Intro film: The island film at a new game. (off | on)
 intro = on
 
+# Setup first: ON: a double-click opens this setup screen, the lever starts the game. OFF: the game starts at once. (off | on)
+start_setup = on
+
 # ---- tab CONTROLS ----
 
 # Quick keys: ON: I closes the inventory, Escape or M the Map Screen; the wheel and the face middle click work. OFF: only the 1.13b keys. (off | on)

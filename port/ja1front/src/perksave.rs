@@ -33,11 +33,14 @@
 //!
 //! File: `JA1FND`, version u16 LE (9; 1..8 are read too), FNV-1a u64 LE of the save bytes, then 128 FOUND bytes,
 //! then (version 2+) 8 alone counts, then (version 3+) 256 concussion bytes, then (version 4+) 8 Dug In bytes, then
-//! (version 5+) 2 Murderer bytes, then (version 6+) 133 Lazarus bytes, then (version 7+) 1 Prankster byte, then (version 8+) 98 In and Out bytes, then (version 9) 16 Follow My Lead bytes. Mod off: no side file is written or read.
+//! (version 5+) 2 Murderer bytes, then (version 6+) 133 Lazarus bytes, then (version 7+) 1 Prankster byte, then (version 8+) 98 In and Out bytes, then (version 9) 16 Follow My Lead bytes. Insert #15947 part 4: version 10 (written since 2026-12-05) holds the same parts as tagged chunks (CHUNKS); 1..9 are still read.
+//! Mod off: no side file is written or read (except the FOUND bits with perk_display discover, part 2).
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 6] = b"JA1FND";
 const VERSION: u16 = 9;
+/// Insert #15947 part 4: the version that after_write writes: tagged chunks after the head (CHUNKS).
+const VERSION_TAGS: u16 = 10;
 const HEAD: usize = 6 + 2 + 8;
 const COUNT: usize = 128;
 const ALONE: usize = 8;
@@ -66,6 +69,77 @@ pub const SIZE8: usize = SIZE7 + IN_OUT;
 const FOLLOW: usize = ja1logic::perks::FOLLOW_BYTES;
 /// Bytes of a side file.
 pub const SIZE: usize = SIZE8 + FOLLOW;
+
+/// Insert #15947 part 4, version 10: after the head (magic, version, FNV-1a) one chunk per state: tag u8, length u16
+/// LE, the bytes. A reader skips a tag it does not know; a known tag of another length, or a missing tag, gives that
+/// state's default (its setter with no bytes). (tag, bytes, read, set, size); set ORs for FOUND, sets for the rest,
+/// in this order.
+type Chunk = (u8, fn() -> Vec<u8>, fn(&[u8]), usize);
+const CHUNKS: [Chunk; 9] = [
+    (1, ja1logic::perks::found_bytes, ja1logic::perks::found_merge, COUNT),
+    (5, murder_vec, ja1logic::perks::murder_set, MURDER),
+    (6, ja1logic::perks::lazarus_bytes, ja1logic::perks::lazarus_set, LAZ),
+    (7, prank_vec, ja1logic::perks::prank_set, PRANK),
+    (8, ja1logic::perks::in_out_bytes, ja1logic::perks::in_out_set, IN_OUT),
+    (9, ja1logic::perks::follow_bytes, ja1logic::perks::follow_set, FOLLOW),
+    (4, dug_vec, ja1logic::perks::dug_set, DUG),
+    (2, alone_vec, ja1logic::perks::alone_set, ALONE),
+    (3, ja1logic::perks::concussion_bytes, ja1logic::perks::concussion_set, CONC),
+];
+
+fn alone_vec() -> Vec<u8> {
+    ja1logic::perks::alone_bytes().to_vec()
+}
+fn murder_vec() -> Vec<u8> {
+    ja1logic::perks::murder_bytes().to_vec()
+}
+fn prank_vec() -> Vec<u8> {
+    ja1logic::perks::prank_bytes().to_vec()
+}
+fn dug_vec() -> Vec<u8> {
+    ja1logic::perks::dug_bytes().to_vec()
+}
+
+/// Version-10 side file bytes for the save bytes `save` with the given chunks (tag, bytes).
+pub fn tagged_bytes(save: &[u8], chunks: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    let mut v = MAGIC.to_vec();
+    v.extend(VERSION_TAGS.to_le_bytes());
+    v.extend(crate::dayloop::fnv(save).to_le_bytes());
+    for (t, b) in chunks {
+        v.push(*t);
+        v.extend((b.len() as u16).to_le_bytes());
+        v.extend(b);
+    }
+    v
+}
+
+/// The chunks (tag, bytes) of side file bytes `b` of the save bytes `save`: version 10 as written; versions 1..9
+/// through their positional readers (side_found ...), a part that the version lacks left out. None = no side file
+/// of this save (or a broken version-10 chunk list).
+pub fn side_chunks(save: &[u8], b: &[u8]) -> Option<Vec<(u8, Vec<u8>)>> {
+    let ok = b.len() >= HEAD && &b[..6] == MAGIC && b[8..16] == crate::dayloop::fnv(save).to_le_bytes();
+    if ok && b[6..8] == VERSION_TAGS.to_le_bytes() {
+        let (mut v, mut i) = (vec![], HEAD);
+        while i < b.len() {
+            let n = u16::from_le_bytes(b.get(i + 1..i + 3)?.try_into().ok()?) as usize;
+            v.push((b[i], b.get(i + 3..i + 3 + n)?.to_vec()));
+            i += 3 + n;
+        }
+        return Some(v);
+    }
+    let (f, a, c) = side_found(save, b)?;
+    let mut v = vec![(1, f.to_vec()), (2, a.to_vec())];
+    if !c.is_empty() {
+        v.push((3, c.to_vec()));
+    }
+    for (t, x) in [(4, side_dug(save, b)), (5, side_murder(save, b)), (6, side_lazarus(save, b)), (7, side_prank(save, b)),
+                   (8, side_in_out(save, b)), (9, side_follow(save, b))] {
+        if let Some(x) = x {
+            v.push((t, x.to_vec()));
+        }
+    }
+    Some(v)
+}
 
 /// What a side file holds: FOUND bytes, alone counts, concussion bytes (empty = none).
 pub type Side<'a> = (&'a [u8], [u8; ALONE], &'a [u8]);
@@ -169,56 +243,41 @@ pub fn side_found<'a>(save: &[u8], b: &'a [u8]) -> Option<Side<'a>> {
     }
 }
 
-/// After a save `save` was written to `path`: with `merc_perks` on, write its side file (an error: one stderr line).
+/// Is a side file written and read? With `merc_perks` on, or with `perk_display` discover (Insert #15947 part 2: the
+/// FOUND bits of the 1.13b traits outlive a restart with New traits off too).
+fn side_on() -> bool {
+    ja1logic::perks::merc_perks_on() || ja1logic::perks::perk_display() == 1
+}
+
+/// After a save `save` was written to `path`: with side_on(), write its side file (an error: one stderr line). With
+/// `merc_perks` off the other mod states are as mod off (their defaults).
 pub fn after_write(path: &Path, save: &[u8]) {
-    if !ja1logic::perks::merc_perks_on() {
+    if !side_on() {
         return;
     }
-    let p = side_path(path);
-    crate::savewrite::write_side(&p, &side_bytes(save, &ja1logic::perks::found_bytes(), &ja1logic::perks::alone_bytes(),
-                                                   &ja1logic::perks::concussion_bytes(), &ja1logic::perks::dug_bytes(),
-                                                   &ja1logic::perks::murder_bytes(), &ja1logic::perks::lazarus_bytes(),
-                                                   &ja1logic::perks::prank_bytes(), &ja1logic::perks::in_out_bytes(),
-                                                   &ja1logic::perks::follow_bytes()));
+    let chunks: Vec<(u8, Vec<u8>)> = CHUNKS.iter().map(|c| (c.0, (c.1)())).collect();
+    crate::savewrite::write_side(&side_path(path), &tagged_bytes(save, &chunks));
 }
 
 /// After the save bytes `save` from `path` went into the world: with `merc_perks` on, OR its side file's FOUND bits
 /// into this run's bits (none or a stale file: no change) and set its alone counts (none, stale or version 1: 0)
 /// and its concussions (none, stale, version 1 or 2: none) and the Murderer state (none, stale, version 1..4: none).
+/// With `merc_perks` off (perk_display discover) only the FOUND bits are read; the mod states stay as mod off.
 pub fn after_load(path: &Path, save: &[u8]) {
-    if !ja1logic::perks::merc_perks_on() {
+    if !side_on() {
         return;
     }
-    let mut alone = [0u8; ALONE];
-    let mut conc = Vec::new();
-    let mut dug = Vec::new();
-    let mut murder = Vec::new();
-    let mut laz = Vec::new();
-    let mut prank = Vec::new();
-    let mut in_out = Vec::new();
-    let mut follow = Vec::new();
-    if let Some(b) = std::fs::read(side_path(path)).ok() {
-        if let Some((f, a, c)) = side_found(save, &b) {
-            ja1logic::perks::found_merge(f);
-            alone = a;
-            conc = c.to_vec();
-            dug = side_dug(save, &b).unwrap_or(&[]).to_vec();
-            murder = side_murder(save, &b).unwrap_or(&[]).to_vec();
-            laz = side_lazarus(save, &b).unwrap_or(&[]).to_vec();
-            prank = side_prank(save, &b).unwrap_or(&[]).to_vec();
-            in_out = side_in_out(save, &b).unwrap_or(&[]).to_vec();
-            follow = side_follow(save, &b).unwrap_or(&[]).to_vec();
-        }
+    let chunks = std::fs::read(side_path(path)).ok().and_then(|b| side_chunks(save, &b)).unwrap_or_default();
+    let of = |t: u8, size: usize| chunks.iter().find(|c| c.0 == t && c.1.len() == size).map_or(&[][..], |c| &c.1[..]);
+    if !ja1logic::perks::merc_perks_on() {
+        // perk_display discover with New traits off: only the FOUND bits (Insert #15947 part 2)
+        ja1logic::perks::found_merge(of(1, COUNT));
+        return;
     }
-    ja1logic::perks::murder_set(&murder);
-    ja1logic::perks::lazarus_set(&laz);
-    ja1logic::perks::prank_set(&prank);
-    ja1logic::perks::in_out_set(&in_out);
-    ja1logic::perks::follow_set(&follow);
+    for c in CHUNKS.iter() {
+        (c.2)(of(c.0, c.3));
+    }
     ja1logic::perks::mentor_clear(); // Insert #15515 part 3: Mentor half points are not saved
-    ja1logic::perks::dug_set(&dug);
-    ja1logic::perks::alone_set(&alone);
-    ja1logic::perks::concussion_set(&conc);
 }
 
 #[cfg(test)]
@@ -359,6 +418,10 @@ mod tests {
         pk::prank_set(&[pk::IVAN]);
         after_write(&q, &save);
         let file = std::fs::read(side_path(&q)).unwrap();
+        // the same state as a version-9 file (positional): the old-version cases below cut it short
+        let file9 = side_bytes(&save, &pk::found_bytes(), &pk::alone_bytes(), &pk::concussion_bytes(), &pk::dug_bytes(),
+                               &pk::murder_bytes(), &pk::lazarus_bytes(), &pk::prank_bytes(), &pk::in_out_bytes(),
+                               &pk::follow_bytes());
         // the game goes on: other state
         pk::found_clear();
         pk::find(pk::WINK, pk::FOUND_MOD);
@@ -387,21 +450,21 @@ mod tests {
         let prank_none = pk::prank_mark();
         // a version-6 side file (before Prankster): Lazarus kept, no mark
         pk::prank_set(&[pk::IVAN]);
-        std::fs::write(side_path(&q), { let mut v = file[..SIZE6].to_vec(); v[6] = 6; v }).unwrap();
+        std::fs::write(side_path(&q), { let mut v = file9[..SIZE6].to_vec(); v[6] = 6; v }).unwrap();
         after_load(&q, &save);
         let v6 = (pk::lazarus_bytes() == laz_saved, pk::prank_mark());
         // a version-5 side file (before Lazarus): Murderer kept, Lazarus = none
         pk::lazarus_set(&laz_state);
-        std::fs::write(side_path(&q), { let mut v = file[..SIZE5].to_vec(); v[6] = 5; v }).unwrap();
+        std::fs::write(side_path(&q), { let mut v = file9[..SIZE5].to_vec(); v[6] = 5; v }).unwrap();
         after_load(&q, &save);
         let v5 = (pk::murder_bytes(), pk::lazarus_dying(5));
         // a version-4 side file (before Murderer): Dug In kept, Murderer = none
         pk::murder_set(&[3, pk::IVAN]);
-        std::fs::write(side_path(&q), { let mut v = file[..SIZE4].to_vec(); v[6] = 4; v }).unwrap();
+        std::fs::write(side_path(&q), { let mut v = file9[..SIZE4].to_vec(); v[6] = 4; v }).unwrap();
         after_load(&q, &save);
         let v4 = (pk::dug_bytes()[1], pk::murder_bytes());
         // a version-3 side file (before Dug In): concussion kept, Dug In = stepped
-        std::fs::write(side_path(&q), { let mut v = file[..SIZE3].to_vec(); v[6] = 3; v }).unwrap();
+        std::fs::write(side_path(&q), { let mut v = file9[..SIZE3].to_vec(); v[6] = 3; v }).unwrap();
         after_load(&q, &save);
         let v3 = (pk::concussion_days(40, 5), pk::dug_bytes());
         // mod off: the file is not read
@@ -420,7 +483,7 @@ mod tests {
         assert!(!off_file, "mod off writes no side file");
         assert_eq!((prank_back, prank_none, v6), (Some(pk::IVAN), None, (true, None)), "Prankster mark");
         assert_eq!((laz_back, laz_none, v5), ((true, 2), 0, ([3, pk::IVAN], 0)));
-        assert_eq!(file.len(), SIZE);
+        assert_eq!(file.len(), HEAD + CHUNKS.iter().map(|c| 3 + c.3).sum::<usize>(), "version 10: every chunk at its size");
         let s = stepped;
         assert_eq!(back, (pk::FOUND_MOD, pk::FOUND_MOD, [0, 2, 1, 0, 0, 0, 0, 0], Some(2),
                           [0, pk::DUG_STEP_LAST, pk::DUG_STEP_NOW, s, s, s, s, s]));
@@ -429,6 +492,65 @@ mod tests {
         assert_eq!(v3, (Some(2), [s; 8]));
         assert_eq!(off_read, [0; 8], "mod off reads no side file");
         assert_eq!((murder_back, murder_none, v4), ([3, pk::IVAN], [0, pk::MURDER_NONE], (pk::DUG_STEP_LAST, [0, pk::MURDER_NONE])));
+    }
+
+    /// Insert #15947 part 2: New traits off + Traits = Find: a 1.13b trait that acts marks FOUND, the save writes the
+    /// side file, a load brings the bits back and leaves the mod states as they are; Show writes no side file.
+    #[test]
+    fn find_without_merc_perks() {
+        use ja1logic::perks as pk;
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let d = std::env::temp_dir().join(format!("ja1-perksave-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let q = d.join("DAY.SAV");
+        let save = b"day save bytes".to_vec();
+        pk::merc_perks_set(false);
+        pk::perk_display_set(0);
+        pk::found_clear();
+        pk::find(9, pk::FOUND_RETAIL);
+        let show_found = pk::found(9);
+        after_write(&q, &save);
+        let show_file = side_path(&q).exists();
+        pk::perk_display_set(1);
+        pk::find(9, pk::FOUND_RETAIL);
+        after_write(&q, &save);
+        let find_file = side_path(&q).exists();
+        pk::found_clear();
+        pk::alone_set(&[0, 2]);
+        after_load(&q, &save);
+        let back = (pk::found(9), pk::alone_bytes()[1]);
+        pk::found_clear();
+        after_load(&q, b"another day save");
+        let stale = pk::found(9);
+        pk::perk_display_set(0);
+        pk::found_clear();
+        pk::alone_set(&[]);
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!((show_found, show_file), (0, false), "Show + mod off: no FOUND bit, no side file");
+        assert!(find_file, "Find + mod off writes the side file");
+        assert_eq!(back, (pk::FOUND_RETAIL, 2), "the FOUND bit comes back; the alone counts stay as they are");
+        assert_eq!(stale, 0, "a stale side file gives no bit");
+    }
+
+    /// Insert #15947 part 4: a version-10 file round-trips its chunks; a reader skips an unknown tag; another save's
+    /// bytes or a cut chunk give None; a version-9 file reads as the same chunks.
+    #[test]
+    fn tagged_chunks() {
+        let ch = vec![(1u8, vec![0u8, 2, 1]), (99, vec![7, 7]), (7, vec![18])];
+        let b = tagged_bytes(b"save", &ch);
+        assert_eq!(side_chunks(b"save", &b), Some(ch.clone()));
+        assert_eq!(side_chunks(b"other save", &b), None);
+        assert_eq!(side_chunks(b"save", &b[..b.len() - 1]), None, "cut chunk");
+        let known: Vec<u8> = side_chunks(b"save", &b).unwrap().iter().map(|c| c.0).filter(|t| CHUNKS.iter().any(|k| k.0 == *t)).collect();
+        assert_eq!(known, [1, 7], "tag 99 is skipped by after_load");
+        let mut f = vec![0u8; COUNT];
+        f[12] = 1;
+        let v9 = side_bytes(b"save", &f, &[1, 0, 2], &[], &[], &[4, 18], &[], &[7], &[], &[]);
+        let c9 = side_chunks(b"save", &v9).unwrap();
+        assert_eq!(c9.iter().map(|c| c.0).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!((c9[0].1[12], &c9[1].1[..3], &c9[4].1[..], &c9[6].1[..]), (1, &[1u8, 0, 2][..], &[4u8, 18][..], &[7u8][..]));
+        assert_eq!(CHUNKS.iter().map(|c| c.3).sum::<usize>(), SIZE - HEAD, "the chunks hold what version 9 held");
     }
 
     /// The side file sits beside the save with the extension FND.

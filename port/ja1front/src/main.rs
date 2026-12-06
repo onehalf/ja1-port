@@ -1056,7 +1056,7 @@ fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, out: &str, se
         let (k, sum) = log_count.get();
         let (ring, count) = ja1front::eventlog::lines();
         let n = |p: &str| ring.iter().filter(|l| l.starts_with(p)).count();
-        ja1front::elog!("event log draws {} lines {} sum {:016x} msg {} rnd {} roll {}", k, count, sum, n("ev msg "), n("ev rnd "), ja1front::eventlog::rolls_pushed());
+        ja1front::elog!("event log draws {} lines {} sum {:016x} msg {} roll {}", k, count, sum, n("ev msg "), ja1front::eventlog::rolls_pushed());
     }
     print!("{}", ja1front::play::script_report(&e.world, &play));
     // JA1_SCREEN_PNG (section 8 "Play script"): the tactical screen of the last pass, drawn from a copy of the world
@@ -1563,16 +1563,24 @@ fn main() {
             }
         }
     }
+    // Insert #15947 part 1: the option table as TSV for the parity tests (validate/mods_diff.py).
+    if argv.first().map(|a| a.as_str()) == Some("--list-opts") {
+        print!("{}", ja1front::config::list_opts());
+        exit(0)
+    }
     // No game paths (a double-click, `ja1-port --setup` or `ja1-port --menu`): find the game folder, work in the
     // program's folder. Insert #13506: a plain start (no arguments) is the game: title films, then the main menu
-    // (`--menu saves`). `ja1-port --setup` opens the setup screen.
+    // (`--menu saves`). `ja1-port --setup` opens the setup screen. The maintainer 2026-12-06: start_setup (default on) makes a
+    // plain start open the setup screen first; its lever starts the game with `--menu`, so it does not come back here.
     if argv.first().map_or(true, |a| a.starts_with("--")) {
         let (iso, exe) = find_game().unwrap_or_else(|m| no_game(m));
         let me = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf()));
         if let Some(d) = &me {
             let _ = std::env::set_current_dir(d);
         }
-        if argv.is_empty() {
+        if argv.is_empty() && ja1front::config::start_setup_on() {
+            argv.push("--setup".into());
+        } else if argv.is_empty() {
             // #93: the folder of the game that ja1.cfg picks (MAIN = saves/ itself).
             let saves = ja1front::config::game_dir(&me.map_or_else(|| "saves".into(), |d| d.join("saves"))).to_string_lossy().into_owned();
             argv.extend(["--menu".into(), saves]);
@@ -2252,7 +2260,7 @@ fn help_card_loop(cv: &mut Frame, tx: &mut sdl2::render::Texture, ev: &mut sdl2:
                         }
                     }
                     if card.drag.is_none() && card.hover_at(px, py) {
-                        ja1front::elog!("help card hover row {:?} tab {:?}", card.hover, card.tab_hover);
+                        ja1front::dlog!("help card hover row {:?} tab {:?}", card.hover, card.tab_hover);
                         draw = true;
                     }
                 }
@@ -2674,8 +2682,16 @@ impl CanvasCard {
     /// The card of frame rect `r` centred on the canvas that the tactical screen set (None: no canvas, mod off).
     #[cfg(feature = "gui")]
     fn centred(name: &str, r: (i32, i32, i32, i32), out: Outside) -> Option<Self> {
+        let cc = Self::placed(r, out)?;
+        ja1front::elog!("wide card {} at {} {} {} {}", name, cc.at.0, cc.at.1, cc.at.2, cc.at.3);
+        Some(cc)
+    }
+
+    /// `centred` without the `wide card` line, for a caller that runs on each frame (the zoom message logs its own
+    /// line once per zoom step).
+    #[cfg(feature = "gui")]
+    fn placed(r: (i32, i32, i32, i32), out: Outside) -> Option<Self> {
         let at = frame::wide_src_layout().map(|l| ja1front::uirevamp::centre_card(&l, (r.2, r.3)))?;
-        ja1front::elog!("wide card {} at {} {} {} {}", name, at.0, at.1, at.2, at.3);
         Some(CanvasCard { at, org: (r.0, r.1), out })
     }
 
@@ -4167,7 +4183,7 @@ fn window_slides(iso: &str, exe: &str, e: &mut ja1front::enter::Entered, screen:
                                                         play.host.banner.map(|b| (b.text, b.colour)))
                     .unwrap_or_else(|c| fail("wide view", c));
                 wide_marks(screen, &e.world, &wd, &mut v);
-                ja1front::elog!("wide slide step {} corner {} {}", i, corner.0, corner.1);
+                ja1front::dlog!("wide slide step {} corner {} {}", i, corner.0, corner.1);
                 frame::move_wide_view(wd, v);
             }
             // canvas: frame (view slide: the wide source's shown view moves with it, move_wide_view)
@@ -7224,7 +7240,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             map.guard_pass(&mut e.world).unwrap_or_else(|c| fail("guard screen", c));
             map.after_hold(&mut e.world).unwrap_or_else(|c| fail("map mouse", c));
             if map.cycle(ja1front::dostime::now_ms()) {
-                ja1front::elog!("map water cycle");
+                ja1front::dlog!("map water cycle");
             }
             if let Ok(png) = std::env::var("JA1_MAP_PNG") {
                 write_png_wh(&png, &map.img, &map.pal, SW, SH).unwrap_or_else(|m| die(format!("{}: {}", png, m)));
@@ -7510,7 +7526,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 }
                 if let Some(h) = mid_hold.as_mut() {
                     for k in h.arrows((e.world.view_x / ja1front::uirevamp::TILE_W, e.world.view_y / ja1front::uirevamp::TILE_H)) {
-                        ja1front::elog!("wide middle arrow {:#x}", k);
+                        ja1front::dlog!("wide middle arrow {:#x}", k);
                         inputs.push(Input::Arrow(k));
                     }
                 }
@@ -7591,7 +7607,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 ja1front::elog!("mouse reads {} at {} {}", reads as u8, play.mouse_px.frame_or_out().0, play.mouse_px.frame_or_out().1);
             }
             let mut warp = play.mouse_warp.take().map(GamePx::from);
-            // the maintainer 12-04: the place of a 1.13b pointer jump that the port leaves out (see cursor::jump_left_out).
+            // The maintainer 12-04: the place of a 1.13b pointer jump that the port leaves out (see cursor::jump_left_out).
             let mut left_out: Option<GamePx> = None;
             if let Some(GamePx::Frame(x, y)) = warp {
                 if !warp_frame(&sdl.mouse(), &canvas, x, y) && frame::wide().is_some() {
@@ -7617,7 +7633,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     _ => None,
                 };
                 let now = tile_at(g);
-                // the maintainer 12-04 (after Insert #15791): the AP box and the path stayed through the opponents' turn when
+                // The maintainer 12-04 (after Insert #15791): the AP box and the path stayed through the opponents' turn when
                 // the jump of key D (ui_revamp drops it; the pointer hold of op 147 starts in the same pass) or of
                 // op 157 (P19) was left out.
                 if let Some(j) = left_out {
@@ -8243,7 +8259,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     if wd.pan == (0, 0) {
                         wide_pan = None;
                     } else {
-                        ja1front::elog!("wide pan {} {}", wd.pan.0, wd.pan.1);
+                        ja1front::dlog!("wide pan {} {}", wd.pan.0, wd.pan.1);
                     }
                 }
                 // Insert #15658 part 5 (hover sweep): a view move (edge scroll, arrow key) moves the map or the edge
@@ -8673,7 +8689,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 Some((z, t0)) if t0.elapsed() < Duration::from_millis(ZOOM_MSG_MS) => {
                     let card = ja1front::msgbox::tactical_card(iso, exe, e.tileset, &ja1front::msgbox::game_bytes(&format!("ZOOM {z}")))
                         .unwrap_or_else(|c| fail("zoom message", c));
-                    if let Some(cc) = CanvasCard::centred("zoom message", card.0, Outside::Off) {
+                    if let Some(cc) = CanvasCard::placed(card.0, Outside::Off) {
                         frame::add_wide_dark_card(Some(ja1front::uirevamp::SurfaceId::Message), cc.at, card.1, card.2);
                         if zoom_msg_said != Some(z) {
                             zoom_msg_said = Some(z);
@@ -8995,7 +9011,7 @@ impl ja1front::invscreen::InvInput for WinInput<'_, '_> {
     fn pointer_box(&mut self, on: bool) {
         pointer_box(on);
     }
-    // the maintainer play test #14 D: the item voice plays at once and in real time while the screen waits (not 10 ms per
+    // The maintainer play test #14 D: the item voice plays at once and in real time while the screen waits (not 10 ms per
     // frame, sent at the close).
     fn sound(&mut self, s: &mut ja1front::sound::Sound) {
         let (t0, mixed) = self.clock.get_or_insert((ja1front::dostime::Instant::now(), 0));

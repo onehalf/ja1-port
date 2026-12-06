@@ -1379,12 +1379,9 @@ unsafe extern "C" fn cb_random(ctx: *mut c_void, n: i32) -> i32 {
     if host.rng_log {
         crate::elog!("rng {:08x} {}", host.rng.seed, n);
     }
-    let r = host.rng.random(n);
-    // #107 event_log RANDOM (Insert #15332 part 1: an `ev` line): the draw and its result (read only).
-    if crate::events::on() {
-        crate::events::out(&format!("ev rnd {} {}", n, r));
-    }
-    r
+    // The #107 RANDOM kind (an `ev rnd N R` line per draw, 99.8% of events.log) went out 2026-12-05 (the maintainer: raw draws
+    // with no caller say nothing; ROLLS shows the shot draws, the start seed gives the rest again).
+    host.rng.random(n)
 }
 
 /// world_load.md section 9 step 1: the host ops of the morning's "Not enough funds" dialog (strategic.md), or None

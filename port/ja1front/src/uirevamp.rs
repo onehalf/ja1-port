@@ -1493,7 +1493,8 @@ pub fn map_hit(l: &Layout, sv: (i32, i32, i32, i32), x: i32, y: i32) -> Hit {
 /// Rule 0: the `ui_revamp` setting (JA1_UI_REVAMP = 1, ja1.cfg ui_revamp; default off; not live: the setup screen
 /// sets it).
 pub fn on() -> bool {
-    crate::config::read::ui_revamp(std::env::var("JA1_UI_REVAMP").ok().as_deref())
+    // Insert #15947 part 3: the cached value index (one atomic load; was an environment read per call)
+    crate::config::val(crate::config::UI_REVAMP) == 1
 }
 
 /// Rule 1: the picked scale (setup row "Scale", JA1_UI_SCALE; None = auto).

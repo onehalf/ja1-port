@@ -1461,7 +1461,7 @@ pub fn screen_sfx(iso: &str, exe: &str, (fx, rate, vol, n): (i32, i32, i32, i32)
         s.chans.iter().flatten().count()
     });
     crate::elog!("screen sound {}", main_name(fx));
-    crate::elog!("screen chans {}", busy);
+    crate::dlog!("screen chans {}", busy);
 }
 
 pub fn wav_bytes(pcm: &[i16]) -> Vec<u8> {

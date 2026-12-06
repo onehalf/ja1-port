@@ -38,6 +38,7 @@ pub mod drag;
 pub mod dayloop;
 pub mod daylog;
 pub mod dgsave;
+pub mod sidesave;
 pub mod perksave;
 pub mod dostime;
 pub mod testinput;
@@ -5073,7 +5074,7 @@ pub unsafe extern "C" fn ja1f_dg_trip(iso: *const c_char, exe: *const c_char, di
         if std::fs::write(&path, &s).is_err() {
             return E_ARG;
         }
-        crate::dgsave::after_write(&path, &s, &w.profiles);
+        crate::sidesave::after_write(&path, &s, &w.profiles);
         match crate::world::World::load(iso, exe, &path.to_string_lossy()) {
             Ok(w2) => {
                 o[900..].copy_from_slice(&recs(&w2));

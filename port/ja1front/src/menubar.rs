@@ -16,7 +16,8 @@ use crate::panel::{archive_member, pcx, Painter};
 
 /// The `menu_bar` setting (JA1_MENU_BAR = 1, ja1.cfg menu_bar; default off; not live: the setup screen sets it).
 pub fn on() -> bool {
-    crate::config::read::menu_bar(std::env::var("JA1_MENU_BAR").ok().as_deref())
+    // Insert #15947 part 3: the cached value index (one atomic load; was an environment read per call)
+    crate::config::val(crate::config::MENU_BAR) == 1
 }
 
 /// The faces of the strip with the mod: (x, 1.13b button index). DONE keeps its place, INV moves to the TRAV place,

@@ -1148,7 +1148,7 @@ impl World {
         let save = std::fs::read(save_path)?;
         let mut w = World::from_parts(exe_path, &exe, &jagged, &save)?;
         // #43 mod `dg_mercs`: the records 67..76 from the save's side file (dgsave.rs).
-        crate::dgsave::after_load(std::path::Path::new(save_path), &save, &w.soldiers, &mut w.profiles)
+        crate::sidesave::after_load(std::path::Path::new(save_path), &save, &w.soldiers, &mut w.profiles)
             .map_err(io::Error::other)?;
         // Insert #14895: an old save may hold Wink's baseball in the eyes place; move it to a hand or vest pocket.
         ja1logic::perks::ball_place_fix(&mut w.soldiers);

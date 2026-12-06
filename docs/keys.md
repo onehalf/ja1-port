@@ -251,6 +251,7 @@ The pages of the help card:
 | Key / click | What it does |
 |---|---|
 | Escape (film or credits) | Stops the film, the intro or the credits. |
+| Alt+Enter | Port only: fullscreen on or off (borderless, the picture keeps its shape). For this session only: the setup row "Fullscreen" stays the start value. The game does not see the key. |
 | Alt+P | Port only: saves a screenshot of the window as a PNG in the screenshots folder (ja1_DATE_TIME.png, local time). The game does not see the key. |
 
 ## Setup screen (port only)

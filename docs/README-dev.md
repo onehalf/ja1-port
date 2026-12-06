@@ -129,9 +129,10 @@ Read first: [CONTRIBUTING.md](../CONTRIBUTING.md) and [REVERSE.md](../REVERSE.md
 *The setup screen, tab VIEW.*
 
 - **Play**: start `ja1-port` with no arguments. It plays the game found next to the program (or in the folder
-  that `JA1_GAME_DIR` names). You see the title films, then the main menu.
-- **Setup screen**: `ja1-port --setup` (or `setup.sh` / `setup.bat` in the package) opens the setup screen. Its
-  lever opens the main menu.
+  that `JA1_GAME_DIR` names). First the setup screen opens; its lever starts the game: the title films, then the
+  main menu. Set the SETUP row "Setup first" to off and a start goes straight to the game.
+- **Setup screen**: `ja1-port --setup` (or `setup.sh` / `setup.bat` in the package) always opens the setup screen.
+- **Fullscreen**: Alt+Enter switches borderless fullscreen on or off while you play (this session only).
 
 Each option has one row on one of 6 tabs:
 

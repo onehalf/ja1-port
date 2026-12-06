@@ -1471,7 +1471,6 @@ impl<'a> Hover<'a> {
                 let low = |k: i32| self.tb(k, 3) <= 0x50;
                 if low(t) || (d == -2 && low(t - 112)) || (d != -2 && low(t - 1)) {
                     self.st.wobble = 550;
-                    crate::elog!("cursor door picture {}", t);
                 }
             } else {
                 self.st.wobble = wobble_count(self.st.wobble, self.st.mode);

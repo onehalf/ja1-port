@@ -114,13 +114,13 @@ pub fn on() -> bool {
     ON.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// One event line to stderr (JA1_EVENTS=1; not the `ev rnd` draw lines: thousands a day), the recorder's events.log
+/// One event line to stderr (JA1_EVENTS=1), the recorder's events.log
 /// and the event log ring (Insert #15332 part 1: the one source of every log line).
 pub fn out(line: &str) {
     if !on() {
         return;
     }
-    if TO_STDERR.load(std::sync::atomic::Ordering::Relaxed) && !line.starts_with("ev rnd ") {
+    if TO_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
         crate::elog!("{}", line);
     }
     crate::record::event(line);

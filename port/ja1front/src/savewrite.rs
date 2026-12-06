@@ -61,7 +61,7 @@ pub fn write_save(path: &Path, save: &[u8], profiles: &[u8]) -> bool {
         report(path, &e);
         return false;
     }
-    crate::dgsave::after_write(path, save, profiles);
+    crate::sidesave::after_write(path, save, profiles);
     true
 }
 

@@ -33,9 +33,12 @@ GOG folders.
 
 ## Start
 
-- **With the setup screen**: start `setup.sh` (Linux) or `setup.bat` (Windows). The play settings are on the office
-  switch box. Pull the big red lever to start the game. Esc closes the setup screen.
-- **At once**: start `ja1-port` (Linux) or `ja1-port.exe` (Windows). The game starts with the saved settings.
+- **With the setup screen**: start `ja1-port` (Linux) or `ja1-port.exe` (Windows). The setup screen opens first: the
+  play settings are on the office switch box. Pull the big red lever to start the game. Esc closes the setup screen.
+- **At once**: set the SETUP row "Setup first" to off. Then `ja1-port` starts the game with the saved settings.
+  `setup.sh` (Linux) or `setup.bat` (Windows) always opens the setup screen.
+- **Fullscreen**: Alt+Enter switches fullscreen on or off while you play. The SETUP row "Fullscreen" sets how the
+  game starts.
 
 ## Files
 

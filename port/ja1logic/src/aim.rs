@@ -505,7 +505,7 @@ impl Ai {
         c += self.sibling_hit(me);
         // 12.
         let c = c.clamp(1, 99);
-        // Mod merc_perks (Alex 12-04): Biff's Pacifist chance falls with the target's health, to 0 at the health his
+        // Mod merc_perks (the maintainer 12-04): Biff's Pacifist chance falls with the target's health, to 0 at the health his
         // hit stops at, so he tags fresh enemies and cannot finish one.
         if o < NO_SLOT && crate::perks::pacifist(me, self.rd8_of(me, 0x179)) {
             let t = o as usize;

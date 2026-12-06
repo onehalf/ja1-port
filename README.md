@@ -58,8 +58,9 @@ More help:
 
 ## Setup screen
 
-Start `setup.bat` (Windows) or `setup.sh` (Linux), or run `ja1-port --setup`. The setup screen is a switch box in
-the style of the game's office:
+Start `ja1-port` (or `ja1-port.exe`): the setup screen opens first. `setup.bat` (Windows), `setup.sh` (Linux) and
+`ja1-port --setup` always open it; the SETUP row "Setup first" set to off makes a plain start go straight to the game.
+The setup screen is a switch box in the style of the game's office:
 
 - Click a switch to change it. Right click goes back.
 - Pull the red lever or press Enter to play. Esc quits.

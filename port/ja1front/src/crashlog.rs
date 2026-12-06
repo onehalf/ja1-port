@@ -714,6 +714,23 @@ mod sys {
     }
 }
 
+/// True with JA1_DEBUG_LOG set (read once): the `dlog!` lines print. smoke_play.py sets it for every port run.
+pub fn debug_log() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("JA1_DEBUG_LOG").is_some())
+}
+
+/// `dlog!(...)` = `elog!(...)` only with JA1_DEBUG_LOG set: lines that repeat on each frame, timer or hover step
+/// (the maintainer 2026-12-05: "spam stuff isn't useful"); tests read them, a player log and the crash ring stay free of them.
+#[macro_export]
+macro_rules! dlog {
+    ($($t:tt)*) => {
+        if $crate::crashlog::debug_log() {
+            $crate::crashlog::log_line(&format!($($t)*))
+        }
+    };
+}
+
 /// `elog!(...)` = `eprintln!(...)` plus a copy of the line into the crash ring.
 #[macro_export]
 macro_rules! elog {

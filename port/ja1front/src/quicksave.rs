@@ -80,12 +80,9 @@ pub fn delete_day_files(dir: &std::path::Path) {
     };
     for f in DAY_FILES {
         gone(dir.join(f));
-        // #43 dg_mercs: the side file goes with its save (none is there with the mod off).
-        gone(crate::dgsave::side_path(&dir.join(f)));
-        gone(crate::perksave::side_path(&dir.join(f)));
-        gone(crate::daylog::side_path(&dir.join(f)));
+        // the side files go with their save (sidesave.rs; QUICK.STS with QUICK.SAV)
+        crate::sidesave::remove_sides(&dir.join(f));
     }
-    gone(dir.join(crate::dayloop::QUICK_STS));
 }
 
 /// The base of the soldier records' +0x90 value in the file: the anim-script table 0x106C18 at the place where DOS/4GW

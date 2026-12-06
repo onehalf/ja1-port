@@ -417,6 +417,8 @@ thread_local! { static WIDE_SRC: std::cell::RefCell<Option<WideSrc>> = const { s
 
 // Insert #15732 B20: the last 320 x 200 picture in the texture was a tactical picture (`Show::Canvas`).
 thread_local! { static CANVAS_PIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+// The frames in a row that showed the old view (the `old view` lines log on change).
+thread_local! { static OLD_VIEW_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 
 /// Insert #15732 B20: the texture now holds a tactical picture (`on`) or a retail screen's picture.
 pub fn set_canvas_pic(on: bool) {
@@ -1345,10 +1347,18 @@ impl Frame {
         }
         // Insert #15732 B20: with ui_revamp on and a window that takes the canvas, a tactical picture must never show
         // in the 320 x 200 frame (the old 1.13b layout for a moment on a screen switch).
-        if CANVAS_PIC.with(|c| c.get()) && ja1front::uirevamp::on()
-            && ja1front::uirevamp::Wide::of(self.cv.window().size(), ja1front::uirevamp::picked_scale(), (0, 0)).is_some() {
-            ja1front::elog!("old view on screen");
-        }
+        // Log on change (the maintainer 2026-12-05, no per-frame lines): one line when the old view comes, one with its frame
+        // count when it goes.
+        let old = CANVAS_PIC.with(|c| c.get()) && ja1front::uirevamp::on()
+            && ja1front::uirevamp::Wide::of(self.cv.window().size(), ja1front::uirevamp::picked_scale(), (0, 0)).is_some();
+        OLD_VIEW_FRAMES.with(|n| {
+            match (old, n.get()) {
+                (true, 0) => ja1front::elog!("old view on screen"),
+                (false, k) if k > 0 => ja1front::elog!("old view off after {} frames", k),
+                _ => {}
+            }
+            n.set(if old { n.get() + 1 } else { 0 });
+        });
         if !self.last.is_null() {
             unsafe {
                 let r = self.cv.raw();
@@ -1395,6 +1405,14 @@ impl Frame {
         let want = WIN_GRAB.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some((path, frame)) = want {
             self.win_grab(&path, frame);
+        }
+        if FULL_WANT.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            use sdl2::video::FullscreenType as T;
+            let to = if self.cv.window().fullscreen_state() == T::Off { T::Desktop } else { T::Off };
+            match self.cv.window_mut().set_fullscreen(to) {
+                Ok(()) => ja1front::elog!("fullscreen {}", if to == T::Off { "off" } else { "on" }),
+                Err(e) => ja1front::elog!("fullscreen switch: {}", e),
+            }
         }
         if dos_mode() {
             if let Some(on) = DOS_WANT.with(|c| c.take()) {
@@ -1518,6 +1536,17 @@ fn shot_key(sym: i32, keymod: u16) -> bool {
     let (ctrl, alt) = ((sys::SDL_Keymod::KMOD_LCTRL as u16) | (sys::SDL_Keymod::KMOD_RCTRL as u16), (sys::SDL_Keymod::KMOD_LALT as u16) | (sys::SDL_Keymod::KMOD_RALT as u16));
     sym == b'p' as i32 && keymod & alt != 0 && keymod & ctrl == 0
 }
+
+/// Alt+Enter (either Alt, no Ctrl; the main Enter or the keypad Enter): fullscreen on or off for this session (the maintainer
+/// 2026-12-06; ja1.cfg `fullscreen` stays the start value). The original reads Enter with no Alt check, so the key
+/// does not reach the game: it would press the screen's Enter button too.
+fn full_key(sym: i32, keymod: u16) -> bool {
+    let (ctrl, alt) = ((sys::SDL_Keymod::KMOD_LCTRL as u16) | (sys::SDL_Keymod::KMOD_RCTRL as u16), (sys::SDL_Keymod::KMOD_LALT as u16) | (sys::SDL_Keymod::KMOD_RALT as u16));
+    (sym == sys::SDL_KeyCode::SDLK_RETURN as i32 || sym == sys::SDL_KeyCode::SDLK_KP_ENTER as i32) && keymod & alt != 0 && keymod & ctrl == 0
+}
+
+/// Set by the key filter at Alt+Enter; Frame::present switches the window (no window call inside the filter).
+static FULL_WANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The screenshot folder: JA1_SHOT_DIR, else `screenshots` in the working folder (the ja1-play launchers and a plain
 /// start work in the program's folder).
@@ -1688,6 +1717,15 @@ unsafe extern "C" fn key_filter(_: *mut std::os::raw::c_void, ev: *mut sys::SDL_
     if (*ev).type_ == sys::SDL_EventType::SDL_KEYUP as u32 && shot_key((*ev).key.keysym.sym, (*ev).key.keysym.mod_) {
         return 0;
     }
+    if (*ev).type_ == sys::SDL_EventType::SDL_KEYDOWN as u32 && full_key((*ev).key.keysym.sym, (*ev).key.keysym.mod_) {
+        if (*ev).key.repeat == 0 {
+            FULL_WANT.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        return 0;
+    }
+    if (*ev).type_ == sys::SDL_EventType::SDL_KEYUP as u32 && full_key((*ev).key.keysym.sym, (*ev).key.keysym.mod_) {
+        return 0;
+    }
     if (*ev).type_ == sys::SDL_EventType::SDL_TEXTINPUT as u32 && SHOT_TEXT.swap(false, std::sync::atomic::Ordering::Relaxed) {
         return 0;
     }
@@ -1835,6 +1873,14 @@ mod tests {
         assert_eq!(ctrl_letter(b'y' as i32, 0), None);
         assert_eq!(ctrl_letter(b'y' as i32, c | a), None);
         assert_eq!(ctrl_letter(b'1' as i32, c), None);
+    }
+
+    #[test]
+    fn full_key_is_alt_enter_with_no_ctrl() {
+        let (a, r, c) = (sys::SDL_Keymod::KMOD_LALT as u16, sys::SDL_Keymod::KMOD_RALT as u16, sys::SDL_Keymod::KMOD_LCTRL as u16);
+        let (ret, kp) = (sys::SDL_KeyCode::SDLK_RETURN as i32, sys::SDL_KeyCode::SDLK_KP_ENTER as i32);
+        assert!(full_key(ret, a) && full_key(ret, r) && full_key(kp, a));
+        assert!(!full_key(ret, 0) && !full_key(ret, c | a) && !full_key(b'p' as i32, a));
     }
 
     #[test]

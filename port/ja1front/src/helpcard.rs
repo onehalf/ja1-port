@@ -137,11 +137,11 @@ pub enum LogSw {
     /// Insert #15332 part 4b: how far back the window reads (eventlog::span, ja1.cfg `log_span`).
     Span,
 }
-pub const LOG_ROWS: [(&str, LogSw); 15] = [
+pub const LOG_ROWS: [(&str, LogSw); 14] = [
     ("FIGHT", LogSw::Filter(0)), ("SHOTS", LogSw::Filter(1)), ("ROLLS", LogSw::Filter(2)), ("SPEECH", LogSw::Filter(3)),
     ("MESSAGES", LogSw::Filter(4)), ("LOG WINDOW", LogSw::Window), ("DEBUG", LogSw::Filter(5)), ("SPAN", LogSw::Span),
     ("WALK", LogSw::Filter(6)), ("SIGHT", LogSw::Filter(7)), ("AP", LogSw::Filter(8)), ("HP", LogSw::Filter(9)),
-    ("RANDOM", LogSw::Filter(10)), ("ITEMS", LogSw::Filter(11)), ("AI", LogSw::Filter(12)),
+    ("ITEMS", LogSw::Filter(10)), ("AI", LogSw::Filter(11)),
 ];
 /// The section heads (column, line, word): SHOW, WINDOW, and DEBUG while the DEBUG switch is on.
 const LOG_HEADS: [(usize, usize, &str); 3] = [(0, 0, "SHOW"), (1, 0, "WINDOW"), (1, 4, "DEBUG")];
@@ -151,7 +151,7 @@ fn log_place(r: usize, debug: bool) -> Option<(usize, usize)> {
     match r {
         0..=4 => Some((0, 1 + r)),
         5..=7 => Some((1, r - 4)),
-        8..=14 if debug => Some((1, r - 3)),
+        8..=13 if debug => Some((1, r - 3)),
         _ => None,
     }
 }
@@ -244,7 +244,7 @@ const MOD_COL_W: i32 = 108;
 /// Insert #15806 part 3: in group order (`Group::rank`), table order inside a group.
 pub fn mod_keys() -> Vec<&'static str> {
     let mut v: Vec<&crate::config::Opt> =
-        crate::config::OPTS.iter().filter(|o| o.live && !crate::config::NOT_ON_MODS.contains(&o.key) && !setup_parent_off(o)).collect();
+        crate::config::OPTS.iter().filter(|o| o.live && !o.not_on_mods() && !setup_parent_off(o)).collect();
     v.sort_by_key(|o| group_of(o).rank());
     v.into_iter().map(|o| o.key).collect()
 }
@@ -1007,7 +1007,7 @@ pub fn mods_only_parent_on() -> bool {
 
 /// mods_only_parent_on with the option values from `value` (unit tests: the live values are shared by every thread).
 fn mods_only_parent_on_by(value: impl Fn(&crate::config::Opt) -> usize) -> bool {
-    crate::config::MODS_ONLY.iter().filter_map(|k| crate::config::OPTS.iter().find(|o| o.key == *k)?.parent)
+    crate::config::OPTS.iter().filter(|o| o.ui == crate::config::Ui::Mods).filter_map(|o| o.parent)
         .any(|pk| crate::config::OPTS.iter().find(|q| q.key == pk).is_some_and(|q| value(q) != 0))
 }
 
@@ -1568,29 +1568,28 @@ mod tests {
         }
     }
 
-    /// Insert #15806 part 3: each MODS_ONLY key has one MODS row; no option has zero surfaces (a setup row, a MODS row,
+    /// Insert #15806 part 3: each Ui::Mods key has one MODS row; no option has zero surfaces (a setup row, a MODS row,
     /// the LOG tab or a ui_revamp tab); with the help card off a MODS-only row stays in reach (`mods_alone`) while its
     /// parent mod is on.
     #[test]
     fn mods_only_rows_have_a_surface() {
-        use crate::config::{LOG_ONLY, MODS_ONLY, NOT_ON_MODS, OPTS, TAB_ONLY};
+        use crate::config::{Ui, OPTS};
         let keys = mod_keys();
-        let opt = |k: &str| OPTS.iter().find(|o| o.key == k).unwrap();
-        for k in MODS_ONLY {
+        let mods_only: Vec<&crate::config::Opt> = OPTS.iter().filter(|o| o.ui == Ui::Mods).collect();
+        for o in &mods_only {
             // Agy audit 2026-12-04: a row whose setup-only parent is off is hidden for the run (setup_parent_off).
-            let want = if setup_parent_off(opt(k)) { 0 } else { 1 };
-            assert_eq!(keys.iter().filter(|&&x| x == k).count(), want, "{k} MODS rows");
+            let want = if setup_parent_off(o) { 0 } else { 1 };
+            assert_eq!(keys.iter().filter(|&&x| x == o.key).count(), want, "{} MODS rows", o.key);
         }
         for o in OPTS.iter() {
-            let setup_row = !MODS_ONLY.contains(&o.key) && !LOG_ONLY.contains(&o.key) && !TAB_ONLY.contains(&o.key);
             // a row hidden while its setup-only parent is off still has its MODS row (with the parent on)
-            let mods_row = keys.contains(&o.key) || (o.live && setup_parent_off(o) && !NOT_ON_MODS.contains(&o.key));
-            assert!(setup_row || mods_row || LOG_ONLY.contains(&o.key) || TAB_ONLY.contains(&o.key), "{} has no surface", o.key);
-            assert!(!(mods_row && NOT_ON_MODS.contains(&o.key)));
+            let mods_row = keys.contains(&o.key) || (o.live && setup_parent_off(o) && !o.not_on_mods());
+            assert!(o.setup_row() || mods_row || matches!(o.ui, Ui::Log | Ui::Tab), "{} has no surface", o.key);
+            assert!(!(mods_row && o.not_on_mods()));
         }
         // every MODS-only row has a parent mod (the `mods_alone` gate reads it)
-        for k in MODS_ONLY {
-            assert!(OPTS.iter().find(|o| o.key == k).unwrap().parent.is_some(), "{k} has no parent");
+        for o in &mods_only {
+            assert!(o.parent.is_some(), "{} has no parent", o.key);
         }
         // the alone card: one tab (MODS), it opens on MODS, Left / Right keep it
         set_alone(true);
@@ -1651,23 +1650,23 @@ mod tests {
     }
 
     /// Insert #14391 item 8 + #14397 todo 2.4: the MODS page = the live rows of the option table in table order, under
-    /// their tab heads, inside the card above the hint line; live::KEYS = the `live` flags; no setup-only row.
+    /// their tab heads, inside the card above the hint line; live::keys() = the `live` flags; no setup-only row.
     #[test]
     fn mods_page_is_the_live_rows_of_the_table() {
         let mod_opt_of = |k: &str| crate::config::OPTS.iter().find(|o| o.key == k).unwrap();
         use crate::config::{live, Cat, OPTS};
         let keys = mod_keys();
-        // #107: a NOT_ON_MODS option is live but has no MODS row.
+        // #107: a not_on_mods option is live but has no MODS row.
         let mut want: Vec<&crate::config::Opt> =
-            OPTS.iter().filter(|o| o.live && !crate::config::NOT_ON_MODS.contains(&o.key) && !setup_parent_off(o)).collect();
+            OPTS.iter().filter(|o| o.live && !o.not_on_mods() && !setup_parent_off(o)).collect();
         want.sort_by_key(|o| group_of(o).rank());
         assert_eq!(keys, want.iter().map(|o| o.key).collect::<Vec<_>>());
-        let mut lk: Vec<&str> = live::KEYS.iter().copied()
-            .filter(|k| !crate::config::NOT_ON_MODS.contains(k) && !OPTS.iter().any(|o| o.key == *k && setup_parent_off(o))).collect();
+        let mut lk: Vec<&str> = live::keys()
+            .filter(|k| !OPTS.iter().any(|o| o.key == *k && (o.not_on_mods() || setup_parent_off(o)))).collect();
         let mut k2 = keys.clone();
         lk.sort();
         k2.sort();
-        assert_eq!(lk, k2, "live::KEYS out of step with the live flags");
+        assert_eq!(lk, k2, "live::keys() out of step with the MODS rows");
         // Insert #15806 part 3: the groups CONTROLS, VIEW, INFO, then UI REVAMP (EXPERIMENTAL) (rows with parent ui_revamp)
         // Agy audit 2026-12-04: with the test default (Enemy row off, UI revamp off) Last seen and the 4 UI revamp
         // rows are hidden.
@@ -2309,14 +2308,14 @@ mod tests {
         assert_eq!(log_place(7, false), Some((1, 3)), "SPAN under DEBUG, above the DEBUG head");
         assert_eq!(log_place(7, true), Some((1, 3)));
         assert_eq!(log_place(8, false), None);
-        // mock 6: WALK under the DEBUG head (line 4), AI on line 11, inside the rows of a column
+        // mock 6: WALK under the DEBUG head (line 4), AI on line 10 (RANDOM went out 2026-12-05), inside the rows of a column
         assert_eq!(log_place(8, true), Some((1, 5)));
-        assert_eq!(log_place(14, true), Some((1, 11)));
+        assert_eq!(log_place(13, true), Some((1, 10)));
         assert!(11 < MOD_ROWS);
         assert_eq!(log_rows(false), (0..8).collect::<Vec<_>>());
-        assert_eq!(log_rows(true), (0..15).collect::<Vec<_>>());
-        let (x0, y0, _, _) = line_rect(1, 11);
-        assert_eq!((log_at(true, x0 + 2, y0 + 2), log_at(false, x0 + 2, y0 + 2)), (Some(14), None));
+        assert_eq!(log_rows(true), (0..14).collect::<Vec<_>>());
+        let (x0, y0, _, _) = line_rect(1, 10);
+        assert_eq!((log_at(true, x0 + 2, y0 + 2), log_at(false, x0 + 2, y0 + 2)), (Some(13), None));
         let (x0, y0, _, _) = line_rect(1, 3);
         assert_eq!((log_at(true, x0 + 2, y0 + 2), log_at(false, x0 + 2, y0 + 2)), (Some(7), Some(7)));
         let (x0, y0, _, _) = line_rect(0, 1);
@@ -2334,14 +2333,14 @@ mod tests {
         assert_eq!(c.sel, Some(0));
         assert_eq!(c.log_key(&off, Key::Enter), Some(Act::LogFlip(0)));
         assert_eq!(c.log_key(&off, Key::Left), None);
-        let mut c = Card { page: LOG, sel: Some(14), ..Card::default() };
+        let mut c = Card { page: LOG, sel: Some(13), ..Card::default() };
         assert_eq!(c.log_key(&off, Key::Down), Some(Act::Redraw));
         assert_eq!(c.sel, Some(0), "a hidden mark starts again at the top");
         assert_eq!(Card { page: LOG, ..Card::default() }.log_key(&off, Key::Enter), None);
         // labels as mock 5 / 6
         let words: Vec<&str> = LOG_ROWS.iter().map(|r| r.0).collect();
         assert_eq!(words, ["FIGHT", "SHOTS", "ROLLS", "SPEECH", "MESSAGES", "LOG WINDOW", "DEBUG", "SPAN", "WALK", "SIGHT",
-                           "AP", "HP", "RANDOM", "ITEMS", "AI"]);
+                           "AP", "HP", "ITEMS", "AI"]);
         let sw: Vec<LogSw> = LOG_ROWS.iter().map(|r| r.1).collect();
         assert_eq!((sw[5], sw[7]), (LogSw::Window, LogSw::Span));
         // SPAN cycles TURN SECTOR DAY ALL, then TURN again

@@ -81,10 +81,8 @@ impl DayLoop {
                         crate::elog!("save: {}: {}", p.display(), e);
                     }
                 }
-                // #43 dg_mercs: the side file goes with its save (none is there with the mod off).
-                let _ = std::fs::remove_file(crate::dgsave::side_path(&p));
-                let _ = std::fs::remove_file(crate::perksave::side_path(&p));
-                let _ = std::fs::remove_file(crate::daylog::side_path(&p));
+                // The side files go with their save (sidesave.rs, Insert #15947 part 4).
+                crate::sidesave::remove_sides(&p);
             }
         }
         let p = dir.join(name);
@@ -944,7 +942,7 @@ impl Play {
         // #73: the start-of-day stats go beside it (QUICK.SAV keeps the original's layout).
         crate::savewrite::write_side(&dir.join(QUICK_STS), &day_stats_file(&f, &w.day_stats,
             &crate::progview::day_rows_bytes(&crate::progview::day_rows())));
-        crate::dgsave::after_write(&qp, &f, &w.profiles);
+        crate::sidesave::after_write(&qp, &f, &w.profiles);
         Ok(f.len())
     }
 
@@ -958,7 +956,7 @@ impl Play {
         let q = std::fs::read(crate::iso::any_case(&dir.join("QUICK.SAV"))).map_err(|e| format!("QUICK.SAV: {}", e))?;
         // #43 mod `dg_mercs` (dgsave.rs), before the world changes: the soldier records start at QUICK.SAV byte 2;
         // restore does not touch the records 60..76.
-        crate::dgsave::after_load(&dir.join("QUICK.SAV"), &q, q.get(2..).unwrap_or(&[]), &mut w.profiles)?;
+        crate::sidesave::after_load(&dir.join("QUICK.SAV"), &q, q.get(2..).unwrap_or(&[]), &mut w.profiles)?;
         // Step 2.
         crate::music::with(|m| if m.playing() > 0 { m.stop_theme() });
         self.host.sound.stop_all();

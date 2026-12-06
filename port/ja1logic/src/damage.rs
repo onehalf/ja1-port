@@ -565,7 +565,7 @@ impl Ai {
         if o > 0 {
             a = (a - o).max(0);
         }
-        // Mod merc_perks (Alex 2026-12-04): Turtle's Dug In Rank II, helmet and body armour on: + 5 % absorb.
+        // Mod merc_perks (the maintainer 2026-12-04): Turtle's Dug In Rank II, helmet and body armour on: + 5 % absorb.
         if crate::perks::merc_perks_on() && self.s < 8 {
             let full = self.rd8(0x18) != 0 && self.worn_ok(0x18) && self.rd8(0x3C) != 0 && self.worn_ok(0x3C);
             a = crate::perks::dug_armour(a, self.s, self.rd8(0x179), self.rd8(0x192), full);

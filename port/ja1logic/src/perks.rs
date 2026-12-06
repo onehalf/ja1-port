@@ -19,7 +19,7 @@ pub const RELENTLESS_HIT_RANK: [i32; 3] = [0, 5, 10];
 /// Nervous alone (+0x19C = 4, Speck): "alone" = the nearest merc that can act is more than this many tiles away
 /// (the DAY 4 test of ActiveFrame 0x1B9D4, with the fixed_perks count: ai::nearest_merc_mod).
 pub const ALONE_DIST: i32 = 5;
-/// Nervous alone: extra max AP while alone (c14451: +2; Alex 2026-12-04: +5, "+2 is hardly anything for him").
+/// Nervous alone: extra max AP while alone (c14451: +2; the maintainer 2026-12-04: +5, "+2 is hardly anything for him").
 pub const ALONE_AP: i32 = 5;
 /// Nervous alone: the fatigue of each AP spend while alone x 3 / 2 (c14451).
 pub const ALONE_TIRE: (i32, i32) = (3, 2);
@@ -125,7 +125,7 @@ pub fn dug_in(slot: usize, profile: u8, level: u8, knife: bool) -> bool {
 
 /// Dug In: the Chance to hit bonus of a Dug In shot by rank I / II / III (Insert #14891).
 pub const DUG_HIT_RANK: [i32; 3] = [0, 10, 10];
-/// Dug In (Alex 2026-12-04): from this rank, while Dug In with a helmet and body armour both on, each armour piece
+/// Dug In (the maintainer 2026-12-04): from this rank, while Dug In with a helmet and body armour both on, each armour piece
 /// that a hit reaches absorbs DUG_ARMOUR_PCT % more (rounded up, so any absorb gains at least 1).
 pub const DUG_ARMOUR_RANK: u8 = 2;
 pub const DUG_ARMOUR_PCT: i32 = 5;
@@ -199,12 +199,12 @@ pub const KNIFE_AP: (i32, i32) = (3, 4);
 /// before TakeDamage (c14451: 30 -> 3). Stun and gas stay retail.
 pub const KABOOM: u8 = 50;
 pub const BLAST_DIV: i32 = 10;
-/// Blast Proof (Alex 2026-12-04): a stun grenade (blast kinds 6 / 7) takes his breath / STUN_NADE_DIV from Rank I.
+/// Blast Proof (the maintainer 2026-12-04): a stun grenade (blast kinds 6 / 7) takes his breath / STUN_NADE_DIV from Rank I.
 pub const STUN_NADE_DIV: i32 = 2;
 
 /// Pacifist (Biff, profile 26; c14285): Chance to hit + 20; the damage of his hit stops at the target's death line
 /// (PACIFIST_ENEMY_FLOOR for an enemy slot, health - 1 for the others), and his hit sets the target's last attacker
-/// +0x1DA to 0x40 (no one), so no later death counts as his kill (c14451). Alex 12-04: the old stop at health - 1
+/// +0x1DA to 0x40 (no one), so no later death counts as his kill (c14451). the maintainer 12-04: the old stop at health - 1
 /// killed every enemy, because 1.13b sets an enemy below 15 health to 0 (take_damage step 7c); and his chance to hit
 /// falls with the target's health above that line, to 0 at the line (pacifist_aim), so he tags fresh enemies.
 pub const BIFF: u8 = 26;
@@ -2428,9 +2428,10 @@ pub fn found(profile: u8) -> u8 {
     FOUND.get(profile as usize).map_or(0, |f| f.load(Ordering::Relaxed))
 }
 
-/// Trait `bit` of `profile` fired (only with `merc_perks` on).
+/// Trait `bit` of `profile` fired (with `merc_perks` on, or with `perk_display` discover: Insert #15947 part 2, so
+/// Find shows the 1.13b traits that acted with New traits off too; the bits change only what the trait line shows).
 pub fn find(profile: u8, bit: u8) {
-    if merc_perks_on() {
+    if merc_perks_on() || perk_display() == 1 {
         if let Some(f) = FOUND.get(profile as usize) {
             f.fetch_or(bit, Ordering::Relaxed);
         }
@@ -2878,7 +2879,7 @@ pub fn gas_rank(slot: usize, profile: u8, level: u8) -> u8 {
     }
 }
 
-/// Blast Proof by rank (Alex 2026-12-04) on blast `kind` with effect `fx` (4 = blast, 6 = gas / stun) at soldier `slot`
+/// Blast Proof by rank (the maintainer 2026-12-04) on blast `kind` with effect `fx` (4 = blast, 6 = gas / stun) at soldier `slot`
 /// with profile `profile` and level `level`: the (damage, stun) he takes, or None = no effect at all (BlastTile
 /// returns before step 4: no practice, turn, damage, wear, stun or hit reaction). Rank I: a stun grenade (kinds 6 / 7)
 /// takes half the breath. Rank II: gas and stun grenades (fx 6) do half their stun and damage (Insert #14893 part 1).
@@ -2914,7 +2915,7 @@ mod blast_proof_tests {
         assert_eq!((got, off), ((3, 0, 30, 30), 30));
     }
 
-    /// Alex 2026-12-04: Rank I halves a stun grenade's stun (kinds 6 / 7, not tear gas 4 or mustard 8); Rank II halves
+    /// The maintainer 2026-12-04: Rank I halves a stun grenade's stun (kinds 6 / 7, not tear gas 4 or mustard 8); Rank II halves
     /// every fx 6; Rank III: no blast (fx 4) or fx 6 effect; another merc, slot 8 or the mod off: unchanged.
     #[test]
     fn blast_rank_cut_by_rank() {
@@ -3428,7 +3429,7 @@ pub fn trait_card_rank(name: &str, rank: u8) -> String {
                                    if knife_hit > 0 { format!(", +{knife_hit} to hit") } else { String::new() },
                                    100 * (KNIFE_MED_DMG.0 - KNIFE_MED_DMG.1) / KNIFE_MED_DMG.1,
                                    if rank >= 3 { "," } else { " and" }),
-        // Alex 2026-12-04: the Dug In armour line from DUG_ARMOUR_RANK.
+        // The maintainer 2026-12-04: the Dug In armour line from DUG_ARMOUR_RANK.
         // (Card order "If ...: shots ..." so that Rank II fits the 7 card lines.)
         "Bastion" => format!("Armor gives him AP, up to +{}. No walk this turn{}: shots cost {}/{} less AP{}{}.",
             1 + isqrt(95 * BASTION_CURVE.0 / BASTION_CURVE.1),
@@ -3438,7 +3439,7 @@ pub fn trait_card_rank(name: &str, rank: u8) -> String {
         "Quick Draw" => format!("First pistol shot at a new target: {} AP less, +{} to hit.", DRAW_AP, draw_hit(rank)),
         "Pacifist" => format!("+{} to hit a healthy enemy, less as it weakens; his hits never kill.", by_rank(&PACIFIST_HIT_RANK, rank)),
         // Insert #14893 part 1: gas by rank.
-        // Alex 2026-12-04: stun grenades at Rank I, blasts too at Rank III.
+        // The maintainer 2026-12-04: stun grenades at Rank I, blasts too at Rank III.
         "Blast Proof" => match rank {
             1 => format!("Blasts do 1/{BLAST_DIV} damage to him. Stun grenades take 1/{STUN_NADE_DIV} the breath."),
             2 => format!("Blasts do 1/{BLAST_DIV} damage to him. Gas and stun grenades do half."),
@@ -3606,7 +3607,7 @@ mod dug_in_tests {
         dug_set(&[]);
     }
 
-    /// Alex 2026-12-04: Dug In Rank II and up with helmet and body armour on: absorb + 5 % rounded up; Rank I, not
+    /// The maintainer 2026-12-04: Dug In Rank II and up with helmet and body armour on: absorb + 5 % rounded up; Rank I, not
     /// Dug In, not full, another merc, an absorb of 0 or the mod off: unchanged.
     #[test]
     fn dug_armour_rule() {
