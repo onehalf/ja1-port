@@ -8,14 +8,16 @@ original's bugs included. It runs on Linux and Windows with SDL2.
 GOG install (the CD image `JA1.gog` and `JA.EXE`).
 
 <!-- SCREENSHOTS -->
+![A sector fight with the new guns: a rifle kill in an interrupt, a sawed-off shot, an Uzi burst, a grenade that hits two enemies](docs/shots/game/fight.gif)
+
 | | | |
 |---|---|---|
-| ![A sector fight: the enemy turn after an explosion](docs/shots/game/fight.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) | ![The island map with the guard window](docs/shots/game/island_map.png) |
-| Sector fight | A.I.M. grid | Island map |
-| ![UI revamp (experimental): a town building by a river in the wide tactical view, merc row at the bottom](docs/shots/mods/ui_revamp_wide.png) | ![Hit chance: 26% under the aim box over an enemy marked CRITICAL](docs/shots/mods/hit_chance_fight.png) | ![Item stats card of a jammed M16 in a fight](docs/shots/mods/item_stats_fight.png) |
-| UI revamp (experimental) | Hit chance | Item stats |
-| ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) | ![Setup sheet CHEATS](docs/shots/mods/cheats.png) |
-| New traits | Deadly Games mercs | Cheats on a quick save |
+| ![Eight of the new guns: Snub .38, Single Shot, Lever Rifle, Hunting Rifle, Sawed-off, .45 SMG, 9mm Police SMG, Short M16](docs/shots/mods/new_guns.png) | ![Item stats card of the Uzi: damage, range, burst and AP](docs/shots/mods/guns_uzi_card.png) | ![Ivan's inventory with the Watersnake revolver in his hand](docs/shots/mods/guns_inventory.png) |
+| New guns (experimental) | Item stats | Inventory |
+| ![Hit chance: 99% under the aim box over an enemy, in an interrupt](docs/shots/mods/hit_chance_fight.png) | ![The island map of a campaign in progress: the east coast is taken, 55 guards hold it](docs/shots/game/island_map.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) |
+| Hit chance | Island map | A.I.M. grid |
+| ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) | ![UI revamp (experimental): a town building by a river in the wide tactical view, merc row at the bottom](docs/shots/mods/ui_revamp_wide.png) |
+| New traits | Deadly Games mercs | UI revamp (experimental) |
 
 The port is faithful by default. These additions are optional:
 
