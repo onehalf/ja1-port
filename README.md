@@ -1,47 +1,30 @@
 # ja1-port: a Rust port of Jagged Alliance (1994)
 
-A reimplementation of Sir-tech / Madlab's **Jagged Alliance** (DOS, 1994) in Rust, built by reverse engineering
-the original `JA.EXE`. It plays as version 1.13b does (the GOG release plus the official 1.13b patch), the
-original's bugs included. It runs on Linux and Windows with SDL2.
+Play Sir-tech / Madlab's **Jagged Alliance** (DOS, 1994) on today's Linux and Windows. This is a rewrite in Rust,
+made by reverse engineering the original `JA.EXE`. By default it plays exactly as version 1.13b does, bugs
+included. Fixes, new guns and other mods are optional. The whole game runs, but
+expect bugs: see [Status](#status).
 
-**You need your own copy of the game.** This repository holds no game files. The port reads the data from your
-GOG install (the CD image `JA1.gog` and `JA.EXE`).
+**You need your own copy of the game.** The port reads its data from your GOG install. This repository holds no
+game files.
 
-On this page: [How complete is it](#how-complete-is-it) · [Play](#play) · [Setup screen](#setup-screen) ·
-[Fixes](#fixes) · [Mods](#mods) · [The 1.13b patch is built in](#the-113b-patch-is-built-in) · [Build](#build) ·
-[Inside](#inside) · [Continue the work](#continue-the-work) · [Credits](#credits) · [Legal](#legal)
+**[Download](https://github.com/onehalf/ja1-port/releases)** · [How to install](#play) · [Keys](docs/keys.md)
+
+On this page:
+
+- **For players**: [Play](#play) · [Setup screen](#setup-screen) · [Fixes](#fixes) · [Mods](#mods) · [The 1.13b patch is built in](#the-113b-patch-is-built-in) · [Status](#status)
+- **For developers**: [Build](#build) · [Repository layout](#repository-layout) · [Contributing](#contributing) · [Credits](#credits) · [Legal](#legal)
 
 <!-- SCREENSHOTS -->
 ![A sector fight with the new guns: a rifle kill in an interrupt, a sawed-off shot, an Uzi burst, a grenade that hits two enemies](docs/shots/game/fight.gif)
 
-| | | |
-|---|---|---|
+| ![A town fight from a played campaign: two mercs at the doors of a wooden building](docs/shots/game/town_fight.png) | ![The island map of a campaign in progress: the east coast is taken, 55 guards hold it](docs/shots/game/island_map.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) |
+|:---:|:---:|:---:|
+| Town fight | Island map | A.I.M. grid |
 | ![Eight of the new guns: Snub .38, Single Shot, Lever Rifle, Hunting Rifle, Sawed-off, .45 SMG, 9mm Police SMG, Short M16](docs/shots/mods/new_guns.png) | ![Item stats card of the Uzi: damage, range, burst and AP](docs/shots/mods/guns_uzi_card.png) | ![Ivan's inventory with the Watersnake revolver in his hand](docs/shots/mods/guns_inventory.png) |
 | New guns (experimental) | Item stats | Inventory |
-| ![Hit chance: 99% under the aim box over an enemy, in an interrupt](docs/shots/mods/hit_chance_fight.png) | ![The island map of a campaign in progress: the east coast is taken, 55 guards hold it](docs/shots/game/island_map.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) |
-| Hit chance | Island map | A.I.M. grid |
-| ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) | ![UI revamp (experimental): a town building by a river in the wide tactical view, merc row at the bottom](docs/shots/mods/ui_revamp_wide.png) |
-| New traits | Deadly Games mercs | UI revamp (experimental) |
-
-The port is faithful by default. These additions are optional:
-
-- **[Setup screen](#setup-screen)** for the play settings: mouse, window size, fullscreen, scanlines, sound,
-  subtitles, films.
-- **[Fixes](#fixes)**: the 75 bug fixes of the unofficial 1.15m fan patch, rewritten as port code, plus 27 fixes
-  of our own.
-- **[Mods](#mods)**: new merc traits, New Game+, an event log, item and stat cards, an experimental wide UI, quick
-  save folders and cheats, Deadly Games mercs from your own copy, and more.
-
-## How complete is it
-
-- **The whole game runs**: main menu, office, A.I.M., the island map, sector fights, the day loop, saves, the
-  endings. A scripted campaign bot (from an early-game save, with cheats) played to the win ending.
-- **Most of the code is diff-tested**: 941 of the 1,030 game functions in `JA.EXE` (91.4 %; 96.9 % of the game
-  code bytes). The original function runs in an emulator (Unicorn) and its results are compared with the port's
-  on generated inputs.
-- **Expect bugs**: no person played a full campaign on the port from start to end. Compare with the original in
-  DOSBox when something looks wrong.
-- **Original bugs stay on purpose**: [docs/original_bugs.md](docs/original_bugs.md) lists them.
+| ![Hit chance: 99% under the aim box over an enemy, in an interrupt](docs/shots/mods/hit_chance_fight.png) | ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) |
+| Hit chance | New traits | Deadly Games mercs |
 
 ## Play
 
@@ -55,27 +38,24 @@ The port is faithful by default. These additions are optional:
      folder of the unpacked archive. A subfolder is fine: `game/Jagged Alliance/JA1.gog` works.
    - **Linux with only the GOG installer** (`setup_jagged_alliance_*.exe`): put it into `game/` and run
      `./install-from-gog.sh` (needs `innoextract`: `sudo apt install innoextract`).
-3. Start `ja1-port.exe` (Windows) or `ja1-port` (Linux). The title films play, then the main menu opens.
+3. Start `ja1-port.exe` (Windows) or `ja1-port` (Linux). The [setup screen](#setup-screen) opens. Pull the red lever:
+   the title films play, then the main menu opens.
 
-More help:
-
-- [docs/PLAYER.md](docs/PLAYER.md): where the port looks for the game.
-- [docs/keys.md](docs/keys.md): keys and mouse per screen.
+The port does not start or does not find the game? See [docs/PLAYER.md](docs/PLAYER.md). All keys and clicks, per
+screen: [docs/keys.md](docs/keys.md).
 
 ## Setup screen
 
-Start `ja1-port` (or `ja1-port.exe`): the setup screen opens first. `setup.bat` (Windows), `setup.sh` (Linux) and
-`ja1-port --setup` always open it; the SETUP row "Setup first" set to off makes a plain start go straight to the game.
-The setup screen is a switch box in the style of the game's office:
+The setup screen is a switch box in the style of the game's office. It opens at each start:
 
 - Click a switch to change it. Right click goes back.
 - Pull the red lever or press Enter to play. Esc quits.
 
-The settings go to `ja1.cfg` beside the program. You can also edit that file by hand:
-[ja1.cfg.example](ja1.cfg.example) lists the settings.
+To skip it, set the SETUP row "Setup first" to off. `setup.bat` (Windows), `setup.sh` (Linux) and
+`ja1-port --setup` still open it. The settings go to `ja1.cfg` beside the program, a text file that you can also
+edit by hand: [ja1.cfg.example](ja1.cfg.example) lists them.
 
-The switches sit on 6 tabs: SETUP, CONTROLS, VIEW, INFO, RULES and CAMPAIGN. The SETUP tab holds the play
-settings:
+The screen has 5 tabs: SETUP, CONTROLS, DISPLAY, RULES and CAMPAIGN. The SETUP tab holds the play settings:
 
 | Switch | What it does |
 | --- | --- |
@@ -86,14 +66,13 @@ settings:
 | Subtitles | always show the text of speech |
 | Title films, Intro film | Sir-tech logo, title and credits at the start; the island film at a new game |
 
-The other tabs hold the [mods](#mods). The [Fixes](#fixes) switch is at the top of the RULES tab.
+The other tabs hold the [fixes](#fixes) (top of the RULES tab) and the [mods](#mods).
 
 ## Fixes
 
-By default the port plays 1.13b exactly, bugs included ([docs/original_bugs.md](docs/original_bugs.md)). The
-**Fixes** switch (`fixes` in `ja1.cfg`) has three levels:
+The **Fixes** switch (RULES tab, or `fixes` in `ja1.cfg`) has three levels:
 
-- **Off**: the game as Sir-tech made it.
+- **Off** (default): the game as Sir-tech made it, [bugs included](docs/original_bugs.md).
 - **1.15m**: 75 fixes (F01..F75) that copy the unofficial **Jagged Alliance 1.15m** patch by **DarzaR**, with bugs
   found by DarzaR and **MitchShudlem** ([GOG forum thread](https://www.gog.com/forum/jagged_alliance_series/ja1_unofficial_115_patch)).
   Examples: bandages help a wounded merc instead of hurting him, timed explosives work in compressed time, unseen
@@ -111,20 +90,22 @@ credit.
 
 Every mod is a setup switch. All are off by default, except Quick keys, Help card and Item voice.
 
-| Group | Setup tab | Mods |
+| Setup tab | Group | Mods |
 | --- | --- | --- |
-| Keys and clicks | CONTROLS | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup |
-| Tactical view | VIEW | UI revamp (experimental), Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises |
-| Cards and boxes | INFO | Help card, A.I.M. grid (all mercs on one page, with sort and filter), Stat costs, Stat bars, Item stats, Short text, Item voice, Task chance |
-| Rules | RULES | Fixes, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover |
-| Campaign | CAMPAIGN | New Game+ (a fourth level), New traits and Joke traits (new rules for 21 mercs), Traits |
-| Deadly Games | CAMPAIGN | DG mercs, DG voices and DG faces, from your own copy of Jagged Alliance: Deadly Games |
-| Games, quick saves, cheats | SETUP, GAME plate | several save folders, kept quick saves and cheats on a quick save |
+| CONTROLS | Keys and clicks | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup, Help card |
+| DISPLAY | Tactical view | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises |
+| DISPLAY | Cards and boxes | A.I.M. grid (all mercs on one page, with sort and filter), Stat costs, Stat bars, Item stats, Short text, Task chance; Item voice (key H, MODS page) |
+| RULES | Rules | Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover, Sweep (loose items go to the team store after a won day) |
+| CAMPAIGN | Campaign | New Game+ (a fourth level), New traits and Joke traits, Traits (how the traits show) |
+| CAMPAIGN | Guns & ammo (experimental) | one switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds, guns from dead enemies, new pictures |
+| CAMPAIGN | Deadly Games | DG mercs, DG voices and DG faces; with Guns & ammo also the Uzi and the gun dealer Micky |
+| SETUP, GAME plate | Games, quick saves, cheats | several save folders, kept quick saves, cheats on a quick save |
 
-Details:
+The Deadly Games rows need your own copy of **Jagged Alliance: Deadly Games**:
+[docs/PLAYER.md](docs/PLAYER.md) tells you how to add it.
 
-- [docs/README-dev.md](docs/README-dev.md) (`README-dev.md` in the package): each mod.
-- [docs/mods/new_traits.md](docs/mods/new_traits.md) (`NEW_TRAITS.md` in the package): each trait.
+[docs/README-dev.md](docs/README-dev.md) describes each mod, and [docs/mods/new_traits.md](docs/mods/new_traits.md)
+each trait. In the package these files are `README-dev.md` and `NEW_TRAITS.md`.
 
 ## The 1.13b patch is built in
 
@@ -132,6 +113,17 @@ The GOG release is version 1.13. The official 1.13b patch (Sir-tech, September 1
 bytes of `DAT/XRA.DAT` and `DAT/QUESTS.DAT`. The code of `JA.EXE` stays the same. The port applies these changes
 itself when it reads the GOG 1.13 files, so you play 1.13b with no patch files. If you put the patch files into
 the game folder, you get the same game. No file of the patch ships here.
+
+## Status
+
+- **The whole game runs**: main menu, office, A.I.M., the island map, sector fights, the day loop, saves, the
+  endings. A scripted campaign bot (from an early-game save, with cheats) played to the win ending.
+- **Most of the code is diff-tested**: 941 of the 1,030 game functions in `JA.EXE` (91.4 %; 96.9 % of the game
+  code bytes). The original function runs in an emulator (Unicorn) and its results are compared with the port's
+  on generated inputs.
+- **Expect bugs**: no person played a full campaign on the port from start to end. Compare with the original in
+  DOSBox when something looks wrong.
+- **Original bugs stay on purpose**: [docs/original_bugs.md](docs/original_bugs.md) lists them.
 
 ## Build
 
@@ -156,7 +148,7 @@ The crate is `ja1front`. The program it builds is `ja1-port`.
   `--serve`, `--world`, `--enter`, `--png`). `ja1-port` with a bad argument lists them. See
   [port/ja1front/README.md](port/ja1front/README.md) and [docs/serve.md](docs/serve.md).
 
-## Inside
+## Repository layout
 
 | Path | What it holds |
 | --- | --- |
@@ -169,13 +161,13 @@ The crate is `ja1front`. The program it builds is `ja1-port`.
 | [`validate/`](validate/README.md) | the diff tests (original in Unicorn vs Python copy vs Rust port; `--fan` against the 1.15m exe, `--pfix` against the original with a port fix patched in) and the DOSBox-X scripts that make their memory dumps |
 | [`docs/`](docs) | [original bugs](docs/original_bugs.md), [keys](docs/keys.md), [player page](docs/PLAYER.md), [all mods in detail](docs/README-dev.md), [new traits](docs/mods/new_traits.md), [story bytes](docs/story_map.md), [fight event log](docs/events.md) |
 
-## Continue the work
+## Contributing
 
 Development happens in a private repository, and this repository gets the changes in batches. Issues and pull
 requests are welcome, but may get a slow answer. You can also fork the project and take it further.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It tells you how the port was written (keep the original's
-behaviour and bugs, cite addresses), how to set up the RE tools, and how the diff tests work.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It explains the rules of the port (keep the original's
+behavior and bugs, cite addresses), the setup of the reverse-engineering tools, and the diff tests.
 
 Numbers such as `#24` or "issue #2" in code comments point to the private development tracker. The facts they
 carry are in the comment or in `docs/`.
