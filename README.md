@@ -7,6 +7,10 @@ original's bugs included. It runs on Linux and Windows with SDL2.
 **You need your own copy of the game.** This repository holds no game files. The port reads the data from your
 GOG install (the CD image `JA1.gog` and `JA.EXE`).
 
+On this page: [How complete is it](#how-complete-is-it) · [Play](#play) · [Setup screen](#setup-screen) ·
+[Fixes](#fixes) · [Mods](#mods) · [The 1.13b patch is built in](#the-113b-patch-is-built-in) · [Build](#build) ·
+[Inside](#inside) · [Continue the work](#continue-the-work) · [Credits](#credits) · [Legal](#legal)
+
 <!-- SCREENSHOTS -->
 ![A sector fight with the new guns: a rifle kill in an interrupt, a sawed-off shot, an Uzi burst, a grenade that hits two enemies](docs/shots/game/fight.gif)
 
