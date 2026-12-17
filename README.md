@@ -21,7 +21,7 @@ On this page:
 | ![A town fight from a played campaign: two mercs at the doors of a wooden building](docs/shots/game/town_fight.png) | ![The island map of a campaign in progress: the east coast is taken, 55 guards hold it](docs/shots/game/island_map.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) |
 |:---:|:---:|:---:|
 | Town fight | Island map | A.I.M. grid |
-| ![Eight of the new guns: Snub .38, Single Shot, Lever Rifle, Hunting Rifle, Sawed-off, .45 SMG, 9mm Police SMG, Short M16](docs/shots/mods/new_guns.png) | ![Item stats card of the Uzi: damage, range, burst and AP](docs/shots/mods/guns_uzi_card.png) | ![Ivan's inventory with the Watersnake revolver in his hand](docs/shots/mods/guns_inventory.png) |
+| ![Eight of the new guns: Sharps, Winchester 66, Python, Thompson, MP5, FN FAL, Remington 700, Steyr AUG](docs/shots/mods/new_guns.png) | ![Item stats card of the Uzi: damage, range, burst and AP](docs/shots/mods/guns_uzi_card.png) | ![Ivan's inventory with the Python revolver in his hand](docs/shots/mods/guns_inventory.png) |
 | New guns (experimental) | Item stats | Inventory |
 | ![Hit chance: 99% under the aim box over an enemy, in an interrupt](docs/shots/mods/hit_chance_fight.png) | ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) |
 | Hit chance | New traits | Deadly Games mercs |
