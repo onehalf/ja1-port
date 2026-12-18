@@ -64,7 +64,10 @@ item_hand = 1.13b
 # Quiet pickup: No voice and no box at a pick-up. (off | on)
 quiet_pickup = off
 
-# ---- tab VIEW ----
+# Help card: Key H: keys, mouse and mods on one card. (off | on)
+help_card = on
+
+# ---- tab DISPLAY ----
 
 # UI revamp: Experimental. ON: in a big window the tactical screen shows a much bigger map; the strip and the merc faces stay at the edges. OFF: the 1.13b screen. (off | on)
 ui_revamp = off
@@ -126,11 +129,6 @@ log_window = off
 # Noises: Where a merc's 'hears a noise' line goes: the 1.13b box, a short line on the view for 3 s, or the event log only. (1.13b | view | log)
 noise_msgs = 1.13b
 
-# ---- tab INFO ----
-
-# Help card: Key H: keys, mouse and mods on one card. (off | on)
-help_card = on
-
 # A.I.M. grid: A.I.M. opens on a grid of all mercs (24 faces a page), with sort and filter. (off | on)
 aim_browser = off
 
@@ -184,19 +182,28 @@ rating = off
 # Cover: A crouched soldier on or next to brush or a tree on the sight line is seen 15% less far (40% with camo). (off | on)
 cover = off
 
+# Sweep: At the end of a day that won the sector, loose items that a merc saw and can walk to go to the team's shared items. (off | on)
+sweep = off
+
+# Quest items: The sweep also takes quest items. Each goes into a free hand or vest pocket of a merc in the sector, not to the shared items. (off | on)
+sweep_story = off
+
 # ---- tab CAMPAIGN ----
 
 # New Game+: A 4th, harder level GO AHEAD at a new game. (1.15m, DarzaR) (off | on)
 goahead = off
 
-# New traits: 21 mercs get a new trait. Old traits get new names. Rules: NEW_TRAITS.md. (off | on)
+# New traits: WIP. 21/60 mercs have a new trait. Old traits get new names. Rules: NEW_TRAITS.md. (off | on)
 merc_perks = off
 
-# Joke traits: Multicolor traits. Now: Reuban's Murderer gets its strong numbers, Needle gets Evil Eye, Smoke gets Prankster. Not for a fair game. (off | on)
+# Joke traits: WIP. 3/60 mercs. Multicolor: strong Murderer (Reuban), Evil Eye (Needle), Prankster (Smoke). Not for a fair game. (off | on)
 joke_traits = off
 
 # Traits: Show = always, Find = after the trait acts, Hide = never. (show | discover | off)
 perk_display = show
+
+# Guns & ammo: Experimental. New guns, bursts (key B), gun roles, attachments, ammo types and new pictures. The Uzi and the gun dealer Micky need Deadly Games. (off | on)
+guns = off
 
 # DG mercs: 9 Deadly Games mercs at A.I.M. Needs Deadly Games (the setup converts it). (off | on)
 dg_mercs = off

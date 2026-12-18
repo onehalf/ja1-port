@@ -126,7 +126,7 @@ impl Setup {
         if self.cheat_base.is_none() {
             let (iso, exe) = self.files.clone();
             let w = crate::world::World::new_game(&iso, &exe, 0, 0).ok()?;
-            let jagged = crate::iso::Iso::open(&iso).and_then(|mut d| d.read("DAT/JAGGED.DAT")).ok()?;
+            let jagged = crate::jagged_dat(&iso, &exe).ok()?;
             self.cheat_base = Some(std::rc::Rc::new((w, jagged)));
         }
         self.cheat_base.clone()

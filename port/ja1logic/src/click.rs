@@ -667,6 +667,10 @@ impl Ai {
         if c == 0 {
             return;
         }
+        // Mod gun_roles (Insert #16242 part 1): a revolver never jams.
+        if c > 0 && crate::guns::roles_on() && crate::guns::never_jams(self.hand_row(self.s)) {
+            return;
+        }
         // 2.
         if c > 0 {
             let v = self.s8(2) + self.random(0x32);
@@ -678,8 +682,10 @@ impl Ai {
         if c < 0 {
             let m = self.s8(0x190);
             let p = if m > 0 { m / 2 + 0x14 } else { 0x14 };
+            let log = |ok| crate::trace::roll(crate::trace::Roll::Unjam { by: slot as u8, gun: self.hand_row(self.s), cond: self.s8(2), ok });
             // Mod merc_perks, Boss's Fix the Unfixable Rank II (Insert #15515 part 4): the clear needs no roll.
             if crate::perks::boss_unjam(self.rd8(0x179), self.rd8(0x192)) || self.random(0x64) < p {
+                log(true);
                 self.wr8(1, (-c) as u8);
                 self.call(op::ITEM_PANEL, &[slot, 0, 1]);
                 self.call(op::CRY, &[self.rd8(0x179) as i32, -1, 1, 1, 1]);
@@ -687,6 +693,7 @@ impl Ai {
                 self.call(op::STAT_PRACTICE, &[slot, 7, 2, 0]);
                 return;
             }
+            log(false);
         }
         // 4.
         self.call(op::FOCUS, &[slot, 1]);
@@ -694,6 +701,7 @@ impl Ai {
         self.call(op::VOC, &[0x2B11, 0x32, 1]);
         // 5.
         if c > 0 {
+            crate::trace::roll(crate::trace::Roll::Jam { by: slot as u8, gun: self.hand_row(self.s), cond: self.s8(2) });
             self.wr8(1, (-c) as u8);
             self.call(op::ITEM_PANEL, &[slot, 0, 1]);
             self.u_forget_attack(true);

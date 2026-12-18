@@ -1,6 +1,28 @@
 //! ja1front: clean-room front-end, step 3a. Loads one tactical sector from the original files (CD image + JA.EXE)
 //! and draws its static scene as docs/spec/tactical_map.md says. Library part with a C interface; the `ja1front`
 //! binary (feature `gui`) shows it in an SDL2 window.
+
+// Insert #16326 part 3: the std print macros panic when the write fails (a terminal or a launcher that went away), so
+// this crate and the program (main.rs, setupwin.rs) use these under the same names: a failed write is ignored.
+#[macro_export]
+macro_rules! print {
+    ($($t:tt)*) => { $crate::crashlog::out_text(::std::format_args!($($t)*)) };
+}
+#[macro_export]
+macro_rules! println {
+    () => { $crate::crashlog::out_text(::std::format_args!("\n")) };
+    ($($t:tt)*) => { $crate::crashlog::out_text(::std::format_args!("{}\n", ::std::format_args!($($t)*))) };
+}
+#[macro_export]
+macro_rules! eprint {
+    ($($t:tt)*) => { $crate::crashlog::err_text(::std::format_args!($($t)*)) };
+}
+#[macro_export]
+macro_rules! eprintln {
+    () => { $crate::crashlog::err_text(::std::format_args!("\n")) };
+    ($($t:tt)*) => { $crate::crashlog::err_text(::std::format_args!("{}\n", ::std::format_args!($($t)*))) };
+}
+
 pub mod aim;
 pub mod datacache;
 pub mod tz;
@@ -56,12 +78,15 @@ pub mod switchbox;
 pub mod flc;
 pub mod focus;
 pub mod host;
+pub mod ammoart;
+pub mod gunart;
 pub mod invdraw;
 pub mod invscreen;
 pub mod island;
 pub mod mappanel;
 pub mod mapui;
 pub mod menu;
+pub mod mickyui;
 pub mod mouselimit;
 pub mod msgbox;
 pub mod office;
@@ -75,6 +100,7 @@ pub mod menubar;
 pub mod uirevamp;
 pub mod mapdesk;
 pub mod guardwin;
+pub mod gunsave;
 pub mod holdhint;
 pub mod glyphs;
 pub mod helpcard;
@@ -91,10 +117,13 @@ pub mod startup;
 pub mod render;
 pub mod saveslots;
 pub mod screen;
+pub mod shotpic;
 pub mod sighting;
 pub mod wipe;
 pub mod soldier;
 pub mod music;
+pub mod newpics;
+pub mod newtiles;
 pub mod sound;
 pub mod strips;
 pub mod viewmode;
@@ -105,7 +134,7 @@ pub mod travprompt;
 pub mod world;
 pub mod xpcount;
 
-use data::{load_palette, Common, ExeTables, Tileset};
+use data::{load_palette_in, Common, ExeTables, Tileset};
 use iso::Iso;
 use render::{Scene, SceneSoldiers, MAP, MAX_COLS};
 use soldier::{SoldierBank, SoldierEnv, REC};
@@ -143,13 +172,43 @@ fn lock() -> std::sync::MutexGuard<'static, Cache> {
     cache().lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The JA.EXE of the game folder that this program plays (`set_game_exe`, at the start by main); None = CD files only.
+fn game_exe() -> Option<String> {
+    GAME_EXE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+static GAME_EXE: Mutex<Option<String>> = Mutex::new(None);
+
+/// The game folder (the folder of `exe`) whose DAT\TERRAIN.DAT and DAT\JAGGED.DAT `common` reads before the CD, as
+/// OpenCDFile 0x38304 does: a `./t mapgen --game-folder` map plays in the port.
+pub fn set_game_exe(exe: &str) {
+    *GAME_EXE.lock().unwrap_or_else(|e| e.into_inner()) = Some(exe.to_string());
+}
+
+/// DAT\JAGGED.DAT of the game folder of `exe` (the CD file where the folder has none), as OpenCDFile 0x38304 reads it.
+pub fn jagged_dat(iso_path: &str, exe: &str) -> std::io::Result<Vec<u8>> {
+    crate::iso::game_file(Some(exe), &mut Iso::open(iso_path)?, "DAT\\JAGGED.DAT")
+}
+
+/// DAT\EXPLODE.DAT in the same order (LoadExplodeDat 0x33BD4 opens it with OpenCDFile 0x38304); None = not there.
+pub fn explode_dat(iso_path: &str, exe: &str) -> Option<Vec<u8>> {
+    crate::iso::game_file(Some(exe), &mut Iso::open(iso_path).ok()?, "DAT\\EXPLODE.DAT").ok()
+}
+
+/// TERRAIN.DAT + JAGGED.DAT data of the game folder of `set_game_exe` (CD files where the folder has none).
 pub fn common(iso_path: &str) -> Result<Arc<Common>, i32> {
-    if let Some(c) = lock().common.get(iso_path) {
+    common_in(iso_path, game_exe().as_deref())
+}
+
+/// `common` with the game folder of `exe` (None = CD files only), cached per CD image and folder.
+pub fn common_in(iso_path: &str, exe: Option<&str>) -> Result<Arc<Common>, i32> {
+    let key = format!("{}\u{0}{}", iso_path, exe.unwrap_or(""));
+    if let Some(c) = lock().common.get(&key) {
         return Ok(c.clone());
     }
     let mut iso = Iso::open(iso_path).map_err(|_| E_FILE)?;
-    let c = Arc::new(Common::load(&mut iso).map_err(|_| E_FILE)?);
-    lock().common.insert(iso_path.to_string(), c.clone());
+    let c = Arc::new(Common::load_in(&mut iso, exe).map_err(|_| E_FILE)?);
+    lock().common.insert(key, c.clone());
     Ok(c)
 }
 
@@ -171,7 +230,7 @@ fn world_files(iso_path: &str, exe_path: &str) -> Result<Arc<(Vec<u8>, Vec<u8>)>
         return Ok(f.clone());
     }
     let exe = crate::datacache::read(exe_path).map_err(|_| E_FILE)?;
-    let jagged = Iso::open(iso_path).and_then(|mut i| i.read("DAT/JAGGED.DAT")).map_err(|_| E_FILE)?;
+    let jagged = jagged_dat(iso_path, exe_path).map_err(|_| E_FILE)?;
     let f = Arc::new((exe, jagged));
     lock().world_files.insert(key, f.clone());
     Ok(f)
@@ -206,14 +265,17 @@ pub fn exe_tables(exe_path: &str) -> Result<Arc<ExeTables>, i32> {
     Ok(e)
 }
 
+/// The tile bank, palette and table 28 of `tileset`: the game folder's files first (`set_game_exe`, Insert #16013 part
+/// 5: a `./t mapgen --dg` folder), cached per CD image and folder.
 pub fn tileset_data(iso_path: &str, tileset: u8) -> Result<Arc<Tileset>, i32> {
-    let key = (iso_path.to_string(), tileset);
+    let exe = game_exe();
+    let key = (format!("{}\u{0}{}", iso_path, exe.as_deref().unwrap_or("")), tileset);
     if let Some(t) = lock().tilesets.get(&key) {
         return Ok(t.clone());
     }
     let c = common(iso_path)?;
     let mut iso = Iso::open(iso_path).map_err(|_| E_FILE)?;
-    let t = Arc::new(Tileset::load(&mut iso, &c, tileset).map_err(|_| E_FILE)?);
+    let t = Arc::new(Tileset::load_in(&mut iso, &c, tileset, exe.as_deref()).map_err(|_| E_FILE)?);
     lock().tilesets.insert(key, t.clone());
     Ok(t)
 }
@@ -230,11 +292,12 @@ pub fn palette(iso_path: &str, tileset: i32) -> Result<[u8; 768], i32> {
     if !(0..=9).contains(&tileset) {
         return Err(E_ARG);
     }
-    if let Some(t) = lock().tilesets.get(&(iso_path.to_string(), tileset as u8)) {
+    let exe = game_exe();
+    if let Some(t) = lock().tilesets.get(&(format!("{}\u{0}{}", iso_path, exe.as_deref().unwrap_or("")), tileset as u8)) {
         return Ok(t.palette);
     }
     let mut iso = Iso::open(iso_path).map_err(|_| E_FILE)?;
-    load_palette(&mut iso, tileset as u8).map_err(|_| E_FILE)
+    load_palette_in(&mut iso, tileset as u8, exe.as_deref()).map_err(|_| E_FILE)
 }
 
 /// The view with top-left tile (c0, r0): 16*cols x 14*rows palette indexes, row-major.
@@ -1366,7 +1429,7 @@ pub unsafe extern "C" fn ja1f_quick_fields(iso_path: *const c_char, exe_path: *c
     let (Some(iso), Some(exe), Some(day)) = (cstr(iso_path), cstr(exe_path), cstr(day_path)) else { return E_ARG };
     let (q, out) = (q as usize, out as usize);
     guard(move || {
-        let Ok(jagged) = Iso::open(iso).and_then(|mut i| i.read("DAT/JAGGED.DAT")) else { return E_FILE };
+        let Ok(jagged) = jagged_dat(iso, exe) else { return E_FILE };
         let Ok(mut w) = world::World::load(iso, exe, day) else { return E_FILE };
         let q = std::slice::from_raw_parts(q as *const u8, q_len);
         if quicksave::restore(&mut w, &jagged, q).is_err() {
@@ -2025,7 +2088,7 @@ pub unsafe extern "C" fn ja1f_quick_rewrite(iso_path: *const c_char, exe_path: *
     }
     let (q, out) = (q as usize, out as usize);
     guard(move || {
-        let jagged = match Iso::open(iso).and_then(|mut i| i.read("DAT/JAGGED.DAT")) {
+        let jagged = match jagged_dat(iso, exe) {
             Ok(j) => j,
             Err(_) => return E_FILE,
         };
@@ -2101,7 +2164,7 @@ pub unsafe extern "C" fn ja1f_tactical_frame(iso_path: *const c_char, exe_path: 
     let (q, fr, st, out, reload_msg) = (q as usize, fr as usize, st as usize, out as usize, reload_msg as usize);
     guard(move || {
         let fr = &*(fr as *const Ja1fFrame);
-        let jagged = match Iso::open(iso).and_then(|mut i| i.read("DAT/JAGGED.DAT")) {
+        let jagged = match jagged_dat(iso, exe) {
             Ok(j) => j,
             Err(_) => return E_FILE,
         };
@@ -2700,7 +2763,7 @@ pub unsafe extern "C" fn ja1f_screen_faces(iso: *const c_char, exe: *const c_cha
     let (Some(iso), Some(exe), Some(day)) = (cstr(iso), cstr(exe), cstr(day)) else { return E_ARG };
     let (q, out) = (q as usize, out as usize);
     guard(move || {
-        let jagged = match Iso::open(iso).and_then(|mut i| i.read("DAT/JAGGED.DAT")) {
+        let jagged = match jagged_dat(iso, exe) {
             Ok(j) => j,
             Err(_) => return E_FILE,
         };
@@ -3476,7 +3539,7 @@ pub unsafe extern "C" fn ja1f_item_info(iso: *const c_char, exe: *const c_char, 
         let mut table0 = c.remap[0];
         let mut p = panel::Painter { d: &d, buf: scr, table0: &mut table0, table29: panel::table29(&c) };
         let i = iteminfo::Info { profile: profile as u8, t: t as u8, count: count as i8, value: value as i16,
-                                 numbers: a == 1, opt_info: opts & 1 != 0, opt_sub: opts & 2 != 0, short: false, stats: None };
+                                 numbers: a == 1, opt_info: opts & 1 != 0, opt_sub: opts & 2 != 0, short: false, stats: None, entry: [0; 12] };
         iteminfo::draw(&mut p, &inv, i).result()
     })
 }
@@ -3963,9 +4026,12 @@ pub unsafe extern "C" fn ja1f_assign_items(iso: *const c_char, exe: *const c_cha
         };
         let Ok(exe_bytes) = crate::datacache::read(exe) else { return E_FILE };
         let tab = |off: usize, n: usize| exe_bytes.get(off..off + n).map(|b| b.to_vec());
-        let (Some(mut item_types), Some(weapons), Some(attach)) = (tab(900764, 1632), tab(900309, 1536), tab(899918, 328))
+        let (Some(mut item_types), Some(mut weapons), Some(attach)) = (tab(900764, 1632), tab(900309, 1536), tab(899918, 328))
         else { return E_FILE };
         invdraw::add_ball_row(&mut item_types); // Insert #14788: rules read row 136 with merc_perks on
+        if ja1logic::guns::roles_on() {
+            ja1logic::guns::apply_roles(&mut item_types, &mut weapons, ja1logic::guns::attach_on()); // Insert #16242 part 1
+        }
         let mut store = assign_items::ItemStore {
             view: s[0] as u8,
             records: (0..*nr as usize).map(|j| [recs[3 * j], recs[3 * j + 1], recs[3 * j + 2]]).collect(),
@@ -5074,7 +5140,7 @@ pub unsafe extern "C" fn ja1f_dg_trip(iso: *const c_char, exe: *const c_char, di
         if std::fs::write(&path, &s).is_err() {
             return E_ARG;
         }
-        crate::sidesave::after_write(&path, &s, &w.profiles);
+        crate::sidesave::after_write(&path, &s, &w.profiles, &w.stash_records);
         match crate::world::World::load(iso, exe, &path.to_string_lossy()) {
             Ok(w2) => {
                 o[900..].copy_from_slice(&recs(&w2));
@@ -5480,7 +5546,7 @@ pub unsafe extern "C" fn ja1f_overview(
             let (c, e, t) = (common(iso)?, exe_tables(exe)?, tileset_data(iso, tileset as u8)?);
             let (pd, fxs) = (panel::panel_data(iso, exe)?, fx_sheets(exe)?);
             let buf = std::slice::from_raw_parts_mut(bbp as *mut u8, n);
-            let w = overview::OverviewIn { tiles: &tiles, items: &items, soldiers: &soldiers, fx: &fx,
+            let w = overview::OverviewIn { sector: 0, tiles: &tiles, items: &items, soldiers: &soldiers, fx: &fx,
                 sees_slot: sees_slot as u8, filter: flags & 1 != 0, roofs: flags & 2 != 0, show_all: flags & 4 != 0 };
             overview::draw(buf, &t, &e, &c, &pd.sheet, &fxs, &w);
             if let Some(cur) = &cur {
@@ -8161,7 +8227,7 @@ pub unsafe extern "C" fn ja1f_item_voice_list(iso: *const std::os::raw::c_char, 
     let (iso, exe) = (std::ffi::CStr::from_ptr(iso).to_string_lossy(), std::ffi::CStr::from_ptr(exe).to_string_lossy());
     let Ok(inv) = invdraw::inv_data(&iso, &exe) else { return -1 };
     let i = iteminfo::Info { profile: profile as u8, t: t as u8, count: count as i8, value: value as i16, numbers: false,
-                             opt_info: false, opt_sub: false, short: false, stats: None };
+                             opt_info: false, opt_sub: false, short: false, stats: None, entry: [0; 12] };
     let mut snd = sound::Sound::with_files(&iso, &exe);
     let v = iteminfo::voice(&i, &inv.item_types, b != 0, &|arc, m| snd.inv_has(arc, m));
     let names = snd.item_voice(v.as_deref().unwrap_or(&[]));
@@ -8723,7 +8789,7 @@ pub unsafe extern "C" fn ja1f_tile_anim_start(counts: *mut i32, anim_tile: *mut 
 pub unsafe extern "C" fn ja1f_replay_tail(iso: *const c_char, exe: *const c_char, recs: *const u8, n: i32, tail: *mut u8,
                                           count: *mut i32, back: *mut u8) -> i32 {
     let (Some(iso), Some(exe)) = (cstr(iso), cstr(exe)) else { return E_ARG };
-    let Ok(jagged) = Iso::open(iso).and_then(|mut i| i.read("DAT/JAGGED.DAT")) else { return E_FILE };
+    let Ok(jagged) = jagged_dat(iso, exe) else { return E_FILE };
     let Ok(mut w) = world::World::new_game(iso, exe, 0, 0) else { return E_FILE };
     let k = 3 * n as usize;
     w.replay_log = std::slice::from_raw_parts(recs, k).chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
@@ -8887,6 +8953,74 @@ pub unsafe extern "C" fn ja1f_tactical_key(first: i32, second: i32, gates: *cons
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OpenCDFile 0x38304 order: a game folder TERRAIN.DAT (a `./t mapgen --game-folder` map) wins over the CD
+    /// file; without a folder file, or with no folder, the CD data stays.
+    #[test]
+    fn common_reads_the_game_folder_terrain_first() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let iso = root.join("rom/JA1.gog");
+        if !iso.exists() {
+            return;
+        }
+        let iso = iso.to_str().unwrap();
+        let cd = common_in(iso, None).unwrap();
+        let dir = std::env::temp_dir().join(format!("ja1_common_folder_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("DAT")).unwrap();
+        let exe = dir.join("JA.EXE");
+        std::fs::write(&exe, b"").unwrap();
+        let exe = exe.to_str().unwrap().to_string();
+        // No TERRAIN.DAT in the folder: the CD record.
+        let none = common_in(iso, Some(&exe)).unwrap();
+        assert_eq!(none.tile(39, 10, 20), cd.tile(39, 10, 20));
+        let mut terrain = cd.terrain.clone();
+        let k = 20 * 56 + 10;
+        let at = 38 * data::RECORD + (data::TILES - 1 - k) * 5;
+        terrain[at] ^= 0x55;
+        terrain[38 * data::RECORD + data::TILES * 5] ^= 1;
+        std::fs::write(dir.join("DAT/TERRAIN.DAT"), &terrain).unwrap();
+        // A second folder name: the cache key holds the folder.
+        let dir2 = dir.join("b");
+        std::fs::create_dir_all(dir2.join("DAT")).unwrap();
+        std::fs::write(dir2.join("JA.EXE"), b"").unwrap();
+        std::fs::write(dir2.join("DAT/TERRAIN.DAT"), &terrain).unwrap();
+        let exe2 = dir2.join("JA.EXE").to_str().unwrap().to_string();
+        let gen = common_in(iso, Some(&exe2)).unwrap();
+        assert_eq!(gen.tile(39, 10, 20)[0], cd.tile(39, 10, 20)[0] ^ 0x55);
+        assert_eq!(gen.tileset(39), cd.tileset(39) ^ 1);
+        assert_eq!(gen.tile(38, 10, 20), cd.tile(38, 10, 20));
+        assert_eq!(gen.tile(40, 10, 20), cd.tile(40, 10, 20));
+        assert_eq!(gen.remap, cd.remap);
+        assert_eq!(common_in(iso, None).unwrap().tile(39, 10, 20), cd.tile(39, 10, 20));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// OpenCDFile 0x38304 order for DAT\JAGGED.DAT too: the game folder file (any case) wins, else the CD file.
+    #[test]
+    fn jagged_dat_reads_the_game_folder_first() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let iso = root.join("rom/JA1.gog");
+        if !iso.exists() {
+            return;
+        }
+        let iso = iso.to_str().unwrap();
+        let cd = Iso::open(iso).unwrap().read("DAT/JAGGED.DAT").unwrap();
+        let dir = std::env::temp_dir().join(format!("ja1_jagged_folder_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("dat")).unwrap();
+        let exe = dir.join("JA.EXE");
+        std::fs::write(&exe, b"").unwrap();
+        let exe = exe.to_str().unwrap();
+        assert_eq!(jagged_dat(iso, exe).unwrap(), cd);
+        let mut own = cd.clone();
+        own[184] ^= 0x5A;
+        std::fs::write(dir.join("dat/jagged.dat"), &own).unwrap();
+        assert_eq!(jagged_dat(iso, exe).unwrap(), own);
+        // DAT\EXPLODE.DAT (Insert #16131 part 2): the same order.
+        assert_eq!(explode_dat(iso, exe), Iso::open(iso).unwrap().read("DAT/EXPLODE.DAT").ok());
+        std::fs::write(dir.join("dat/explode.dat"), b"own table").unwrap();
+        assert_eq!(explode_dat(iso, exe).unwrap(), b"own table");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// C callers read any value below 0 as an error and any other value as a result: every error code is negative
     /// and each one is different.

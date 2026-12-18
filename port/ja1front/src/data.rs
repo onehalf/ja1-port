@@ -28,8 +28,13 @@ pub struct Common {
 
 impl Common {
     pub fn load(iso: &mut Iso) -> io::Result<Common> {
-        let terrain = iso.read("DAT/TERRAIN.DAT")?;
-        let jag = iso.read("DAT/JAGGED.DAT")?;
+        Common::load_in(iso, None)
+    }
+
+    /// `load` with the files of the game folder of `exe` first (OpenCDFile 0x38304, `iso::game_file`).
+    pub fn load_in(iso: &mut Iso, exe: Option<&str>) -> io::Result<Common> {
+        let terrain = crate::iso::game_file(exe, iso, "DAT\\TERRAIN.DAT")?;
+        let jag = crate::iso::game_file(exe, iso, "DAT\\JAGGED.DAT")?;
         Common::from_files(terrain, &jag)
     }
 
@@ -104,6 +109,8 @@ pub struct ExeTables {
     pub cursor: Vec<u8>,
     /// tactical_map.md "Ground items": byte 4 of each of the 136 item type entries (the SINV.DAT sprite).
     pub item_sprite: Vec<u8>,
+    /// DAT\NEWPICS.DAT of the game folder (Insert #16151): extra pictures for single map tiles; empty without the file.
+    pub pics: crate::newpics::NewPics,
 }
 
 impl ExeTables {
@@ -116,6 +123,9 @@ impl ExeTables {
         }
         let mut gv_t1 = [0u8; 256];
         gv_t1.copy_from_slice(&exe[0xDABF0..0xDABF0 + 256]);
+        if let Some(n) = crate::newtiles::NewTiles::of(path)? {
+            n.ground_visible(&mut gv_t1);
+        }
         let mut gv_t3 = [0u8; 256];
         gv_t3.copy_from_slice(&exe[0xDACF0..0xDACF0 + 256]);
         let composite = (0..comp_n)
@@ -135,7 +145,7 @@ impl ExeTables {
         let it = crate::invdraw::ITEM_TYPES_AT;
         let mut item_sprite: Vec<u8> = (0..136).map(|t| exe.get(it + 12 * t + 4).copied().unwrap_or(0)).collect();
         item_sprite.extend(ja1logic::perks::BALLS); // Insert #14788 / #14893: the balls (mod items 136..138)
-        Ok(ExeTables { gv_t1, gv_t3, composite, shadow, cursor, item_sprite })
+        Ok(ExeTables { gv_t1, gv_t3, composite, shadow, cursor, item_sprite, pics: crate::newpics::NewPics::of(path)? })
     }
 }
 
@@ -195,12 +205,14 @@ pub struct Tileset {
     pub decode_errors: usize,
 }
 
-/// LoadTilePalette 0x2A990: MISC\TILE<n>.PAL (768 6-bit bytes), here scaled to 8 bits.
-pub fn load_palette(iso: &mut Iso, tileset: u8) -> io::Result<[u8; 768]> {
-    palette_from(&iso.read(&format!("MISC/TILE{}.PAL", tileset))?, tileset)
+/// LoadTilePalette 0x2A990: MISC\TILE<n>.PAL (768 6-bit bytes), here scaled to 8 bits. The file of the game folder of
+/// `exe` comes first: LoadTilePalette opens it with OpenCDFile 0x38304 (Insert #16013 part 5: a `./t mapgen --dg`
+/// folder). None = the CD file only.
+pub fn load_palette_in(iso: &mut Iso, tileset: u8, exe: Option<&str>) -> io::Result<[u8; 768]> {
+    palette_from(&crate::iso::game_file(exe, iso, &format!("MISC\\TILE{}.PAL", tileset))?, tileset)
 }
 
-/// `load_palette` on the bytes of the file.
+/// `load_palette_in` on the bytes of the file.
 fn palette_from(pal: &[u8], tileset: u8) -> io::Result<[u8; 768]> {
     if pal.len() < 768 {
         return Err(bad(format!("TILE{}.PAL is {} bytes", tileset, pal.len())));
@@ -228,7 +240,15 @@ fn bank_from(file: &[u8], tileset: u8) -> io::Result<(Vec<u8>, Vec<usize>)> {
 
 impl Tileset {
     pub fn load(iso: &mut Iso, common: &Common, tileset: u8) -> io::Result<Tileset> {
-        let file = iso.read(&crate::offsetbank::tiles_name(tileset))?;
+        Tileset::load_in(iso, common, tileset, None)
+    }
+
+    /// `load` with the files of the game folder of `exe` first (Insert #16013 part 5): OpenTilesDat 0x36EA0 takes
+    /// DAT\tiles<n>.dat from the game folder when FileExists_ finds it, LoadTilePalette 0x2A990 and
+    /// LoadTerrainTileset (MISC\tileset<n>.lst) open theirs with OpenCDFile 0x38304. A folder without them reads
+    /// the CD bytes. DAT\SINV.DAT stays a CD read (inventory item sprites, not a tile file).
+    pub fn load_in(iso: &mut Iso, common: &Common, tileset: u8, exe: Option<&str>) -> io::Result<Tileset> {
+        let file = crate::iso::game_file(exe, iso, &crate::offsetbank::tiles_name(tileset))?;
         let (bank, offsets) = bank_from(&file, tileset)?;
         let mut sprites = Vec::with_capacity(COMPILED);
         let mut decode_errors = 0;
@@ -242,10 +262,15 @@ impl Tileset {
                 }
             }
         }
-        let palette = load_palette(iso, tileset)?;
-        let lst = iso.read(&format!("MISC/TILESET{}.LST", tileset))?;
+        let palette = load_palette_in(iso, tileset, exe)?;
+        let lst = crate::iso::game_file(exe, iso, &format!("MISC\\TILESET{}.LST", tileset))?;
         let table28 = table28_from_lst(&common.remap[28], &lst, tileset);
-        let items = iso.read("DAT/SINV.DAT").map(|b| sinv(&b)).unwrap_or_default();
+        let mut items = iso.read("DAT/SINV.DAT").map(|b| sinv(&b)).unwrap_or_default();
+        // #123 mods burst and more_guns (Insert #16345 part 5): sprite 139 + k = the ground sprite of row k of guns::GUNS
+        if items.len() == ja1logic::guns::UZI_TYPE as usize {
+            let uzi = exe.and_then(|e| crate::invdraw::gun_member(std::path::Path::new(e).parent()?, "UZI.SPR")).and_then(|c| decode(&c).ok());
+            items.extend(crate::gunart::ground_sprites(uzi));
+        }
         Ok(Tileset { sprites, items, bank, offsets, palette, table0: common.remap[0], table28, decode_errors })
     }
 }
@@ -381,6 +406,7 @@ pub fn exe_text(exe: &str, off: usize) -> &'static str {
 
 #[cfg(test)]
 mod ball_tests {
+    use super::{Common, Iso, Tileset, COMPILED};
     /// Insert #14788: the baseball's ground sprite is sprite 136 (BALL_PIC) of the SINV bank (118 CD sprites + empty
     /// places), 5 pixels at the rock sprite 117 rows/columns; the item table's sprite list has item 136 -> 136.
     #[test]
@@ -397,5 +423,51 @@ mod ball_tests {
         let mut full = v.clone();
         super::add_ball_sprite(&mut full);
         assert_eq!(full.len(), 139, "a second call adds nothing");
+    }
+    /// Insert #16013 part 5, OpenTilesDat 0x36EA0 / LoadTilePalette 0x2A990 / LoadTerrainTileset order: the game
+    /// folder's DAT\TILES0.DAT, MISC\TILE0.PAL and MISC\TILESET0.LST win over the CD (a bank whose entry 329 = t1
+    /// 0xAC points at the code of the retail crate 311 = t1 0x9A draws the crate there, every other entry equal; a
+    /// palette with byte 0 changed; an LST of 255s keeps table 28 = the JAGGED.DAT table); a folder without them
+    /// and no folder read the CD bytes.
+    #[test]
+    fn tileset_file_order() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let iso_path = root.join("rom/JA1.gog");
+        if !iso_path.exists() {
+            return;
+        }
+        let mut iso = Iso::open(iso_path.to_str().unwrap()).unwrap();
+        let common = Common::load(&mut iso).unwrap();
+        let cd = Tileset::load(&mut iso, &common, 0).unwrap();
+        let dir = std::env::temp_dir().join(format!("ja1front_tilefolder_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("DAT")).unwrap();
+        std::fs::create_dir_all(dir.join("MISC")).unwrap();
+        let exe = dir.join("JA.EXE");
+        let exe = exe.to_str().unwrap();
+        crate::datacache::recheck();
+        let empty = Tileset::load_in(&mut iso, &common, 0, Some(exe)).unwrap();
+        let mut bank = iso.read("DAT\\TILES0.DAT").unwrap();
+        let (to, from) = (4 + 4 * 329, 4 + 4 * 311);
+        let o: [u8; 4] = bank[from..from + 4].try_into().unwrap();
+        bank[to..to + 4].copy_from_slice(&o);
+        std::fs::write(dir.join("DAT").join("tiles0.dat"), &bank).unwrap();
+        let mut pal = iso.read("MISC\\TILE0.PAL").unwrap();
+        pal[0] ^= 0x20;
+        std::fs::write(dir.join("MISC").join("TILE0.PAL"), &pal).unwrap();
+        std::fs::write(dir.join("MISC").join("TILESET0.LST"), vec![255u8; 256]).unwrap();
+        crate::datacache::recheck();
+        let local = Tileset::load_in(&mut iso, &common, 0, Some(exe)).unwrap();
+        let none = Tileset::load_in(&mut iso, &common, 0, None).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        for t in [&empty, &none] {
+            assert!(t.sprites == cd.sprites && t.palette == cd.palette && t.table28 == cd.table28);
+        }
+        assert!(cd.sprites[329] != cd.sprites[311], "the test needs two different sprites");
+        assert!(local.sprites[329] == cd.sprites[311]);
+        assert_eq!((0..COMPILED).filter(|&i| local.sprites[i] != cd.sprites[i]).count(), 1);
+        assert!(local.palette[0] != cd.palette[0] && local.palette[1..] == cd.palette[1..]);
+        assert!(local.table28 == common.remap[28]);
+        assert!(cd.table28 != common.remap[28], "the CD LST changes table 28");
     }
 }

@@ -36,6 +36,15 @@ def bank(data):
     return [data[base + a:base + b] for a, b in zip(offs, ends)]
 
 
+def pack(entries):
+    """The inverse of bank(): entry blobs -> bank file bytes (u32 count, offsets from the end of the table, data).
+    Shared by dgtiles.merged_bank and spritec.folder_bank."""
+    offs, o = [], 0
+    for b in entries:
+        offs.append(o); o += len(b)
+    return struct.pack(f"<I{len(entries)}I", len(entries), *offs) + b"".join(entries)
+
+
 def palette(spec):
     """6-bit VGA palette file -> 768 bytes 8-bit"""
     raw = read_file(f"cd:MISC/TILE{int(spec)}.PAL" if str(spec).isdigit() else spec)[:768]

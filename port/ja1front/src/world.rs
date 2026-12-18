@@ -1,7 +1,6 @@
 //! The library's world (docs/spec/port_api.md "World") built from the player's own files, as
 //! docs/spec/world_load.md sections 1-3 say, and the world image of section 6 (the diff test interface).
 //! Every buffer is owned here at its full size; a later play path points a `Ja1World` at these buffers.
-use crate::iso::Iso;
 use std::io;
 
 fn bad(msg: String) -> io::Error {
@@ -625,10 +624,15 @@ pub struct World {
     /// three for good; the quick card shows the stat in red with its cause row. Set at each world load and after the
     /// morning; QUICK.SAV carries it in the side file QUICK.STS (dayloop.rs).
     pub day_stats: [[u8; 12]; 8],
+    /// Insert #16326 part 5 (port only, not in any save): the trait states, the DAY LOG and the campaign seed of this copy of
+    /// the world. Set by a load, a new game and the copies of the day loop; None = not known.
+    pub side: Option<std::sync::Arc<crate::sidesave::State>>,
     /// The "sees enemies" line of host op 197 (panel.md "Tactical messages"); drawn while sees_slot < 0x40.
     pub sees_text: Vec<u8>,
     /// tactical_map.md "Animated tiles": the frame of each tile animation 0..9 (None = count 0), set by play.
     pub tile_frames: [Option<u8>; 10],
+    /// tactical_map.md "Props": the draw clock (port only, in no save).
+    pub props: crate::newpics::PropClock,
     /// Quick save block 78, tile animations 0x229E24 as the file holds them (`AnimTimers::to_block`, `from_block`).
     pub tile_anim_block: [u8; 110],
 }
@@ -874,10 +878,15 @@ impl World {
             loss_stat: [0; 16],
             sees_text: Vec::new(),
             tile_frames: [None; 10],
+            props: Default::default(),
             tile_anim_block: [0; 110],
             day_stats: [[0; 12]; 8],
+            side: None,
         };
         crate::invdraw::add_ball_row(&mut w.item_types); // Insert #14788: row 136 = the baseball (mod)
+        if ja1logic::guns::roles_on() {
+            ja1logic::guns::apply_roles(&mut w.item_types, &mut w.weapons, ja1logic::guns::attach_on()); // Insert #16242 part 1
+        }
         w.load_save(jagged, save)?;
         w.day_stats = day_stats_of(&w.soldiers);
         // Insert #15143 part 2c: a day save holds the start of a day.
@@ -1141,17 +1150,22 @@ impl World {
         o
     }
 
-    /// Loads JA.EXE from `exe_path`, DAT/JAGGED.DAT from the CD image and the day save from `save_path`.
+    /// Loads JA.EXE from `exe_path`, DAT/JAGGED.DAT from the game folder or the CD image and the day save from `save_path`.
     pub fn load(iso_path: &str, exe_path: &str, save_path: &str) -> io::Result<World> {
         let exe = crate::datacache::read(exe_path)?;
-        let jagged = Iso::open(iso_path)?.read("DAT/JAGGED.DAT")?;
-        let save = std::fs::read(save_path)?;
+        let jagged = crate::jagged_dat(iso_path, exe_path)?;
+        // Insert #16326 part 8: the save and its side files in any case of the name (a copy from DOS or Windows)
+        let save = std::fs::read(crate::iso::any_case(std::path::Path::new(save_path)))?;
         let mut w = World::from_parts(exe_path, &exe, &jagged, &save)?;
         // #43 mod `dg_mercs`: the records 67..76 from the save's side file (dgsave.rs).
         crate::sidesave::after_load(std::path::Path::new(save_path), &save, &w.soldiers, &mut w.profiles)
             .map_err(io::Error::other)?;
+        crate::gunsave::stash_load(std::path::Path::new(save_path), &save, &mut w.stash_records);
         // Insert #14895: an old save may hold Wink's baseball in the eyes place; move it to a hand or vest pocket.
         ja1logic::perks::ball_place_fix(&mut w.soldiers);
+        crate::gunsave::retire_snubs(&mut w.soldiers, &mut w.ground_items, &mut w.tmp_files);
+        ja1logic::guns::volleys_clear(); // Insert #16326 part 5: no pellet of the game before
+        w.side = Some(std::sync::Arc::new(crate::sidesave::State::now()));
         Ok(w)
     }
 
@@ -1171,7 +1185,16 @@ impl World {
         // the converted folder (tools/dgconvert.py). Without it they read 0 (the original's read past the table in
         // this port), and such a merc runs off with his pay every morning.
         w.dg_greed(dir);
+        w.new_tiles(exe_path)?;
         Ok(w)
+    }
+
+    /// Insert #16131 (from_parts and new_game): the sight and block bytes of the folder's new map tiles.
+    fn new_tiles(&mut self, exe_path: &str) -> io::Result<()> {
+        if let Some(n) = crate::newtiles::NewTiles::of(exe_path)? {
+            n.world_tables(&mut self.window, &mut self.obj_block);
+        }
+        Ok(())
     }
 
     /// #43 mod `dg_mercs` (from_parts and new_game): greed[67..77] = DAT/DGGREED.DAT of the game folder `dir`.
@@ -1282,16 +1305,18 @@ impl World {
         // #76 perk_display discover: a new game starts with no trait seen. (A load keeps them: what the player saw
         // stays seen, and the save's side file perksave.rs brings them back after a program start.)
         ja1logic::perks::found_clear();
+        crate::gunsave::new_game(); // Insert #16297 part 3: the seed of the new guns on the maps
         crate::daylog::clear(); // #103 map desk rule 10: a new game starts with an empty DAY LOG
         ja1logic::perks::dug_set(&[]); // Insert #14879: Dug In starts as "stepped"
         ja1logic::perks::murder_set(&[]); // Insert #15349: no kill, no pick
         ja1logic::perks::lazarus_set(&[]); // Insert #15515: no save used, no dying merc
         ja1logic::perks::prank_set(&[]); // Insert #15515 part 5: no Prankster mark
         ja1logic::perks::in_out_set(&[]); // Insert #15515 part 6: no In and Out buff, no door used
+        ja1logic::guns::volleys_clear(); // Insert #16242 part 2: no pellet in flight
         ja1logic::perks::follow_clear(); // Insert #15515 part 8: no Follow My Lead mark
         ja1logic::perks::mentor_clear(); // Insert #15515 part 3: no carried Mentor half point
         let exe = crate::datacache::read(exe_path)?;
-        let jagged = Iso::open(iso_path)?.read("DAT/JAGGED.DAT")?;
+        let jagged = crate::jagged_dat(iso_path, exe_path)?;
         let edt = Self::newprof(exe_path).unwrap_or_default();
         let mut save = Self::new_game_save(&exe, &jagged, &edt, d, q);
         if let Some(old) = old {
@@ -1317,12 +1342,14 @@ impl World {
         }
         w.edt_records(&edt);
         w.dg_greed(std::path::Path::new(exe_path).parent().unwrap_or(std::path::Path::new(".")));
+        w.new_tiles(exe_path)?;
         crate::mapui::new_game_finish(&mut w);
         // world_load.md section 11: InitSound 0x5CED4 runs once per program, so its driver bytes stay for each later
         // new game (a SOUND.CFG with no driver keeps the sound and music switches off).
         if let Some(old) = old {
             w.sound_setup = old.sound_setup;
         }
+        w.side = Some(std::sync::Arc::new(crate::sidesave::State::now()));
         Ok(w)
     }
 
@@ -1668,10 +1695,26 @@ pub fn read_stash(tail: &[u8], counts: &mut [u8], records: &mut Vec<[u8; 3]>) ->
 pub fn write_stash(counts: &[u8], records: &[[u8; 3]]) -> Vec<u8> {
     let mut o = Vec::with_capacity(136 + 3 * records.len());
     o.extend_from_slice(&counts[..136.min(counts.len())]);
-    for r in records {
-        o.extend_from_slice(r);
+    for (r, _) in saved_stash(records) {
+        o.extend_from_slice(&r);
     }
     o
+}
+
+/// The store's records as a save holds them, each with its byte +8: a gun of ours (guns.rs `store_type`, Insert #16297
+/// part 5) is the record of its base gun, in the order that `read_stash` gives. With no such gun: `records` as they are.
+pub fn saved_stash(records: &[[u8; 3]]) -> Vec<([u8; 3], u8)> {
+    let mut v: Vec<_> = records
+        .iter()
+        .map(|&[t, q, c]| {
+            let (base, mark) = ja1logic::guns::from_store(t);
+            ([base, q, c], mark)
+        })
+        .collect();
+    if v.iter().any(|x| x.1 != 0) {
+        v.sort_by_key(|&([t, _, c], _)| (t, std::cmp::Reverse(c as i8)));
+    }
+    v
 }
 
 /// ClearItemStash? 0x515DC (NewGameInit, LoadGame, QuickRestore): for each of the 136 item types, take a record
@@ -1723,6 +1766,7 @@ pub(crate) mod tests {
 
     #[test]
     fn image_layout_and_size() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner()); // the weapon mods stay off here
         let (exe, jag, save) = files(&[]);
         let w = World::from_files(&exe, &jag, &save).unwrap();
         let img = w.image();

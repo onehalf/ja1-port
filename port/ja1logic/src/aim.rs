@@ -66,7 +66,7 @@ impl Ai {
     }
     // SPEC GAP: off the map (e.g. the tile of a missed shot after Throw scatter, read by Attack go) the original
     // reads past the tile map; the port reads byte 5 as 0 there (occupant 0), as the other tile reads do.
-    fn a_occupant(&self, t: i32) -> u8 {
+    pub(super) fn a_occupant(&self, t: i32) -> u8 {
         let o = self.tb(t, 5) & 0x7F;
         if o >= 0x30 { NO_SLOT } else { o }
     }
@@ -138,7 +138,7 @@ impl Ai {
         self.wr16(0x10A, word);
         // 3.
         let mut code = 0;
-        let si = it as i8 as i32;
+        let si = crate::guns::pose(it, self.rd8(8)) as i8 as i32;
         if it != 0 && si <= 0x10 {
             if si >= 0xF {
                 if !(0x22..=0x24).contains(&a) {
@@ -201,6 +201,7 @@ impl Ai {
         }
         // 5.
         let it = self.hand_item(); // Body Slam Part A (Insert #14664): the fist stabs as the Knife
+        let it = crate::guns::pose(it, self.rd8(8));
         let code = if it <= 7 {
             let near = self.call(op::TILE_DIST, &[t, g(0x114)]) as i32;
             if near < 2 && (occ >= 0x30 || self.a_anim_of(occ as usize) < 4) {
@@ -243,7 +244,16 @@ impl Ai {
         let c = self.call(op::SHOT_AP, &[slot, tile]) as u8 as i32;
         let class = self.a_weapon(it as u8, 0);
         let snd = get16(unsafe { (*self.w).attack_sound }, ATTACK_SOUND_LEN, 2 * class as i64) as i16 as i32;
-        let amount = (c + self.s8(0x1FD)) as i8 as i32;
+        // Mod burst (Insert #16242 part 4): a burst has no aim clicks (Shot AP holds its extra AP).
+        // Slice 3: an enemy's burst takes the place of the AI's aim clicks.
+        let foe = self.enemy_burst(tile, c);
+        if foe {
+            crate::guns::burst_done_set(self.s);
+        }
+        let burst = foe || self.burst_mode();
+        let aim = if burst { 0 } else { self.s8(0x1FD) };
+        let amount = (c + aim + if foe { self.burst_ap() } else { 0 }) as i8 as i32;
+        let ap_before = self.s8(0x1A5); // (fight log only, Insert #16426 part 2)
         self.call(op::SPEND_AP, &[slot, amount, snd]);
         // 4.
         let occ = self.a_occupant(tile);
@@ -290,14 +300,62 @@ impl Ai {
             self.wr16(0xE2, e2);
         }
         // 5.
-        let ch = self.call(op::CHANCE_TO_HIT, &[slot, tile, self.rd8(0x1FD) as i32]) as i8 as i32;
+        let ch = self.call(op::CHANCE_TO_HIT, &[slot, tile, aim as u8 as i32]) as i8 as i32;
         // Mod merc_perks (Insert #15515 part 8): a merc's shot marks its target for Beth's Follow My Lead (after this
         // shot's chance).
         if occ < NO_SLOT && (slot as usize) < 8 {
             crate::perks::follow_mark(slot as usize, self.rd8(0x179), occ as usize);
         }
+        // Mod gun_roles (Insert #16242 part 2): a shotgun fires pellets, each with its own roll.
+        let pellets = crate::guns::pellets(self.hand_row(self.s)).filter(|_| crate::guns::roles_on());
+        // The fight log's record of this attack (Insert #16426 part 2): reads only, no op call, no random draw.
+        let fired = |mode: u8, n: usize, chance: i32| {
+            if crate::trace::rolls_on() {
+                let from = g(0x114);
+                crate::trace::roll(crate::trace::Roll::Fire {
+                    by: slot as u8,
+                    gun: self.hand_row(self.s),
+                    round: crate::ammo::in_gun(self.rd8(0), self.rd8(9)),
+                    mode,
+                    n: n as u8,
+                    aim,
+                    chance,
+                    from,
+                    at: tile,
+                    target: if occ < NO_SLOT { occ } else { 0xFF },
+                    dist: crate::ai::tile_distance(tile, from),
+                    ap: ap_before,
+                    cost: amount,
+                    rounds: self.s8(1),
+                    cond: self.s8(2),
+                });
+            }
+        };
+        if burst {
+            let chances = self.burst_chances(tile, ch);
+            fired(1, chances.len(), chances[0]);
+            self.fire_pellets(tile, &chances, self.hand_gun(self.s).and_then(|g| g.burst.as_ref()).map_or(0, |b| b.spread), true);
+        } else if let Some((count, spread)) = pellets {
+            fired(2, count as usize, ch);
+            self.fire_pellets(tile, &vec![ch; count as usize], spread, false);
+        } else {
+            fired(0, 1, ch);
+            self.fire_bullet(tile, ch);
+        }
+        // 8.
+        self.wr16(0xD0, tile as u16);
+        // Extra X10 fixed_perks (Insert #14271 todo 1): a relentless merc locks on the soldier he aims at.
+        if crate::perks::lock_rule_mod() && self.s < 8 && self.rd8(0x19C) == 3 {
+            let o = (self.tb(tile, 5) & 0x7F) as usize;
+            crate::ai::perk_target_set(self.s as usize, (o < 0x30).then_some(o));
+        }
+    }
+
+    /// Fire gun steps 5 (the roll) to 7 of one bullet.
+    fn fire_bullet(&self, tile: i32, ch: i32) {
+        let g = |o: usize| s16(self.rd16(o) as i32);
         let r = (self.random(100) + 1) as i8 as i32;
-        crate::trace::roll(crate::trace::Roll::Hit { by: slot as u8, chance: ch, roll: r });
+        crate::trace::roll(crate::trace::Roll::Hit { by: self.slot() as u8, chance: ch, roll: r });
         if r <= ch {
             // 6.
             self.wr8(0x1BC, 1);
@@ -318,13 +376,6 @@ impl Ai {
             if g(0xE2) < 0 {
                 self.wr16(0xE2, 0);
             }
-        }
-        // 8.
-        self.wr16(0xD0, tile as u16);
-        // Extra X10 fixed_perks (Insert #14271 todo 1): a relentless merc locks on the soldier he aims at.
-        if crate::perks::lock_rule_mod() && self.s < 8 && self.rd8(0x19C) == 3 {
-            let o = (self.tb(tile, 5) & 0x7F) as usize;
-            crate::ai::perk_target_set(self.s as usize, (o < 0x30).then_some(o));
         }
     }
 
@@ -438,10 +489,12 @@ impl Ai {
         // 9., 10.
         c = self.chance_cuts(me, c).1;
         // 11.
-        let range = get8(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), 12 * u(me, 0) as i64 + 11) as i32;
+        let range = self.gun_range(me);
         if d > range * 15 {
             c = self.cdiv(c, 2);
         }
+        // Mod more_guns (Insert #16297): the aim bonus of the gun.
+        c += self.hand_gun(me).map_or(0, |g| g.aim);
         // Mod merc_perks (Insert #14316 slice 6): Biff's Pacifist aims better (+ 10; Insert #14891: + 15 / + 20 at
         // Rank II / III).
         if crate::perks::pacifist(me, self.rd8_of(me, 0x179)) {
@@ -450,7 +503,7 @@ impl Ai {
         }
         // Mod merc_perks (Insert #14316 slice 7): Tex's first pistol shot of a draw (+ 15; Insert #14891: + 20 / + 25
         // at Rank II / III).
-        if crate::perks::quick_draw(me, self.rd8_of(me, 0x179), self.rd8_of(me, 0), g(0xD0), tile) {
+        if crate::perks::quick_draw(me, self.rd8_of(me, 0x179), crate::guns::shown(self.rd8_of(me, 0), self.rd8_of(me, 8)), g(0xD0), tile) {
             c += crate::perks::draw_hit(crate::perks::rank_of(self.rd8_of(me, 0x179), self.rd8_of(me, 0x192)));
         }
         // Mod merc_perks (#76 Insert #14891): Turtle's Dug In shot gets + 10 at Rank II and III.
@@ -621,6 +674,17 @@ impl Ai {
             // d.
             let skip = if target as u16 == ttile { 0 } else { out_skip };
             return (0, skip, chance);
+        }
+        // Insert #16204: the arm of a closed checkpoint gate (gates.rs) has a height test of its own.
+        if let Some(stop) = super::gates::stops(self.w, t, x, y, h, flown) {
+            return (stop as i32, out_skip, chance);
+        }
+        // Insert #16389: a red drum (barrels.rs). A thrown item in flight keeps the test of the brown drum (a line of fire
+        // enters with chance 100).
+        if chance != 0 || self.rd8(0x1C9) == 0 {
+            if let Some(stop) = super::barrels::stops(self.w, t, x, y, h) {
+                return (stop as i32, out_skip, chance);
+            }
         }
         // 5.
         if ob < h {
@@ -851,7 +915,7 @@ impl Ai {
     /// The fatigue that the shot costs before its roll (issue #74 "Energy fix"): the Aim posture turn (step 5: 1 AP,
     /// tire 0xA when the soldier turns while already in an aim posture) and Fire gun step 3 (tire = the attack
     /// table word of the weapon class), on this record.
-    fn preview_shot_tire(&self, tile: i32) {
+    pub(super) fn preview_shot_tire(&self, tile: i32) {
         let a = self.a_anim_of(self.s) as i16 as i32;
         let posture_ok =
             self.anim_col(a as u16, 1) != 0 && (0..256).contains(&a) && !water_tile(self.rd8(0x1B2), self.rd8(0x1B4));
@@ -859,7 +923,7 @@ impl Ai {
             // (Body Slam Part A: It's fist = the Knife with count 1, as in Fire gun.)
             let (hand, count) = (self.hand_item(), self.hand_count());
             let it = if count != 0 { hand } else { 0 };
-            let si = it as i8 as i32;
+            let si = crate::guns::pose(it, self.rd8(8)) as i8 as i32;
             let code = if it != 0 && si <= 0x10 {
                 if si >= 0xF {
                     !(0x22..=0x24).contains(&a)

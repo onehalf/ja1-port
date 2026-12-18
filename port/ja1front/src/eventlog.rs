@@ -288,6 +288,31 @@ fn roll_line(t: &str) -> Option<String> {
     }
 }
 
+/// The log word of a thrown item type (item_types kind 0x95; 136 = the baseball of merc_perks).
+fn thrown_name(item: i32) -> String {
+    match item {
+        20 => "SMOKE BOMB".into(),
+        22 => "TEAR GAS".into(),
+        24 => "STUN GRENADE".into(),
+        26 => "MUSTARD GAS".into(),
+        28 => "GRENADE".into(),
+        29 => "MOLOTOV".into(),
+        93 => "ROCK".into(),
+        136 => "BASEBALL".into(),
+        _ => format!("ITEM {}", item),
+    }
+}
+
+/// The log word of a blast kind (aim.rs blast_kind: 4, 5 tear gas, 6, 7 stun, 8, 9 mustard gas).
+fn blast_name(kind: &str) -> &'static str {
+    match kind {
+        "4" | "5" => "TEAR GAS",
+        "6" | "7" => "STUN BLAST",
+        "8" | "9" => "MUSTARD GAS",
+        _ => "EXPLOSION",
+    }
+}
+
 /// The kind and the shown lines of ring line `line` (an empty list: the line has no log words).
 pub fn render(line: &str, words: &dyn Words) -> Vec<(Kind, Shown)> {
     // Slice 2 MESSAGES: a message box text, as the box shows it (font 0 has capitals only).
@@ -355,7 +380,12 @@ pub fn render(line: &str, words: &dyn Words) -> Vec<(Kind, Shown)> {
         "shot" => {
             // ev shot A -> B hit N hp x->y ap a->b | ev shot A -> B miss ap .. | ev shot A -> tile T miss ap ..
             let Some(a) = name(2) else { return out };
-            let mut r = vec![(format!("{} SHOOTS", a), WORD)];
+            let verb = match (w.last() == Some(&"throw"), name(5).is_some()) {
+                (false, _) => "SHOOTS",
+                (true, true) => "THROWS AT",
+                (true, false) => "THROWS",
+            };
+            let mut r = vec![(format!("{} {}", a, verb), WORD)];
             match (name(5), w.iter().position(|s| *s == "hit")) {
                 (Some(b), Some(i)) => {
                     r[0].0 += &format!(" {}: ", b);
@@ -417,6 +447,46 @@ pub fn render(line: &str, words: &dyn Words) -> Vec<(Kind, Shown)> {
                 out.push((Kind::Items, runs(vec![tag(&w[1].to_uppercase()), (format!("{} ITEM {}", a, it), GREY)])));
             }
         }
+        "throw" | "dud" => {
+            // ev throw A item I tile T | ev dud A item I tile T (it did not go off)
+            if let (Some(a), Some(i)) = (name(2), w.get(5).and_then(|i| i.parse::<i32>().ok())) {
+                let r = if w[1] == "throw" {
+                    vec![(format!("{} THROWS: ", a), WORD), (thrown_name(i), YEL)]
+                } else {
+                    vec![(format!("{}: ", thrown_name(i)), WORD), ("DUD".into(), GREY)]
+                };
+                out.push((Kind::Fight, runs(r)));
+            }
+        }
+        "blast" => {
+            // ev blast tile T kind K [by A]
+            let Some(k) = w.get(5) else { return out };
+            let mut r = vec![(blast_name(k).to_string(), YEL)];
+            if let Some(a) = (w.get(6) == Some(&"by")).then(|| name(7)).flatten() {
+                r.push((format!(", BY {}", a), WORD));
+            }
+            out.push((Kind::Fight, runs(r)));
+        }
+        "blasted" => {
+            // ev blasted B kind K dmg D stun S [item I cond X->Y]
+            if let (Some(b), Some(k)) = (name(2), w.get(5)) {
+                out.push((Kind::Fight, runs(vec![(format!("{} HITS ", blast_name(k)), WORD), (b.clone(), YEL)])));
+                if let Some((x, y)) = w.get(13).and_then(|v| arrow(v)).filter(|(x, y)| x != y) {
+                    out.push((Kind::Items, runs(vec![tag("WEAR"), (format!("{} {} TO {}", b, x, y), GREY)])));
+                }
+            }
+        }
+        "jam" => {
+            if let Some(a) = name(2) {
+                out.push((Kind::Fight, runs(vec![(format!("{}: ", a), WORD), ("GUN JAMMED".into(), YEL)])));
+            }
+        }
+        "unjam" => {
+            if let Some(a) = name(2) {
+                let t = if w.last() == Some(&"ok") { ("JAM CLEARED".into(), YEL) } else { ("JAM NOT CLEARED".into(), GREY) };
+                out.push((Kind::Fight, runs(vec![(format!("{}: ", a), WORD), t])));
+            }
+        }
         "reload" => {
             if let (Some(a), Some(n)) = (name(2), w.get(5)) {
                 out.push((Kind::Items, runs(vec![tag("RELOAD"), (format!("{} ROUNDS {}", a, n), GREY)])));
@@ -436,21 +506,23 @@ pub fn render(line: &str, words: &dyn Words) -> Vec<(Kind, Shown)> {
 /// 2).
 pub fn wrap(runs: &[(String, u8)], chars: usize) -> Vec<Vec<(String, u8)>> {
     let mut lines = vec![vec![]];
-    let mut col = 0usize;
+    let w = crate::glyphs::text_w;
+    let (max, indent) = (chars as i32 * CHAR_W, 2 * CHAR_W);
+    let mut col = 0;
     for (s, c) in runs {
         let mut first = true;
         for word in s.split(' ') {
             let piece = if first { word.to_string() } else { format!(" {}", word) };
             first = false;
-            if col + piece.len() > chars && col > 2 {
+            if col + w(&piece) > max && col > indent {
                 lines.push(vec![("  ".to_string(), *c)]);
-                col = 2;
+                col = indent;
                 let p = piece.trim_start().to_string();
-                col += p.len();
+                col += w(&p);
                 lines.last_mut().unwrap().push((p, *c));
                 continue;
             }
-            col += piece.len();
+            col += w(&piece);
             lines.last_mut().unwrap().push((piece, *c));
         }
     }
@@ -822,6 +894,11 @@ impl Words for WorldWords<'_> {
         let at = (33 * p + q.clamp(0, 32) as usize) * 200;
         let rec = self.quotes.get(at..at + 200)?;
         let t = crate::aim::decode(rec);
+        // Ivan (profile 18) speaks Russian: some letters stand in the bytes of ASCII signs, some above 0x7E.
+        if p == 18 {
+            let s = crate::spellfix::letters(&t).split_whitespace().collect::<Vec<_>>().join(" ");
+            return (!s.is_empty()).then_some(s);
+        }
         let s: String = t.iter().filter(|&&b| (0x20..0x7F).contains(&b)).map(|&b| (b as char).to_ascii_uppercase()).collect();
         let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
         (!s.is_empty()).then_some(s)
@@ -1169,6 +1246,49 @@ mod tests {
         render(line, &T).iter().map(|(k, s)| (*k, flat(s))).collect()
     }
 
+    /// Insert #16326 part 12: each letter of Ivan's 33 lines shows in the log (font 0 has no Russian letters: they left
+    /// holes), with Fixes on and off, and a wrapped line stays inside the window.
+    #[test]
+    fn ivans_russian_lines_have_no_holes() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let (iso, exe) = (format!("{}/rom/JA1.gog", root), format!("{}/build/game113b/JA.EXE", root));
+        let Ok(raw) = std::fs::read(format!("{}/rom/EDT/DAYQUOTE.EDT", root)) else { return };
+        let d = crate::panel::panel_data(&iso, &exe).expect("panel data");
+        let c = crate::common(&iso).expect("common");
+        let table29 = crate::panel::table29(&c);
+        let mut soldiers = vec![0u8; 48 * 0x200];
+        soldiers[0x179] = 18;
+        let mut fixed = raw.clone();
+        crate::spellfix::apply("DAYQUOTE.EDT", &mut fixed, true);
+        for quotes in [&raw, &fixed] {
+            let words = WorldWords { soldiers: &soldiers, quotes };
+            for q in 0..33 {
+                let t = words.quote(0, q).unwrap();
+                let rec = crate::aim::decode(&quotes[(33 * 18 + q as usize) * 200..][..200]);
+                let want = rec.split(|&b| b == b' ').filter(|w| !w.is_empty()).map(|w| w.len()).collect::<Vec<_>>();
+                assert_eq!(t.split(' ').map(|w| w.chars().count()).collect::<Vec<_>>(), want, "a letter is lost: {t}");
+                // the quotation mark has an empty cell in font 0, for every merc
+                for ch in t.chars().filter(|&c| c != ' ' && c != '"') {
+                    let (mut buf, mut table0) = (vec![0u8; 64000], [0u8; 256]);
+                    let mut p = crate::panel::Painter { d: &d, buf: &mut buf, table0: &mut table0, table29 };
+                    let x = crate::helpcard::mod_text(&mut p, &ch.to_string(), 10, 10, WORD, SHAD);
+                    let right = (0..64000).filter(|&i| buf[i] == WORD).map(|i| (i % 320) as i32).max();
+                    assert!(right.is_some_and(|r| r < x), "a hole for {ch:?} in {t}");
+                }
+                for l in wrap(&[("IVAN: ".into(), YEL), (t, WORD)], 53) {
+                    assert!(l.iter().map(|r| crate::glyphs::text_w(&r.0)).sum::<i32>() <= 53 * CHAR_W, "{l:?}");
+                }
+            }
+        }
+        let words = WorldWords { soldiers: &soldiers, quotes: &fixed };
+        assert_eq!(words.quote(0, 24).unwrap(), "\"BRENDA ЖИBA.\"");
+        assert_eq!(crate::glyphs::text_w("ШИ A"), 6 + 5 + 4 + 4);
+        let all: Vec<u8> = b"@*[]{|}~".iter().copied().chain(0x7F..=0x8B).collect();
+        for ch in crate::spellfix::letters(&all).chars() {
+            assert!(crate::glyphs::russian_w(ch).is_some(), "no drawing for {ch:?}");
+        }
+    }
+
     #[test]
     fn every_kind_of_line() {
         assert_eq!(one("ev turn 9 side merc"), [(Kind::Fight, "-- TURN 9".into())]);
@@ -1199,10 +1319,40 @@ mod tests {
         assert_eq!(one("ev pickup merc 0 item 12 tile 900"), [(Kind::Items, "PICKUP GRUNTY ITEM 12".into())]);
         assert_eq!(one("ev drop merc 0 item 12 tile 900"), [(Kind::Items, "DROP   GRUNTY ITEM 12".into())]);
         assert_eq!(one("ev reload merc 0 rounds 7"), [(Kind::Items, "RELOAD GRUNTY ROUNDS 7".into())]);
+        assert_eq!(one("ev throw merc 0 item 28 tile 9"), [(Kind::Fight, "GRUNTY THROWS: GRENADE".into())]);
+        assert_eq!(one("ev throw enemy 41 item 77 tile 9"), [(Kind::Fight, "ENEMY THROWS: ITEM 77".into())]);
+        assert_eq!(one("ev dud merc 0 item 22 tile 9"), [(Kind::Fight, "TEAR GAS: DUD".into())]);
+        assert_eq!(one("ev blast tile 9 kind 2 by enemy 41"), [(Kind::Fight, "EXPLOSION, BY ENEMY".into())]);
+        assert_eq!(one("ev blast tile 9 kind 8"), [(Kind::Fight, "MUSTARD GAS".into())]);
+        assert_eq!(one("ev blasted merc 0 kind 2 dmg 12 stun 0 item 3 cond 82->75"),
+                   [(Kind::Fight, "EXPLOSION HITS GRUNTY".into()), (Kind::Items, "WEAR   GRUNTY 82 TO 75".into())]);
+        assert_eq!(one("ev blasted merc 0 kind 6 dmg 0 stun 900 item 3 cond 82->82"), [(Kind::Fight, "STUN BLAST HITS GRUNTY".into())]);
+        assert_eq!(one("ev blasted enemy 41 kind 3 dmg 12 stun 0"), [(Kind::Fight, "EXPLOSION HITS ENEMY".into())]);
+        assert_eq!(one("ev shot merc 0 -> enemy 41 hit 21 hp 30->9 ap 9->2 throw")[0], (Kind::Shots, "GRUNTY THROWS AT ENEMY: HIT 21".into()));
+        assert_eq!(one("ev shot merc 0 -> tile 9 miss ap 9->2 throw")[0], (Kind::Shots, "GRUNTY THROWS: MISS".into()));
+        assert_eq!(one("ev jam merc 0 gun 139 cond 75"), [(Kind::Fight, "GRUNTY: GUN JAMMED".into())]);
+        assert_eq!(one("ev unjam merc 0 gun 139 cond 75 ok"), [(Kind::Fight, "GRUNTY: JAM CLEARED".into())]);
+        assert_eq!(one("ev unjam merc 0 gun 139 cond 75 fail"), [(Kind::Fight, "GRUNTY: JAM NOT CLEARED".into())]);
         assert_eq!(one("ev ammo merc 0 out item 3"), [(Kind::Items, "AMMO   GRUNTY OUT".into())]);
         for l in ["ev clock 7:00", "ev wage 900", "ev door tile 9 open", "ev stance merc 0 posture 2", "say x", ""] {
             assert!(one(l).is_empty(), "{l}");
         }
+    }
+
+    /// Insert #16426: the lines for analysis (`ev save` ...) are not in the log window.
+    #[test]
+    fn analysis_lines_are_not_shown() {
+        assert!(render("ev save quick day 3", &T).is_empty());
+        assert!(render("ev save continue day 12", &T).is_empty());
+        // Insert #16426 part 2: the attack and the wound lines are for analysis only.
+        let fire = "ev fire merc 1 gun 143 round 0 mode burst n 3 aim 0 chance 85 from 1822 at 1539 enemy 41 dist 9 ap 18 cost 9 rounds 12 cond 87";
+        assert!(render(fire, &T).is_empty());
+        assert!(render("ev wound enemy 41 by merc 1 part 2 in 23 armor 0 out 23", &T).is_empty());
+        assert!(render("ev wound merc 3 part 1 in 9 armor 9 out 0", &T).is_empty());
+        // Part 3: the session line (first line of each open of the file).
+        // Part 4: the tiles of a sighting.
+        assert!(render("ev see merc 2 tile 1644 enemy 40 tile 1598 dist 10", &T).is_empty());
+        assert!(render("ev session 1800000000 port b514ac6e mods 40 extras 80000 portfix 5", &T).is_empty());
     }
 
     #[test]

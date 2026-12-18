@@ -42,6 +42,8 @@ struct Shot {
     victim: Option<usize>,
     hp: u8,
     ap: u8,
+    /// A thrown item, not a bullet: the line ends with `throw`.
+    thrown: bool,
 }
 
 #[derive(Clone, Default)]
@@ -75,6 +77,8 @@ pub struct EvLog {
     /// record (the hit location record right after it belongs to the same shot).
     rolls: Vec<(usize, ja1logic::trace::Roll)>,
     roll_by: Option<usize>,
+    /// The throwers of this poll: their new open shot is a throw.
+    thrown: Vec<usize>,
     /// Insert #15712: hits that armour stopped whole since the last poll (shooter of the newest damage record, if
     /// any; victim): each closes the open shot at that victim as `hit 0 ... armor` (no health drop shows it).
     armour: Vec<(Option<usize>, usize)>,
@@ -94,7 +98,8 @@ pub struct EvLog {
 fn item_totals(items: &[u8; 24]) -> [u32; 256] {
     let mut t = [0u32; 256];
     for i in 0..12 {
-        let (ty, q) = (items[2 * i] as usize, items[2 * i + 1] as u32);
+        // (a jammed gun has its rounds as a negative number: a jam is no pickup)
+        let (ty, q) = (items[2 * i] as usize, (items[2 * i + 1] as i8).unsigned_abs() as u32);
         if ty != 0 {
             t[ty] += q.max(1);
         }
@@ -179,7 +184,7 @@ fn shot_rolls(rolls: &mut Vec<(usize, ja1logic::trace::Roll)>, by: usize) -> Vec
     let mut out: Vec<String> = vec![];
     for r in mine {
         match r {
-            Roll::Hit { chance, roll, .. } => out.push(format!("ev roll hit {} {}", chance, roll)),
+            Roll::Hit { chance, roll, .. } | Roll::Pellet { chance, roll, .. } => out.push(format!("ev roll hit {} {}", chance, roll)),
             Roll::Dmg { base, factor, dmg, .. } => out.push(format!("ev roll dmg {} {} {}", base, factor, dmg)),
             Roll::Loc { part, dmg_in, armour, dmg_out, .. } => {
                 let t = format!("{} {} {} {}", part, dmg_in, armour, dmg_out);
@@ -188,9 +193,52 @@ fn shot_rolls(rolls: &mut Vec<(usize, ja1logic::trace::Roll)>, by: usize) -> Vec
                     _ => out.push(format!("ev roll loc {}", t)),
                 }
             }
+            _ => {} // (take_rolls writes the other lines at once: event_line)
         }
     }
     out
+}
+
+/// The line of a record that is an event of its own: jams, throws, blasts (None = a number of a shot).
+fn event_line(r: &ja1logic::trace::Roll) -> Option<String> {
+    use ja1logic::trace::Roll;
+    match *r {
+        Roll::Jam { by, gun, cond } => Some(format!("ev jam {} gun {} cond {}", who(by as usize), gun, cond)),
+        Roll::Unjam { by, gun, cond, ok } => {
+            Some(format!("ev unjam {} gun {} cond {} {}", who(by as usize), gun, cond, if ok { "ok" } else { "fail" }))
+        }
+        Roll::Throw { by, item, tile } => Some(format!("ev throw {} item {} tile {}", who(by as usize), item, tile)),
+        Roll::Dud { by, item, tile } => Some(format!("ev dud {} item {} tile {}", who(by as usize), item, tile)),
+        Roll::Blast { by, tile, kind } => {
+            let by = if (by as usize) < SLOTS { format!(" by {}", who(by as usize)) } else { String::new() };
+            Some(format!("ev blast tile {} kind {}{}", tile, kind, by))
+        }
+        Roll::Barrel { by, tile, shot } => {
+            let by = if (by as usize) < SLOTS { format!(" by {}", who(by as usize)) } else { String::new() };
+            Some(format!("ev barrel tile {} {}{}", tile, if shot { "shot" } else { "blast" }, by))
+        }
+        Roll::Fire { by, gun, round, mode, n, aim, chance, from, at, target, dist, ap, cost, rounds, cond } => {
+            let mode = ["single", "burst", "pellets"].get(mode as usize).copied().unwrap_or("single");
+            let on = if (target as usize) < SLOTS { format!(" {}", who(target as usize)) } else { String::new() };
+            Some(format!(
+                "ev fire {} gun {} round {} mode {} n {} aim {} chance {} from {} at {}{} dist {} ap {} cost {} rounds {} cond {}",
+                who(by as usize), gun, round, mode, n, aim, chance, from, at, on, dist, ap, cost, rounds, cond
+            ))
+        }
+        Roll::Blasted { to, kind, dmg, stun, item, cond } => {
+            let hand = if item != 0 { format!(" item {} cond {}->{}", item, cond.0, cond.1) } else { String::new() };
+            Some(format!("ev blasted {} kind {} dmg {} stun {}{}", who(to as usize), kind, dmg, stun, hand))
+        }
+        _ => None,
+    }
+}
+
+/// Insert #16426 part 2: the `ev wound` line of a hit location record (one per bullet that reaches a soldier); `by` =
+/// the shooter of the damage record just before it (None = no gun damage before it: no `by` part).
+fn wound_line(r: &ja1logic::trace::Roll, by: Option<usize>) -> Option<String> {
+    let ja1logic::trace::Roll::Loc { to, part, dmg_in, armour, dmg_out } = *r else { return None };
+    let by = by.map(|b| format!(" by {}", who(b))).unwrap_or_default();
+    Some(format!("ev wound {}{} part {} in {} armor {} out {}", who(to as usize), by, part, dmg_in, armour, dmg_out))
 }
 
 fn who(k: usize) -> String {
@@ -223,6 +271,12 @@ pub fn loaded(kind: &'static str) {
 /// The `ev load` line of a pending load, taken.
 fn load_line(day: i32) -> Option<String> {
     LOADED.lock().ok()?.take().map(|k| format!("ev load {} day {}", k, day))
+}
+
+/// Insert #16426 part 1: a save file was written: `ev save <kind> day <N>`, the kind words of `ev load` (`quick` =
+/// QUICK.SAV, `day` = a Restore Game slot, `continue` = OFFICE.SAV and DAY.SAV). A failed write gives no line.
+pub fn saved(kind: &str, day: i32) {
+    ev_out!("ev save {} day {}", kind, day);
 }
 
 /// A sector entry (Insert #15332 part 3): the library's sector entry or traverse setup ran (host.rs); the next poll
@@ -272,13 +326,17 @@ impl EvLog {
             return;
         }
         let w = &*w;
-        if let Some(l) = load_line(w.day as i32) {
-            out(&l);
+        let load = load_line(w.day as i32);
+        if let Some(l) = &load {
+            out(l);
         }
         if ENTERED.swap(false, std::sync::atomic::Ordering::Relaxed) {
             ev_out!("ev enter sector {}", w.cur_sector);
         }
         self.take_rolls();
+        if load.is_some() {
+            self.forget();
+        }
         let sol = std::slice::from_raw_parts(w.soldiers as *const u8, SLOTS * REC);
         let st = std::slice::from_raw_parts(w.sector_state as *const u8, SECTORS * 9);
         let codes = if w.move_codes.is_null() { None } else { Some(std::slice::from_raw_parts(w.move_codes as *const u8, 2 * 3136)) };
@@ -331,7 +389,7 @@ impl EvLog {
             self.flush_quit();
         }
         let Some(prev) = self.snap.take() else {
-            if self.owned.is_empty() {
+            if self.owned.is_empty() || load.is_some() {
                 self.owned = (0..60).map(|s| st[s * 9] & 1).collect();
             }
             self.st = st.to_vec();
@@ -340,8 +398,18 @@ impl EvLog {
             self.ap_mark = cur.iter().map(|s| s.ap).collect();
             self.dead = cur.iter().map(|c| c.in_play == 0 || c.hp == 0).collect();
             self.snap = Some(cur);
-            if self.enemies.is_empty() {
+            if self.enemies.is_empty() || load.is_some() {
                 self.enemies = enemies;
+            }
+            // Insert #16426 part 1: a load into a fight starts it with a line (its `ev turn` comes at the next poll);
+            // a fight of the world before the load ends with no line.
+            if load.is_some() {
+                self.day = Some(w.day);
+                self.wage = None;
+                self.side = None;
+                if w.combat != 0 {
+                    ev_out!("ev combat on sector {}", w.cur_sector);
+                }
             }
             self.combat = w.combat;
             self.hit_by = vec![None; SLOTS];
@@ -404,7 +472,7 @@ impl EvLog {
                 }
                 let victim = (0..SLOTS).find(|&j| j != k && cur[j].in_play != 0 && cur[j].tile == c.target);
                 let hp = victim.map_or(0, |v| prev[v].hp);
-                self.shots.push(Shot { by: k, target: c.target, victim, hp, ap: self.ap_mark[k] });
+                self.shots.push(Shot { by: k, target: c.target, victim, hp, ap: self.ap_mark[k], thrown: self.thrown.contains(&k) });
             }
         }
         // Health: one line per change, so a reader keeps health, its total and the unbandaged wounds of each soldier without sums.
@@ -443,6 +511,9 @@ impl EvLog {
                     let i = if k < 8 { j - 0x28 } else { j };
                     if p.sees[i] != 1 && c.sees[i] == 1 {
                         ev_out!("ev sees {} {}", who(k), who(j));
+                        // Insert #16426 part 4: the tiles of both at this poll and their tile distance.
+                        let t = cur[j].tile;
+                        ev_out!("ev see {} tile {} {} tile {} dist {}", who(k), c.tile, who(j), t, ja1logic::ai::tile_distance(c.tile as i32, t as i32));
                     } else if p.sees[i] == 1 && c.sees[i] != 1 {
                         ev_out!("ev loses {} {}", who(k), who(j));
                     }
@@ -702,7 +773,7 @@ impl EvLog {
             (Some(v), None) => line += &format!("{} miss", who(v)),
             (None, _) => line += &format!("tile {} miss", s.target),
         }
-        ev_out!("{} ap {}->{}", line, s.ap, cur[s.by].ap);
+        ev_out!("{} ap {}->{}{}", line, s.ap, cur[s.by].ap, if s.thrown { " throw" } else { "" });
         self.ap_mark[s.by] = cur[s.by].ap;
         for l in shot_rolls(&mut self.rolls, s.by) {
             out(&l);
@@ -712,11 +783,23 @@ impl EvLog {
     /// #107 slice 2 ROLLS: the library's roll records since the last poll, each with its shooter.
     fn take_rolls(&mut self) {
         use ja1logic::trace::Roll;
+        self.thrown.clear();
         for r in ja1logic::trace::take_rolls() {
+            if let Some(l) = event_line(&r) {
+                out(&l);
+                if let Roll::Throw { by, .. } = r {
+                    self.thrown.push(by as usize);
+                }
+                continue;
+            }
             let by = match r {
-                Roll::Hit { by, .. } | Roll::Dmg { by, .. } => Some(by as usize),
+                Roll::Hit { by, .. } | Roll::Pellet { by, .. } | Roll::Dmg { by, .. } => Some(by as usize),
                 Roll::Loc { .. } => self.roll_by,
+                _ => None, // (event_line wrote it)
             };
+            if let Some(l) = wound_line(&r, self.roll_by) {
+                out(&l);
+            }
             if let Roll::Loc { to, armour, dmg_out: 0, .. } = r {
                 if armour > 0 && (to as usize) < SLOTS {
                     self.armour.push((self.roll_by, to as usize));
@@ -747,6 +830,19 @@ impl EvLog {
                 }
             }
         }
+    }
+
+    /// Insert #16426 part 1: a load replaces the world. The next poll takes a new snapshot with no difference lines;
+    /// the open shots, rolls, armour hits, sector battle and enemy takes of the world before give no line.
+    fn forget(&mut self) {
+        self.snap = None;
+        self.shots.clear();
+        self.rolls.clear();
+        self.roll_by = None;
+        self.armour.clear();
+        self.thrown.clear();
+        self.took.clear();
+        self.battle = None;
     }
 
     /// The open shots and walks at the end of a run.
@@ -780,6 +876,50 @@ mod tests {
         assert_eq!(shot_rolls(&mut r, 0), vec!["ev roll hit 50 70", "ev roll loc 3 9 0 5"]);
         assert_eq!(shot_rolls(&mut r, 41), vec!["ev roll hit 40 90"]);
         assert!(r.is_empty() && shot_rolls(&mut r, 0).is_empty());
+    }
+
+    /// A jam turns 10 rounds into -10: the total of the type stays.
+    #[test]
+    fn a_jam_is_no_pickup() {
+        let mut items = [0u8; 24];
+        (items[0], items[1], items[2], items[3]) = (3, 10, 3, 4);
+        assert_eq!(item_totals(&items)[3], 14);
+        items[1] = 246;
+        assert_eq!(item_totals(&items)[3], 14);
+    }
+
+    #[test]
+    fn event_lines() {
+        use ja1logic::trace::Roll;
+        let l = |r| event_line(&r);
+        assert_eq!(l(Roll::Jam { by: 2, gun: 139, cond: 75 }).unwrap(), "ev jam merc 2 gun 139 cond 75");
+        assert_eq!(l(Roll::Unjam { by: 2, gun: 139, cond: 75, ok: true }).unwrap(), "ev unjam merc 2 gun 139 cond 75 ok");
+        assert_eq!(l(Roll::Unjam { by: 2, gun: 3, cond: 75, ok: false }).unwrap(), "ev unjam merc 2 gun 3 cond 75 fail");
+        assert_eq!(l(Roll::Throw { by: 42, item: 28, tile: 1748 }).unwrap(), "ev throw enemy 42 item 28 tile 1748");
+        assert_eq!(l(Roll::Dud { by: 2, item: 28, tile: 9 }).unwrap(), "ev dud merc 2 item 28 tile 9");
+        assert_eq!(l(Roll::Blast { by: 42, tile: 1748, kind: 2 }).unwrap(), "ev blast tile 1748 kind 2 by enemy 42");
+        assert_eq!(l(Roll::Blast { by: 0x40, tile: 1748, kind: 3 }).unwrap(), "ev blast tile 1748 kind 3");
+        assert_eq!(l(Roll::Barrel { by: 2, tile: 1748, shot: true }).unwrap(), "ev barrel tile 1748 shot by merc 2");
+        assert_eq!(l(Roll::Barrel { by: 0x40, tile: 1748, shot: false }).unwrap(), "ev barrel tile 1748 blast");
+        let b = |item| Roll::Blasted { to: 2, kind: 2, dmg: 12, stun: 0, item, cond: (82, 75) };
+        assert_eq!(l(b(3)).unwrap(), "ev blasted merc 2 kind 2 dmg 12 stun 0 item 3 cond 82->75");
+        assert_eq!(l(b(0)).unwrap(), "ev blasted merc 2 kind 2 dmg 12 stun 0");
+        assert_eq!(l(Roll::Hit { by: 0, chance: 1, roll: 1 }), None);
+        // Insert #16426 part 2
+        let f = |mode, target| Roll::Fire { by: 1, gun: 143, round: 0, mode, n: 3, aim: 0, chance: 85, from: 1822, at: 1539, target, dist: 9, ap: 18, cost: 9, rounds: 12, cond: 87 };
+        assert_eq!(
+            l(f(1, 41)).unwrap(),
+            "ev fire merc 1 gun 143 round 0 mode burst n 3 aim 0 chance 85 from 1822 at 1539 enemy 41 dist 9 ap 18 cost 9 rounds 12 cond 87"
+        );
+        assert_eq!(
+            l(f(0, 0xFF)).unwrap(),
+            "ev fire merc 1 gun 143 round 0 mode single n 3 aim 0 chance 85 from 1822 at 1539 dist 9 ap 18 cost 9 rounds 12 cond 87"
+        );
+        assert!(l(f(2, 9)).unwrap().contains(" mode pellets n 3 ") && l(f(2, 9)).unwrap().contains(" at 1539 native 9 dist "));
+        let loc = Roll::Loc { to: 41, part: 2, dmg_in: 23, armour: 0, dmg_out: 23 };
+        assert_eq!(wound_line(&loc, Some(1)).unwrap(), "ev wound enemy 41 by merc 1 part 2 in 23 armor 0 out 23");
+        assert_eq!(wound_line(&loc, None).unwrap(), "ev wound enemy 41 part 2 in 23 armor 0 out 23");
+        assert_eq!(wound_line(&Roll::Dmg { by: 1, base: 1, factor: 1, dmg: 1 }, Some(1)), None);
     }
 
     /// Insert #14308 todo 1: the `say` line of a merc message, and the DAY 4 line with the NearestMerc answer.

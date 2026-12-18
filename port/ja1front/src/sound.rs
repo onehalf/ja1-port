@@ -533,12 +533,23 @@ impl Sound {
         });
     }
 
+    /// #123 mod burst (Insert #16242 part 3): the shot of the Uzi (UZI.8 of DAT/DGGUNS.DAT) in effect 0x7F, a place
+    /// that no bank of the original uses. Nothing is read with the mod off.
+    fn load_uzi(&mut self) {
+        let d = self.dir.as_ref().filter(|_| ja1logic::guns::burst_on()).and_then(|d| crate::invdraw::gun_member(d, "UZI.8"));
+        if let Some(d) = d {
+            self.effects.resize(self.effects.len().max(EFFECTS), None);
+            self.effects[ja1logic::guns::UZI_SFX as usize] = Some(Sample { name: "UZI".into(), data: Arc::new(d) });
+        }
+    }
+
     /// sound.md "Tactical bank": OVERHEAD into 0..44, each team soldier's SNDS into 0x2D + 4k .., ENEMIES 0x4D ...
     pub fn load_tactical(&mut self, soldiers: &[u8]) {
         self.bank_stale = false;
         if self.dir.is_none() {
             return;
         }
+        self.load_uzi();
         self.preload_team(soldiers);
         let mut open: Option<(&str, String, Option<Arc<Vec<u8>>>)> = None;
         for e in tactical_plan(soldiers) {

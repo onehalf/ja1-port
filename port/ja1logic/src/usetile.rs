@@ -25,7 +25,7 @@ const DISARM_ASK: i32 = op::DISARM_ASK;
 const GROUND_ITEM_RESET: i32 = op::GROUND_ITEM_RESET;
 const MENU_REDRAW: i32 = op::MENU_REDRAW;
 /// The four story items: (type, quote, `story` flag offset).
-const STORY_PICKUPS: [(u8, i32, i64); 4] = [(0x79, 0x12, 0x1A), (0x86, 0x15, 0x1B), (0x5F, 0x1B, 0x1D), (0x6E, 0x1F, 0x1C)];
+pub(super) const STORY_PICKUPS: [(u8, i32, i64); 4] = [(0x79, 0x12, 0x1A), (0x86, 0x15, 0x1B), (0x5F, 0x1B, 0x1D), (0x6E, 0x1F, 0x1C)];
 
 // SPEC GAP: an index outside a world table reads 0 and a write there is dropped.
 fn get(p: *const u8, len: usize, i: i64) -> u8 {
@@ -225,6 +225,11 @@ impl Ai {
                 self.call(op::MERC_MESSAGE, &[occ as i32, 0xE, 0x40, 0, 1]);
             }
             finish(practise);
+            return;
+        }
+        // Insert #16204: a merc lifts or lowers the arm of a checkpoint gate. Insert #16222: he makes a cow stand up or lie down.
+        if me < 8 && (super::gates::toggle(self.w, self.h, tile) || super::gates::turn_cow(self.w, tile)) {
+            finish(false);
             return;
         }
         // 6.

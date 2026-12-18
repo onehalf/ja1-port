@@ -34,7 +34,9 @@ pub fn which(tiles: &[u8], ground: &[u8], item_types: &[u8], t: i32, v: View, se
         }
         let it = |i: usize| item_types.get(12 * e[0] as usize + i).copied().unwrap_or(0);
         let c = e[1] as i8 as i32;
-        Some(Popup::Item { sx, sy, raised: tb(1) > 0x74, pic: it(4), count: (c > 1 && it(6) > 1).then_some(c) })
+        // a gun of ours: its item row (139 and up); `screens` takes the picture from the row
+        let own = ja1logic::guns::shown(e[0], e[8]);
+        Some(Popup::Item { sx, sy, raised: tb(1) > 0x74, pic: if own >= ja1logic::guns::UZI_TYPE { own } else { it(4) }, count: (c > 1 && it(6) > 1).then_some(c) })
     } else if tb(1) == 0x94 && shown {
         Some(Popup::Sign { sx, sy, sector })
     } else {
@@ -71,6 +73,7 @@ pub fn screens(iso: &str, exe: &str, p: &Popup, base: &[u8], save: &[u8]) -> Res
             let mut pb = vec![0u8; 64000];
             {
                 let mut q = Painter { d: &d, buf: &mut pb, table0: &mut table0, table29: t29 };
+                let pic = if pic >= ja1logic::guns::UZI_TYPE { inv.ib(pic, 4) } else { pic };
                 crate::invdraw::picture(&mut q, &inv, pic, 0, 0, 0);
             }
             let pic = grab(&pb, 0, 0, 42, 16);
@@ -268,5 +271,30 @@ mod tests {
         let v = (0, 0, 32, 28, 256, 140);
         assert_eq!(which(&tiles, &[0; 2400], &[0; 1632], 58, v, 3), Some(Popup::Sign { sx: 64, sy: 42, sector: 3 }));
         assert!(which(&tiles, &[0; 2400], &[0; 1632], 58, (1000, 0, 32, 28, 256, 140), 3).is_none());
+    }
+
+    /// Insert #16297 part 9: a gun of ours on the ground (a .38 with the mark of the Winchester 66) opens the popup with its own
+    /// picture; a plain .38 and the mod off keep the picture of the item table.
+    #[test]
+    fn own_gun_pops_up_with_its_picture() {
+        let _lock = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        use ja1logic::guns::{mark_of, GUN_ROLES, MORE_GUNS, UZI_TYPE};
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let (iso, exe) = (format!("{root}/rom/JA1.gog"), format!("{root}/rom/JA.EXE"));
+        let Ok(d) = crate::invdraw::inv_data(&iso, &exe) else { return };
+        let mask = ja1logic::fanfix::extra_mask();
+        let bits = 1 << (GUN_ROLES - 1) | 1 << (MORE_GUNS - 1);
+        let mut seen = vec![];
+        for (on, mark) in [(true, mark_of(2, false)), (true, 0), (false, mark_of(2, false))] {
+            ja1logic::fanfix::extra_set(if on { mask | bits } else { mask & !bits });
+            let mut ground = [0u8; 12];
+            (ground[0], ground[1], ground[6], ground[8]) = (1, 1, 1, mark);
+            let p = which(&[0; 8], &ground, &d.item_types, 0, (0, 0, 0, 0, 320, 160), 1).unwrap();
+            let Popup::Item { pic, .. } = p else { panic!("no item popup") };
+            assert_eq!(pic, if on && mark != 0 { UZI_TYPE + 3 } else { d.ib(1, 4) }, "on {on} mark {mark}");
+            seen.push(screens(&iso, &exe, &p, &[0; 64000], &[0; 224]).unwrap().0.concat());
+        }
+        ja1logic::fanfix::extra_set(mask);
+        assert!(seen[0] != seen[1] && seen[1] == seen[2]);
     }
 }

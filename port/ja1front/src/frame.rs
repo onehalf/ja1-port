@@ -1701,6 +1701,7 @@ unsafe fn outside_drop(ev: *mut sys::SDL_Event) -> bool {
 }
 
 unsafe extern "C" fn key_filter(_: *mut std::os::raw::c_void, ev: *mut sys::SDL_Event) -> std::os::raw::c_int {
+    focus_note(ev);
     if outside_drop(ev) {
         return 0;
     }
@@ -1799,9 +1800,34 @@ unsafe fn hold_still(ev: *mut sys::SDL_Event) -> std::os::raw::c_int {
     1
 }
 
-/// Call once after SDL starts: the event queue drops the key-down of a lone modifier.
+/// Call once after the window opens: the event queue drops the key-down of a lone modifier, and `key_filter` keeps the
+/// keyboard focus for the sound thread (`has_focus`) from here on.
 pub fn drop_lone_modifiers() {
-    unsafe { sys::SDL_SetEventFilter(Some(key_filter), std::ptr::null_mut()) };
+    unsafe {
+        sys::SDL_SetEventFilter(Some(key_filter), std::ptr::null_mut());
+        HAS_FOCUS.store(!sys::SDL_GetKeyboardFocus().is_null(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Insert #16326 part 6: the window has the keyboard focus. The main thread writes it (the window start, the focus
+/// events); the sound thread reads it, because SDL's own call is for the thread of the window only.
+static HAS_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn has_focus() -> bool {
+    HAS_FOCUS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `key_filter` sees each event before any event loop takes it, so one place serves them all.
+unsafe fn focus_note(ev: *const sys::SDL_Event) {
+    if (*ev).type_ != sys::SDL_EventType::SDL_WINDOWEVENT as u32 {
+        return;
+    }
+    let e = (*ev).window.event as u32;
+    if e == sys::SDL_WindowEventID::SDL_WINDOWEVENT_FOCUS_GAINED as u32 {
+        HAS_FOCUS.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else if e == sys::SDL_WindowEventID::SDL_WINDOWEVENT_FOCUS_LOST as u32 {
+        HAS_FOCUS.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// The window holds the desktop pointer only while it has the keyboard focus (another window's pointer stays free).
@@ -1812,6 +1838,25 @@ fn has_input_focus(flags: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Insert #16326 part 6: the focus events set the flag of the sound thread through the event filter; no other
+    /// window event changes it.
+    #[test]
+    fn the_focus_events_set_the_flag_of_the_sound_thread() {
+        use sys::SDL_WindowEventID as W;
+        let send = |id: W| unsafe {
+            let mut ev: sys::SDL_Event = std::mem::zeroed();
+            ev.window.type_ = sys::SDL_EventType::SDL_WINDOWEVENT as u32;
+            ev.window.event = id as u8;
+            assert_eq!(key_filter(std::ptr::null_mut(), &mut ev), 1);
+            has_focus()
+        };
+        assert!(send(W::SDL_WINDOWEVENT_FOCUS_GAINED));
+        assert!(send(W::SDL_WINDOWEVENT_LEAVE) && send(W::SDL_WINDOWEVENT_MINIMIZED));
+        assert!(!send(W::SDL_WINDOWEVENT_FOCUS_LOST));
+        assert!(!send(W::SDL_WINDOWEVENT_ENTER) && !send(W::SDL_WINDOWEVENT_SHOWN));
+        assert!(send(W::SDL_WINDOWEVENT_FOCUS_GAINED));
+    }
 
     /// Ledger row d057aca:ja1front:23749: the pointer hold runs only with the input focus flag, whatever other window
     /// flags are set.

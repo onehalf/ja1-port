@@ -236,7 +236,7 @@ pub struct Setup {
     pub tab: usize,
     pub sheet: usize,
     /// The tab strip: x and width of each tab plate (the text starts 2 pixels in).
-    tabs: [(i32, i32); 6],
+    tabs: [(i32, i32); Cat::ALL.len()],
     /// Insert #14547 item 7c: the tab under the pointer.
     pub tab_hover: Option<usize>,
     /// The pointer is on the plate.
@@ -396,9 +396,9 @@ impl Setup {
     }
 
 
-    /// True when option i is a child whose parent is off (its row is dim).
+    /// True when option i needs a switch that is off: its parent, or a switch of another tab (its row is dim).
     pub fn parent_off(&self, i: usize) -> bool {
-        parent_of(i).is_some_and(|p| self.shown(p) == 0)
+        crate::config::needs_index(i).is_some_and(|p| self.shown(p) == 0)
     }
 
     /// The switch that makes row i do nothing now (config::NO_EFFECT_WITH, while that switch is on).
@@ -435,13 +435,18 @@ impl Setup {
         if self.dead[i].is_some() { 0 } else { self.v[i] }
     }
 
+    /// The DG mercs row is on and its files are there.
+    fn dg_mercs_shown(&self) -> bool {
+        OPTS.iter().position(|o| o.key == "dg_mercs").is_some_and(|i| self.shown(i) == 1)
+    }
+
     /// The hover help of row i: a dead row names the missing file and the fix (Insert #14013 item 3).
     pub fn help(&self, i: usize) -> String {
         match self.dead[i] {
             Some(f) => format!("Off: no {}. {}", f, self.dg_fix),
             None => match self.blocked_by(i).filter(|_| !self.parent_off(i)) {
                 Some(b) => format!("No effect with {} on. {}", OPTS[b].label, OPTS[i].help),
-                None => crate::config::opt_help(i, self.parent_off(i)),
+                None => crate::config::merc_total(crate::config::opt_help(i, self.parent_off(i)), self.dg_mercs_shown()),
             },
         }
     }
@@ -1243,10 +1248,10 @@ fn nearest(pal: &[u8; 768], r: i32, g: i32, b: i32) -> u8 {
 /// orange, yellow, green, blue; the setup room palette takes the nearest of each.
 const JOKE_RGB: [(i32, i32, i32); 4] = [(255, 137, 72), (255, 255, 76), (133, 174, 52), (76, 194, 255)];
 
-/// The marked words of a help line (byte place, word, ink): `Experimental` in red (a warning), `multicolor` / `Multicolor` in the
+/// The marked words of a help line (byte place, word, ink): `Experimental` and `WIP` in red (a warning), `multicolor` / `Multicolor` in the
 /// joke colours letter by letter (the look of a joke trait name). the maintainer 2026-12-04.
 fn help_marks(line: &str) -> Vec<(usize, &'static str, Mark)> {
-    [("Experimental", Mark::Red), ("multicolor", Mark::Joke), ("Multicolor", Mark::Joke)].into_iter()
+    [("Experimental", Mark::Red), ("WIP", Mark::Red), ("multicolor", Mark::Joke), ("Multicolor", Mark::Joke)].into_iter()
         .flat_map(|(w, m)| line.match_indices(w).map(move |(i, _)| (i, w, m)).collect::<Vec<_>>())
         .collect()
 }
@@ -1526,20 +1531,18 @@ pub(crate) mod tests {
         };
         assert_eq!(col(0, 0), ["fullscreen", "window_size", "soft_pixels", "scanlines", "capture_mouse", "pointer_speed"]);
         assert_eq!(col(0, 1), ["music", "mute_when_away", "subtitles", "title_films", "intro", "start_setup"]);
-        // Insert #15806 parts 2 + 3: the tabs SETUP CONTROLS VIEW INFO RULES CAMPAIGN as the Insert table; the 6
-        // sub-settings (Face, Rsv AP, Sector intel, Edge scroll, Middle, Pan) are MODS only (no setup row).
+        // the maintainer 2026-12-16: 5 tabs; VIEW + INFO = DISPLAY, the gun mod = one row, UI revamp and Scale have no row (hold),
+        // Item voice only on the H card.
         assert_eq!(col(1, 0), ["qol_keys", "arrows", "turn_warn"]);
-        assert_eq!(col(1, 1), ["item_hand", "quiet_pickup"]);
-        assert_eq!(col(2, 0), ["ui_revamp", "ui_scale", "menu_bar", "enemy_row"]);
-        assert_eq!(col(2, 1), ["spotted_eye", "aim_chance", "item_ping", "event_log", "noise_msgs"]);
-        assert_eq!(col(3, 0), ["help_card", "aim_browser", "stat_tips", "stat_progress"]);
-        assert_eq!(col(3, 1), ["item_stats", "short_text", "item_voice", "action_chance"]);
+        assert_eq!(col(1, 1), ["item_hand", "quiet_pickup", "help_card"]);
+        assert_eq!(col(2, 0), ["menu_bar", "enemy_row", "spotted_eye", "aim_chance", "item_ping", "event_log", "noise_msgs"]);
+        assert_eq!(col(2, 1), ["aim_browser", "stat_tips", "stat_progress", "item_stats", "short_text", "action_chance"]);
         // Agy audit 2026-12-04: Old bandages (healthy) is a child of Fixes, right under it.
-        assert_eq!(col(4, 0), ["fixes", "healthy", "fixed_perks", "gear", "inv", "aim"]);
-        assert_eq!(col(4, 1), ["impact", "air", "rating", "cover"]);
-        assert_eq!(col(5, 0), ["goahead", "merc_perks", "joke_traits", "perk_display"]);
-        assert_eq!(col(5, 1), ["dg_mercs", "dg_voices", "dg_faces"]);
-        assert!((0..Cat::ALL.len()).all(|t| sheets(t) == 1) && all_sheets().len() == 6, "a tab needs a second sheet");
+        assert_eq!(col(3, 0), ["fixes", "healthy", "fixed_perks", "gear", "inv", "aim", "impact"]);
+        assert_eq!(col(3, 1), ["air", "rating", "cover", "sweep", "sweep_story"]);
+        assert_eq!(col(4, 0), ["goahead", "merc_perks", "joke_traits", "perk_display", "guns"]);
+        assert_eq!(col(4, 1), ["dg_mercs", "dg_voices", "dg_faces"]);
+        assert!((0..Cat::ALL.len()).all(|t| sheets(t) == 1) && all_sheets().len() == 5, "a tab needs a second sheet");
         for i in (0..N).filter(|&i| places()[i].tab != HIDDEN) {
             let (p, q) = (places()[i], parent_of(i).map(|j| places()[j]));
             if let Some(q) = q {
@@ -1603,7 +1606,7 @@ pub(crate) mod tests {
         }
         // Insert #14391 item 3: the tab plates sit in strip order, apart, inside the dark band (Insert #14531 item 1:
         // the six names + 7 pixel gaps are 245 pixels with TACTICAL; the band is x 4..275).
-        assert!(s.tabs[0].0 >= TAB_BAND.0 && s.tabs[5].0 + s.tabs[5].1 <= TAB_BAND.0 + TAB_BAND.2, "{:?}", s.tabs);
+        assert!(s.tabs[0].0 >= TAB_BAND.0 && s.tabs[4].0 + s.tabs[4].1 <= TAB_BAND.0 + TAB_BAND.2, "{:?}", s.tabs);
         assert!(s.tabs.windows(2).all(|w| w[0].0 + w[0].1 < w[1].0), "{:?}", s.tabs);
     }
 
@@ -1632,12 +1635,15 @@ pub(crate) mod tests {
                      "Deadly Games convert failed: the folder DGALT/ is not writable".into()];
         for i in 0..N {
             fits(OPTS[i].label, &s.help(i), &s);
-            if let Some(pi) = parent_of(i) {
+            if let Some(pi) = crate::config::needs_index(i) {
                 v[pi] = 0;
                 s.v = v;
                 assert!(s.parent_off(i));
                 fits(OPTS[i].label, &s.help(i), &s);
                 v[pi] = OPTS[pi].default;
+                s.v = v;
+                s.v[pi] = 1;
+                fits(OPTS[i].label, &s.help(i), &s);
                 s.v = v;
             }
             if crate::config::dg_missing(OPTS[i].key, &std::env::temp_dir().join("ja1_no_dg")).is_some() {
@@ -1871,16 +1877,25 @@ pub(crate) mod tests {
         assert_eq!(m, [(12, "Experimental", Mark::Red)]);
         assert_eq!(help_marks("The multicolor traits."), [(4, "multicolor", Mark::Joke)]);
         assert_eq!(help_marks("Multicolor traits."), [(0, "Multicolor", Mark::Joke)]);
+        assert_eq!(help_marks("[New traits] WIP. 21/60"), [(13, "WIP", Mark::Red)]);
         assert!(help_marks("experimental MULTICOLOR").is_empty(), "only the listed spellings");
         let h = |k: &str| OPTS[key_idx(k)].help;
         assert!(h("ui_revamp").starts_with("Experimental"));
-        assert!(h("joke_traits").starts_with("Multicolor ") && h("joke_traits").ends_with("Not for a fair game."));
+        assert!(h("joke_traits").contains("Multicolor: ") && h("joke_traits").ends_with("Not for a fair game."));
         let Some((_g, mut s)) = open_setup() else { return };
         let mut j = s.joke.to_vec();
         j.sort();
         j.dedup();
         assert_eq!(j.len(), 4, "4 different joke inks: {:?}", s.joke);
         assert!(!s.joke.contains(&ON) && !s.joke.contains(&s.red));
+        // The merc total follows the DG mercs row at once; a dead row (no files) counts as off.
+        let (t, dg) = (key_idx("merc_perks"), key_idx("dg_mercs"));
+        (s.dead[dg], s.v[dg]) = (None, 1);
+        assert!(s.help(t).contains("21/69 mercs"), "{}", s.help(t));
+        s.dead[dg] = Some("DAT/DGEYES.DAT");
+        assert!(s.help(t).contains("21/60 mercs"));
+        (s.dead[dg], s.v[dg]) = (None, 0);
+        assert!(s.help(t).contains("21/60 mercs"));
         for k in ["ui_revamp", "joke_traits"] {
             s.hover = Some(key_idx(k));
             let text = format!("[{}] {}", OPTS[key_idx(k)].label, s.help(key_idx(k)));
@@ -1936,7 +1951,7 @@ pub(crate) mod tests {
         assert_eq!((s.tab, s.sheet), (0, 0));
         let mut steps = vec![];
         let v0 = s.v;
-        for t in 0..6 {
+        for t in 0..Cat::ALL.len() {
             let (tx, tw) = s.tabs[t];
             assert_eq!(s.tab_at(tx + tw / 2, TAB_BAND.1 + 5), Some(t));
             assert_eq!(s.press(tx + tw / 2, TAB_BAND.1 + 5, false, &mut steps), Act::None);
@@ -1945,17 +1960,17 @@ pub(crate) mod tests {
         assert_eq!(s.key("Tab", &mut steps), Act::None);
         assert_eq!((s.tab, s.v), (0, v0), "Tab wraps from DG to SETUP");
         s.key("Shift+Tab", &mut steps);
-        assert_eq!((s.tab, s.v), (5, v0));
-        s.key("PageDown", &mut steps);
-        assert_eq!(s.tab, 5, "PgDn stops at the last sheet");
-        s.key("PageUp", &mut steps);
         assert_eq!((s.tab, s.v), (4, v0));
+        s.key("PageDown", &mut steps);
+        assert_eq!(s.tab, 4, "PgDn stops at the last sheet");
+        s.key("PageUp", &mut steps);
+        assert_eq!((s.tab, s.v), (3, v0));
         // Insert #14551: a tab with one sheet has no plate: its place is not a button.
         let (px, py, _, _) = PLATE;
         s.hover_at(px + 3, py + 3);
         assert!(!s.plate && s.hover.is_none());
         assert_eq!(s.press(px + 3, py + 3, false, &mut steps), Act::None);
-        assert_eq!((s.tab, s.v), (4, v0));
+        assert_eq!((s.tab, s.v), (3, v0));
         s.key("Tab", &mut steps);
         s.key("Tab", &mut steps);
         assert_eq!(s.tab, 0);
@@ -2076,13 +2091,13 @@ pub(crate) mod tests {
         let mut steps = vec![];
         s.key("Tab", &mut steps);
         let mut seen = vec![];
-        for _ in 0..6 {
+        for _ in 0..7 {
             s.key("Down", &mut steps);
             seen.push(OPTS[s.hover.unwrap()].key);
         }
-        assert_eq!(seen, ["qol_keys", "arrows", "turn_warn", "item_hand", "quiet_pickup", "qol_keys"]);
+        assert_eq!(seen, ["qol_keys", "arrows", "turn_warn", "item_hand", "quiet_pickup", "help_card", "qol_keys"]);
         s.key("Up", &mut steps);
-        assert_eq!(s.hover, Some(key_idx("quiet_pickup")));
+        assert_eq!(s.hover, Some(key_idx("help_card")));
     }
 
     /// Insert #14910 Part B (#87 setup tabs): Esc and Enter from each tab and sheet, with no row marked and with the
@@ -2252,7 +2267,7 @@ pub(crate) mod tests {
         assert!(!s.row_dim(key_idx("healthy")), "1.15m counts as on");
     }
 
-    /// Insert #14013: build/game113b holds no Deadly Games files, so the three DG rows are dead: shown off, not counted,
+    /// Insert #14013: build/game113b holds no Deadly Games files, so the DG rows are dead (Guns & ammo is not: its other parts work): shown off, not counted,
     /// a click and Space do nothing (no sound, value kept), the help names the missing file and fits the panel. A row
     /// with its files (dead = None) changes as before.
     #[test]
@@ -2260,13 +2275,13 @@ pub(crate) mod tests {
         use crate::config::{DG_FACES, DG_MERCS};
         let Some((_g, mut s)) = open_setup() else { return };
         assert_eq!(&s.dead[DG_MERCS..=DG_FACES], &[Some("DAT/DGEYES.DAT"), Some("DGALT/AIMQUOTE.EDT"), Some("DAT/DGFACES.DAT")]);
-        assert!(s.dead[..DG_MERCS].iter().all(|d| d.is_none()));
+        assert!((0..DG_MERCS).all(|i| s.dead[i].is_none()));
         s.v[DG_MERCS] = 1;
         s.v[DG_FACES] = 1;
         assert_eq!(s.shown(DG_MERCS), 0, "DG rows show off");
         let mut steps = vec![];
         s.key("Shift+Tab", &mut steps);
-        assert_eq!(s.tab, 5);
+        assert_eq!(s.tab, 4);
         let (x, y) = switchbox::place(places()[DG_MERCS].slot);
         steps.clear();
         assert_eq!(s.press(x + 1, y + 2, false, &mut steps), Act::None);

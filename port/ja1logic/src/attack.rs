@@ -76,6 +76,21 @@ impl Ai {
         }
         unsafe { p.add(t as usize * 12 + 11).read() as i32 }
     }
+    /// The item row of the gun in hand of soldier `r` (guns.rs `shown`).
+    pub(super) fn hand_row(&self, r: usize) -> u8 {
+        crate::guns::shown(self.rd8_of(r, f::ITEMS), self.rd8_of(r, f::ITEMS + 8))
+    }
+    /// The gun of ours in hand of soldier `r` (mods burst and more_guns; None = a retail item).
+    pub(super) fn hand_gun(&self, r: usize) -> Option<&'static crate::guns::Gun> {
+        crate::guns::row(self.hand_row(r))
+    }
+    /// Range and damage of the gun in hand of soldier `r`.
+    pub(super) fn gun_range(&self, r: usize) -> i32 {
+        self.hand_gun(r).map_or_else(|| self.range(self.rd8_of(r, f::ITEMS)), |g| g.range as i32)
+    }
+    fn gun_damage(&self, r: usize) -> i32 {
+        self.hand_gun(r).map_or_else(|| self.b5(self.rd8_of(r, f::ITEMS)), |g| g.damage as i32)
+    }
     /// b5(t) = byte 5 of weapons entry t.
     fn b5(&self, t: u8) -> i32 {
         // SPEC GAP: the signedness of b5 is not stated; it is read as u8.
@@ -117,11 +132,10 @@ impl Ai {
             self.s16r(o, f::Y2),
         ));
         // 2.
-        let t = self.rd8(f::ITEMS);
         // Range 0: div_zero (op 47), quotient 0.
-        let q = self.cdiv(d * 50, s16(self.range(t) * 15));
+        let q = self.cdiv(d * 50, s16(self.gun_range(me) * 15));
         // 3.
-        let base = (self.b5(t) * (100 - s16(q) + c as i32 / 4) / 100) as u8 as i32;
+        let base = (self.gun_damage(me) * (100 - s16(q) + c as i32 / 4) / 100) as u8 as i32;
         // 4. Fan fix F43 (#70 row 93; 1.15m ExpectedDamage 0x72151 / 0x72181 / 0x721B6 -> tails 0x8ADDE /
         // 0x8AE03 / 0x8AE4F): helmet, item 0x31 and body armour count only at condition >= 9 (signed bytes).
         let worn = crate::fanfix::on(43);
@@ -472,7 +486,7 @@ impl Ai {
         let v = ((self.cdiv(m * 200, div) + 1) / 2) as u8 as i32;
         let v = v.min(m);
         let v = if v == 0 { 1 } else { v };
-        // Mod merc_perks (Insert #15906 part 1): Wink's pitch from Rank II costs 3 / 4.
+        // Mod merc_perks (Insert #15906 part 1): Wink's pitch costs less by rank.
         if crate::perks::pitcher(self.s, self.rd8(0x179)) {
             let rank = crate::perks::rank_of(self.rd8(0x179), self.rd8(LEVEL));
             return crate::perks::pitch_ap(self.rd8(f::ITEMS), rank, v);
@@ -709,7 +723,8 @@ impl Ai {
         let a = self.rd16(f::ANIM + 2 * self.rd8(f::ANIM_IDX) as usize);
         // a.
         if !matches!(a, 0x1B | 0x1F | 0x23) {
-            return (sap + self.weapon_ap(self.rd8(f::ITEMS))) & 0xFF;
+            let raise = self.hand_gun(self.s).map_or_else(|| self.weapon_ap(self.rd8(f::ITEMS)), |g| g.extra_ap as i32);
+            return (sap + raise) & 0xFF;
         }
         // b.
         if flag == 0 {
@@ -738,8 +753,14 @@ impl Ai {
         unsafe { p.add(y as usize * 6 + i).read() as i32 }
     }
 
-    /// "Shot AP" (`ja1_shot_ap`): a byte. tile = signed 32-bit. Only host call: 47 div_zero.
+    /// "Shot AP" (`ja1_shot_ap`): a byte. Mod burst (Insert #16242 part 4): a burst costs more than a shot.
     pub(super) fn shot_ap(&self, tile: i32) -> i32 {
+        let extra = if self.burst_mode() { self.burst_ap() } else { 0 };
+        self.one_shot_ap(tile) + extra
+    }
+
+    /// The AP of one shot. tile = signed 32-bit. Only host call: 47 div_zero.
+    fn one_shot_ap(&self, tile: i32) -> i32 {
         let y = self.hand_item();
         // 1.
         if !(1..=0x10).contains(&y) {
@@ -757,7 +778,8 @@ impl Ai {
             self.rd8(MARKSMANSHIP) as i32
         };
         // 5.
-        let d = (k / 2 + 50) * self.weapon_byte(y, 3) / 2;
+        let speed = self.hand_gun(self.s).map_or_else(|| self.weapon_byte(y, 3), |g| g.speed as i32);
+        let d = (k / 2 + 50) * speed / 2;
         // 6.
         let q = self.cdiv(200 * m, d);
         // 7.
@@ -778,7 +800,7 @@ impl Ai {
             b = crate::perks::knife_ap(b);
         }
         // Mod merc_perks (Insert #14316 slice 7): Tex's first pistol shot of a draw costs 2 less (at least 1).
-        if crate::perks::quick_draw(self.s, self.rd8(0x179), y, d0, s16(tile)) {
+        if crate::perks::quick_draw(self.s, self.rd8(0x179), crate::guns::shown(y, self.rd8(8)), d0, s16(tile)) {
             b = (b - crate::perks::DRAW_AP).max(1);
         }
         // Mod merc_perks (Insert #14879): Turtle's gun shot after a turn and a half without a step costs 3 / 4.

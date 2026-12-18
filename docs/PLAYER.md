@@ -60,17 +60,19 @@ voice. [README-dev.md](README-dev.md) describes each one.
 
 | Group | Setup tab | Mods |
 | --- | --- | --- |
-| Keys and clicks | CONTROLS | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup |
-| Tactical view | VIEW | UI revamp (experimental), Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises |
-| Cards and boxes | INFO | Help card, A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Item voice, Task chance |
-| Rules | RULES | Fixes (the bug fixes of the 1.15m patch at level 1.15m, plus those of this port at level All), Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover |
+| Keys and clicks | CONTROLS | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup, Help card |
+| Tactical view | DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises |
+| Cards and boxes | DISPLAY | A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance (Item voice is on the MODS page of the H card) |
+| Rules | RULES | Fixes (the bug fixes of the 1.15m patch at level 1.15m, plus those of this port at level All), Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover, Sweep (with Quest items) |
 | Campaign | CAMPAIGN | New Game+ (a fourth level), New traits with Joke traits (rules: [NEW_TRAITS.md](mods/new_traits.md)), Traits (how the traits show) |
+| Guns & ammo (experimental) | CAMPAIGN | One switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds (Ctrl + click on a stack marks the type that loads next), guns from dead enemies and new pictures. With Deadly Games also the Uzi and Micky, a gun dealer on some mornings, who sells gun kits. |
 | Deadly Games | CAMPAIGN | DG mercs, DG voices, DG faces |
 | Games, quick saves, cheats | SETUP, GAME plate | several save folders, kept quick saves and cheats on a quick save |
 
 ## Deadly Games (optional)
 
-Three switches on the tab CAMPAIGN add mercs, voices and faces from **Jagged Alliance: Deadly Games**.
+Three switches on the tab CAMPAIGN add mercs, voices and faces from **Jagged Alliance: Deadly Games**. The Uzi,
+the gun dealer and the picture of the Python (Guns & ammo) also need it.
 
 - You need your own GOG copy of Deadly Games, installed.
 - Put its folder into `game/`, or leave it where GOG installed it. The setup screen finds it and converts it once

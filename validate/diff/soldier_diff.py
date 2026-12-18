@@ -164,11 +164,11 @@ def run(dump, ncases, rng):
         R.buf = bytearray(sm.BW * sm.BH)
         R.draw(c0, r0, cols, rows)
         want_anchor = {s: S.anchor[s] for s in S.anchor}
-        e.uc.mem_write(e.rt(BACK), bytes(sm.BW * sm.BH))
+        e.uc.mem_write(e.rt(BACK), bytes(sm.GAME_BW * sm.GAME_BH))
         t = e.call(e.rt(VIEW_TILE), 16 * c0, 14 * r0)
         e.call(e.rt(P1), t); e.call(e.rt(P2), t); e.call(e.rt(P4), c0, r0); e.call(e.rt(P5), t)
-        b = bytes(e.uc.mem_read(e.rt(BACK), sm.BW * sm.BH))
-        orig = b"".join(b[(28 + y) * sm.BW + 32:(28 + y) * sm.BW + 32 + 16 * cols] for y in range(14 * rows))
+        b = bytes(e.uc.mem_read(e.rt(BACK), sm.GAME_BW * sm.GAME_BH))
+        orig = b"".join(b[(28 + y) * sm.GAME_BW + 32:(28 + y) * sm.GAME_BW + 32 + 16 * cols] for y in range(14 * rows))
         ours = R.window(cols, rows)
         got_anchor = {s: (e.r16(S.ptr(s) + 0x11A), e.r16(S.ptr(s) + 0x11C)) for s in want_anchor}
         if PORT is not None:

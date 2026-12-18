@@ -14,16 +14,17 @@ For players:
   [Game version](#game-version)
 - **Fixes**: [Fan fixes](#fan-fixes), [Port fixes](#port-fixes)
 - **Keys and clicks** (tab CONTROLS): [Quick keys](#quick-keys), [Turn warning](#turn-warning), [Hand](#hand),
-  [Quiet pickup](#quiet-pickup)
+  [Quiet pickup](#quiet-pickup), [Help card](#help-card-mod)
 - **Rules and campaign** (tabs RULES, CAMPAIGN): [Extras](#extras-115m-switches) (with Arrow keys and New
-  Game+), [OverEnth fix](#overenth-fix-mod), [Cover](#cover-mod), [New traits](#new-traits-mod),
-  [Deadly Games mods](#deadly-games-mods)
-- **Tactical view** (tab VIEW): [UI revamp](#ui-revamp-mod-experimental), [Menu bar](#menu-bar-mod),
-  [Enemy row](#enemy-row-mod), [Face marks](#face-marks-mod), [Hit chance](#hit-chance-mod),
-  [Item ping](#item-ping-mod), [Event log](#event-log-mod), [Noises](#noises-mod)
-- **Cards and boxes** (tab INFO): [Help card](#help-card-mod), [A.I.M. grid](#aim-grid-mod),
-  [Stat costs](#stat-costs-mod), [Stat bars](#stat-bars-mod), [Item box mods](#item-box-mods) (Item stats, Short
-  text, Item voice), [Task chance](#task-chance-mod)
+  Game+), [OverEnth fix](#overenth-fix-mod), [Cover](#cover-mod), [Sweep](#sweep-mod), [New traits](#new-traits-mod),
+  [Guns & ammo](#guns--ammo-mod-experimental), [Deadly Games mods](#deadly-games-mods)
+- **Tactical view** (tab DISPLAY): [Menu bar](#menu-bar-mod), [Enemy row](#enemy-row-mod),
+  [Face marks](#face-marks-mod), [Hit chance](#hit-chance-mod), [Item ping](#item-ping-mod),
+  [Event log](#event-log-mod), [Noises](#noises-mod); [UI revamp](#ui-revamp-mod-experimental) has only a line in
+  `ja1.cfg`
+- **Cards and boxes** (tab DISPLAY): [A.I.M. grid](#aim-grid-mod), [Stat costs](#stat-costs-mod),
+  [Stat bars](#stat-bars-mod), [Item box mods](#item-box-mods) (Item stats, Short text, Item voice),
+  [Task chance](#task-chance-mod)
 
 Questions and bug reports: https://github.com/onehalf/ja1-port/issues
 
@@ -44,7 +45,7 @@ and live checks in the running original, not from guesses.
 ## Status
 
 <!-- status:start -->
-As of 2026-12-03 (`./t status`):
+As of 2026-12-16 (`./t status`):
 
 ```
 game functions    1030   named 508 + tentative 522, unnamed 0
@@ -117,16 +118,17 @@ Common commands:
 ./t xref 0x9BBDC       # who references an address
 ./t emu <addr> args…   # run an original function in Unicorn
 ./t jactl state        # live view of the running original (validate/run_x.sh first)
-./t check              # all automated checks; run before a commit
+./t check              # all automated checks
+./t check --changed    # only the checks that your change can reach; run before a commit
 ```
 
 Read first: [CONTRIBUTING.md](../CONTRIBUTING.md) and [REVERSE.md](../REVERSE.md) (binary layout, memory map, findings).
 
 ## Starting the port
 
-![Setup tab VIEW: Face marks, Hit chance, Enemy row, Item ping](shots/mods/setup_tabs.png)
+![Setup tab DISPLAY: Menu bar, Enemy row, Face marks, Hit chance, A.I.M. grid, Item stats](shots/mods/setup_tabs.png)
 
-*The setup screen, tab VIEW.*
+*The setup screen, tab DISPLAY.*
 
 - **Play**: start `ja1-port` with no arguments. It plays the game found next to the program (or in the folder
   that `JA1_GAME_DIR` names). First the setup screen opens; its lever starts the game: the title films, then the
@@ -134,14 +136,13 @@ Read first: [CONTRIBUTING.md](../CONTRIBUTING.md) and [REVERSE.md](../REVERSE.md
 - **Setup screen**: `ja1-port --setup` (or `setup.sh` / `setup.bat` in the package) always opens the setup screen.
 - **Fullscreen**: Alt+Enter switches borderless fullscreen on or off while you play (this session only).
 
-Each option has one row on one of 6 tabs:
+Each option has one row on one of 5 tabs:
 
 - **SETUP**: window, mouse, sound, films and the GAME plate.
 - **CONTROLS**: keys and clicks.
-- **VIEW**: what the tactical view draws.
-- **INFO**: cards, boxes and numbers off the map.
+- **DISPLAY**: what the view, the cards and the boxes show.
 - **RULES**: fixes and rule changes, mostly 1.15m switches.
-- **CAMPAIGN**: the level of a new game, merc traits and Deadly Games.
+- **CAMPAIGN**: the level of a new game, merc traits, guns and Deadly Games.
 
 How the setup screen works (all keys: [keys.md](keys.md)):
 
@@ -164,18 +165,13 @@ Every mod is off by default, except **Quick keys**, **Help card** and **Item voi
 | Tab | Rows |
 | --- | --- |
 | SETUP | window and sound options, GAME plate |
-| CONTROLS | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup |
-| VIEW | UI revamp (with Scale), Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises |
-| INFO | Help card, A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Item voice, Task chance |
-| RULES | Fixes (with Old bandages), OverEnth fix, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Cover |
-| CAMPAIGN | New Game+, New traits (with Joke traits), Traits, DG mercs, DG voices, DG faces |
+| CONTROLS | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup, Help card |
+| DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises, A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance |
+| RULES | Fixes (with Old bandages), OverEnth fix, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Cover, Sweep (with Quest items) |
+| CAMPAIGN | New Game+, New traits (with Joke traits), Traits, Guns & ammo, DG mercs, DG voices, DG faces |
 
-Some options have no setup row. You change them in play:
-
-- On the MODS page of the H card: Face, Rsv AP, Place, Show marks, Unseen enemy, Last seen, Sector intel, Edge
-  scroll, Middle, Pan.
-- On the LOG tab of the H card (or with key J): Log window.
-- With the MAP and ACT tabs of UI revamp: Minimap, Action bar.
+Some options have no setup row. You change them on the MODS page of the H card in play: Face, Rsv AP, Unseen enemy,
+Last seen, Item voice, Sector intel, Edge scroll, Middle, Pan. UI revamp and its Scale have only a line in `ja1.cfg` for now.
 
 ### Games, quick saves and cheats
 
@@ -356,6 +352,175 @@ Setup tab RULES, row **Cover**. Default: off.
 
 A crouched soldier on or next to brush or a tree on the sight line is seen 15 % less far (40 % with camouflage).
 
+## Guns & ammo (mod, experimental)
+
+Setup tab CAMPAIGN, row **Guns & ammo** (`guns` in ja1.cfg). Default: off. One switch turns on all the parts in the next sections: Gun roles, Uzi + burst, New guns, Gun kit, Micky, Ammo types, Attachments, Gun drop and the new pictures.
+
+The Uzi and Micky need the files of Jagged Alliance: Deadly Games (section "Deadly Games mods"). Without them the other parts work, but no one sells a gun kit.
+
+## Gun roles (part of Guns & ammo)
+
+Each old gun gets one job.
+
+| Gun | Damage | Range | Speed | Extra AP to raise it |
+|---|---|---|---|---|
+| Colt .45 | 26 (22) | 11 | 7 | 1 |
+| Modified .45 | 34 (26) | 14 (13) | 7 | 1 |
+| M14 | 42 (34) | 28 (20) | 8 (9) | 3 (2) |
+| Modified M14 | 46 (38) | 33 (25) | 8 (9) | 3 (2) |
+| M16 | 36 | 20 (25) | 10 | 2 |
+| Modified M16 | 40 | 25 (30) | 10 | 2 |
+| Ithaca 37 (the Shotgun) | 4 pellets of 16 | 8 | 5 | 2 |
+| Mossberg 590 (the .12g Rifle) | 3 pellets of 14 | 10 | 7 | 2 |
+| Mod. Mossberg (the Mod.12g Rifle) | 3 pellets of 16 | 12 | 7 | 2 |
+
+The numbers in brackets are from 1.13b. Two revolvers also have a real name here: the .357 Magnum is the **Ruger GP100**, and the Modified .357 is the **Mod. Ruger**. The recorded item voice still says the old names.
+
+The .38 revolver, the Ruger GP100 and the Mod. Ruger never jam. Enemies use the same numbers, and the item cards show them.
+
+The pellets of one shot leave together in a cone of 8 degrees. Each pellet has its own roll to hit, and it can hit anyone in its way. One shot uses one round. The pellets have short pale trails, and some smoke stays at the muzzle.
+
+## Uzi + burst (part of Guns & ammo)
+
+This part needs Deadly Games: the setup takes the picture and the sound from your own copy.
+
+The Uzi is a 9mm gun with a clip of 15, damage 22 and range 12. It takes a silencer and a scope like the Beretta. Two Berettas on the maps (sectors 17 and 28) are Uzis, and the supply crate of day 17 holds one in place of its .357 Magnum. From day 10, 1 in 4 enemies with a Beretta has an Uzi. A map or crate that the game already set up keeps its old guns.
+
+- **Key B** sets the Uzi in the hand of the selected merc to bursts, and back to single shots. A click on the lower right corner of the gun box does the same. Both also work while you aim: the target stays, and the AP number and the hit chances change. With too few AP for a burst the gun stays on single shots.
+- Three cartridges on the gun box mean burst. They are dark when fewer than 3 rounds are left, and then the gun fires one.
+- A burst fires 3 bullets and costs 2 AP more than a shot. It has no aim clicks.
+- The recoil lowers the chance of each bullet, more so at a distance. With **Hit chance** on, the cursor shows three numbers, one per bullet.
+- Each bullet rolls its own hit, also at the next tile. A single shot at the next tile always hits, as in 1.13b.
+- Each bullet can jam the gun. A jam ends the burst.
+- Each bullet of a burst has a light trail and a flash at the muzzle. A single shot looks as in 1.13b.
+- From day 10, an enemy with an Uzi fires a burst at range 5 or less. This happens once per turn, and never in an interrupt.
+
+## New guns (part of Guns & ammo)
+
+Nine more guns use the ammo of the old guns:
+
+| Gun | Ammo | Rounds | Damage | Range | Note |
+|---|---|---|---|---|---|
+| Sharps | .38 | 6 | 34 | 20 | accurate, slow |
+| Winchester 66 | .38 | 6 | 24 | 18 | |
+| Python | .38 or .357 | 6 or 10 | 22 or 31 | 14 or 15 | never jams |
+| Thompson | .45 | 6 | 30 | 12 | bursts |
+| MP5 | 9mm | 15 | 24 | 16 | accurate, bursts |
+| Sawed-off | 12g | 6 | 4 pellets of 18 | 6 | wide cone, hard close up |
+| Remington 700 | M14 | 20 | 46 | 30 | accurate, slow |
+| FN FAL | M14 | 20 | 40 | 25 | faster than an M14 |
+| Steyr AUG | M16 | 20 | 30 | 18 | bursts |
+
+- On the maps and in the crates, 2 of 5 guns are a new gun with the same ammo. Each campaign picks other ones. The number of guns stays.
+- The maps have no .38 gun. So the Sharps and the Winchester 66 come only from A.I.M. mercs and from enemies.
+- 13 A.I.M. mercs bring a new gun in place of the old one, with the same ammo. For example, Kelly has the Remington 700 and Ivan has the Winchester 66. Mike has the Uzi when the Deadly Games files are there. The gear page at A.I.M. shows the gun. A merc who is on the team already keeps his gun.
+- 1 in 4 enemies has a new gun. The SMGs, the Remington 700, the FN FAL and the Sawed-off come from day 10. No enemy has a Steyr AUG.
+- **Key B** sets a gun with bursts to bursts of 3, as for the Uzi. A burst costs 3 AP more than a shot, and 2 AP more with the Thompson.
+- The Sharps, the Winchester 66 and the two SMGs are held and fired as long guns. They keep the sound of the old gun.
+- Each new gun has its own picture, also on the ground. The Python needs the files of Jagged Alliance: Deadly Games for its picture; without them it shows the Mod. Ruger. The new guns take no steel barrel.
+- The team store takes the new guns and the Uzi. They stand at the end of its list, after the old item types. The save file itself holds the old gun; the file `.GUN` beside it says which new gun it is. Keep the two files together.
+
+## Gun kit (part of Guns & ammo)
+
+Put the kit on the gun in the hand of a merc, in the box where a scope goes.
+
+- A condition below 75 rises to 75. A jam clears. The rounds and the attachment stay.
+- A kit works once, and not in a fight. It does not go on a gun that needs nothing.
+- The gun dealer sells it (**Micky**). No sector or crate holds one.
+- With the mod off, a kit in a save is an oil can. It is a gun kit again when the mod is on.
+
+## Micky (part of Guns & ammo)
+
+This part needs the files of Jagged Alliance: Deadly Games (section "Deadly Games mods"). A gun dealer comes to the island map on some mornings.
+
+- His first visit is on the morning of day 3, 4 or 5. The next ones come 2 to 4 days apart. A reload changes neither the days nor the goods.
+- He brings four goods, one of each: two guns and two other things. One of them can be ammo for a gun of your team. From day 11 one of the guns is always a better one.
+- What you buy goes to the team store. The money goes from the balance of the team.
+- He buys things from the team store for 15 percent of his own price. The condition does not count, so he takes the worst one of its type.
+- Mouse: BUY and SELL choose the side, a click marks a thing, the button at the right does the trade. Keys: B, S, Left, Right, Enter, and Escape to end the visit.
+- He comes once each morning. What is left of his goods goes into the file `.GUN` beside the save.
+
+## Ammo types (part of Guns & ammo)
+
+An ammo box is normal, armor piercing or hollow point. Two supply crates and the gun dealer have the two special types.
+
+| Type | Number and bar | Damage | What armor stops |
+|---|---|---|---|
+| Normal | number as in 1.13b, yellow bar | as in 1.13b | as in 1.13b |
+| Armor piercing | blue | 10% less | half |
+| Hollow point | orange | 30% more | double |
+
+- All types of a caliber lie in one stack. The bar beside the stack has one color per box. The box on top loads next.
+- The color of the number on a gun shows the type in the gun. The color of the number on a stack shows the type that loads next.
+- **Ctrl + click** on a stack marks the next type in it. This is free. A reload takes the marked type. If that type is gone, it takes another one.
+- A box of another type on a loaded gun changes the type now. This costs 4 AP in a fight and nothing outside.
+- The rounds that were in the gun stay with that gun. They load first when the gun goes back to their type. The file `.GUN` beside the save keeps them.
+- The item box tells the type and its effect, also with **Item stats** off. The box of an ammo stack has a short text then, because the 1.13b text calls each 9mm clip hollow point.
+- A campaign has at most 24 special boxes:
+  - The supply crate of day 17 (sector 18) holds 3 armor piercing boxes for the M14.
+  - The supply crate of day 26 (sector 43) holds 3 armor piercing and 2 hollow point boxes for the M16.
+  - From day 11 the ammo box of **Micky** is a special one, at twice the price. He sells at most 16. Without Deadly Games only the two crates have special boxes.
+- Pellets and the bullets of a burst have the type in the gun. Enemies always have normal rounds.
+- With the mod off, every box and every round is normal. The types come back when the mod is on.
+
+## Attachments (part of Guns & ammo)
+
+This part acts on the guns that **Gun roles**, **Uzi + burst** and **New guns** bring. A gun holds a silencer or a scope, not both. Steel makes a Modified gun with its own name, picture and card.
+
+| Gun | Silencer | Scope | Steel |
+|---|---|---|---|
+| Sawed-off | no | no | no |
+| Sharps, Winchester 66, Remington 700, FN FAL | no | yes | damage +4, range +5 |
+| Python | no | yes | damage +4, range +2 |
+| Thompson, MP5 | yes | no | no recoil |
+| Uzi, Steyr AUG | yes | yes | no recoil |
+| Ithaca 37 | no | no | tight barrel |
+| Mossberg 590 | no | yes | tight barrel |
+
+- **No recoil:** bullets 2 and 3 of a burst have the chance of bullet 1.
+- **Tight barrel:** range +3, and the pellets leave in a cone of 5 degrees, not 8.
+- The work with steel can fail, as in 1.13b.
+- With the mod off, a Modified gun in a save acts as the plain gun. It is Modified again when the mod is on.
+
+## Gun drop (part of Guns & ammo)
+
+1 in 10 dead enemies drops the gun in his hand. In 1.13b an enemy drops only what is in his pockets.
+
+- The gun is empty, and its condition is 20 to 50 %.
+- A gun of **New guns** or an Uzi drops as itself. It is not set to bursts.
+- An enemy with a gun in a pocket drops only that one, as in 1.13b.
+- Guards, allies and mercs follow 1.13b.
+- With **Sweep** on, the gun goes to the team store like any other loose item.
+
+## Sweep (mod)
+
+Setup tab RULES, row **Sweep**. Default: off. At the end of a day that won a sector, the loose items of that sector go to the team store. The next morning you find them there.
+
+An item goes to the store only when all of this is true:
+
+- A merc saw it.
+- It lies on open ground or floor, not in a crate or other furniture.
+- A merc with 15 health or more can walk to it. A closed door or deep water stops the walk.
+- It has no trap. A trapped item stays, also when nobody found the trap yet.
+- It is not a mine, a live charge, a baseball, money, a key, a note or a story item. An Uzi and the guns of New guns do
+  go to the store.
+- The store has room for it.
+
+The sweep takes the sector in which the day ends. It does not touch a sector that you won on an older day.
+
+Row **Quest items**, under Sweep. Default: off. With it on, the sweep also takes a quest item, by the same rules.
+The item goes into the second hand or a vest pocket of the first merc in the sector with room, not to the store, so
+the day end counts the quest. It counts as a pickup, but the merc says nothing. When no merc has room, the item stays
+on the floor. Keys and notes stay.
+
+## .38 box (part of Guns & ammo)
+
+The .38 ammo gets a new picture: an open box with rounds and two loose ones. You see it in the inventory, on the strip, in the team store, on the cursor and in the item box. Only the picture changes. The picture on the ground stays.
+
+## Gun pictures (part of Guns & ammo)
+
+The 14 guns of 1.13b get redrawn pictures in the inventory, on the strip, in the team store, at A.I.M. and in the item box. On the ground the two shotguns and their Modified forms get a new picture too. Only the pictures change.
+
 ## New traits (mod)
 
 Setup tab CAMPAIGN, row **New traits**. Default: off (1.13b).
@@ -386,7 +551,7 @@ Needle gets Evil Eye and Smoke gets Prankster. Not for a fair game. Rules: [docs
 
 A page of A.I.M. with all mercs on one grid.
 
-- Setup tab INFO, row **A.I.M. grid**. Default: off.
+- Setup tab DISPLAY, row **A.I.M. grid**. Default: off.
 - A.I.M. shows all mercs as 6 x 4 faces per page.
 - A sort and a filter (ALL / NOT AWAY / CAN HIRE) help you find a merc. The filter uses the same refusal rule as the game.
 - The merc page has BACK, not EXIT. You leave A.I.M. from the grid only (its EXIT or Escape).
@@ -400,7 +565,7 @@ A page of A.I.M. with all mercs on one grid.
 
 The chance of a shot, under the aim cursor.
 
-- Setup tab VIEW, row **Hit chance**. Default: off.
+- Setup tab DISPLAY, row **Hit chance**. Default: off.
 - The combat aim step shows the chance under the red reticule: Chance to hit x Line of fire.
   - White: a clear path.
   - Yellow: trees or a window lower the chance.
@@ -421,7 +586,7 @@ The chance of a shot, under the aim cursor.
 
 What wounds and low breath cost a merc.
 
-- Setup tab INFO, row **Stat costs**. Default: off.
+- Setup tab DISPLAY, row **Stat costs**. Default: off.
 - A held click on a merc's bars grows the stat card by these rows:
   - AP/TURN: AP per turn of max AP.
   - WOUNDS and BREATH: the AP and the hit chance that wounds and low breath cost. Example: `AP-2 HIT-14%` means the merc hits 14 % less often than when fit (a share of the chance, not points).
@@ -438,7 +603,7 @@ What wounds and low breath cost a merc.
 
 A bar for each stat in the inventory stat box (the progress view).
 
-- Setup tab INFO, row **Stat bars**. Default: off.
+- Setup tab DISPLAY, row **Stat bars**. Default: off.
 - A left click on the inventory stat box (no item on the pointer) shows a bar per stat in place of the numbers. Another click shows the numbers again.
 - Gold: practice toward the next point (for the level: toward the next level).
 - Red (Larry, Moses, Pops): what is left before a point is lost.
@@ -455,7 +620,7 @@ A bar for each stat in the inventory stat box (the progress view).
 
 A top strip with three buttons in place of six.
 
-- Setup tab VIEW, row **Menu bar**. Default: off.
+- Setup tab DISPLAY, row **Menu bar**. Default: off.
 - The top strip of the tactical screen shows DONE, INV and MENU.
 - A click on MENU opens a list under it: MAP, TRAV, OPT, HELP, MODS and ABORT.
   - A click on an item does what its 1.13b button does.
@@ -477,10 +642,10 @@ UI revamp is experimental. The work is not finished, and parts of the screens ch
 
 A much bigger map view in a big window.
 
-- Setup tab VIEW, row **UI revamp**. Default: off.
+- No setup row while the mod is on hold: write `ui_revamp = on` in ja1.cfg. Default: off.
 - It needs a window of at least 1280 x 720.
 - The tactical screen fills the window at a whole scale. The top strip is in the middle at the top. The 8 merc faces are in one row at the bottom. The hand item box is in the left corner. The map view is much bigger round them.
-- Row **Scale** (under UI revamp). Values: Auto (default), 2x to 8x. Auto picks the biggest scale with 540 game pixels of height (else 360). 2x to 8x pick that scale, or the biggest smaller one that fits.
+- Line `ui_scale` in ja1.cfg. Values: Auto (default), 2x to 8x. Auto picks the biggest scale with 540 game pixels of height (else 360). 2x to 8x pick that scale, or the biggest smaller one that fits.
 - Past a sector edge the map shows the next sector's ground under a black checker. A click there does nothing.
 - A click anywhere else on the map reaches the game at its tile. The tile cursor shows there.
 - The mouse wheel over the map moves it one step up or down. Shift + wheel moves it left or right. Ctrl + wheel zooms the map (so do PgUp and PgDn).
@@ -520,7 +685,7 @@ ended: the enemies saw him before (amber eye).*
 
 Small marks on each merc portrait that show what the enemies know of the merc.
 
-- Setup tab VIEW, row **Face marks**. Default: off. With it off the panel is the same as in 1.13b.
+- Setup tab DISPLAY, row **Face marks**. Default: off. With it off the panel is the same as in 1.13b.
 - Top-right corner: what the enemies know of that merc. Spotting is per merc, not per squad.
   - **Red eye**: an enemy sees the merc now.
   - **Amber eye**: enemies saw the merc before and know the last place.
@@ -555,8 +720,8 @@ Rows under Face marks (H card MODS page only):
 
 A window that lists what happens in a fight.
 
-- Setup tab VIEW, row **Event log**. Default: off. Off = 1.13b.
-- Key **J** shows or hides the log window over the lower part of the map. The LOG WINDOW switch on the help card's LOG tab is the same choice.
+- Setup tab DISPLAY, row **Event log**. Default: off. Off = 1.13b.
+- Key **J** shows or hides the log window over the lower part of the map. Row **Log window** (under Event log) is the same choice.
 - It lists the turn heads, interrupts, kills, each shot with HIT and its damage or MISS, and what the mercs say.
 - The mouse wheel over the window scrolls back.
 - The window is a hole in the map. A click there does nothing in the game, and the pointer is the arrow. A hold that starts on the map keeps its map point when the mouse goes over the window.
@@ -586,7 +751,7 @@ A thin bar at the window's right edge shows which part of the span is on screen.
 
 A row of enemy busts at the top of the map view.
 
-- Setup tab VIEW, row **Enemy row**. Default: off. Off = 1.13b.
+- Setup tab DISPLAY, row **Enemy row**. Default: off. Off = 1.13b.
 - The row sits in the top strip with Menu bar on.
 - One bust for each enemy that your side saw in this sector and did not see die.
   - Red bust: the enemy is in sight now.
@@ -600,13 +765,13 @@ Row **Last seen** (under Enemy row; H card MODS page only; off by default): also
 
 ## Item ping (mod)
 
-Setup tab VIEW, row **Item ping**. Default: off.
+Setup tab DISPLAY, row **Item ping**. Default: off.
 
 Key **R** puts a ring on every tile in the view that holds an item that your mercs saw. The rings stay 2 seconds (longer while R is held). With the row off, key R does nothing.
 
 ## Noises (mod)
 
-Setup tab VIEW, row **Noises**. Values: Box (default, as 1.13b), View, Log.
+Setup tab DISPLAY, row **Noises**. Values: Box (default, as 1.13b), View, Log.
 
 It sets where the line "NAME hears a ... noise" goes.
 
@@ -618,7 +783,7 @@ Every value also writes the full line to the event log.
 
 ## Help card (mod)
 
-Setup tab INFO, row **Help card**. Default: on. Off = no card (1.13b has no help screen).
+Setup tab CONTROLS, row **Help card**. Default: on. Off = no card (1.13b has no help screen).
 
 Key **H** in the tactical view opens a card over the map with the keys and the mouse of the screen.
 
@@ -628,7 +793,7 @@ Key **H** in the tactical view opens a card over the map with the keys and the m
 
 ## Item box mods
 
-Three rows change the item box (the box that an item opens in the inventory screen, at A.I.M. and on the assignment screen). They change the picture only, no game rule. All three are on setup tab INFO.
+Three rows change the item box (the box that an item opens in the inventory screen, at A.I.M. and on the assignment screen). They change the picture only, no game rule. All three are on setup tab DISPLAY.
 
 - **Item stats** (default: off). A band of stat rows under the item text.
   - A gun shows RANGE, AP/SHOT, DAMAGE, CLIP, NOISE and MODS.
@@ -642,7 +807,7 @@ Three rows change the item box (the box that an item opens in the inventory scre
 
 ## Task chance (mod)
 
-Setup tab INFO, row **Task chance**. Default: off (1.13b).
+Setup tab DISPLAY, row **Task chance**. Default: off (1.13b).
 
 - The disarm question shows `CHANCE n%` (0 to 100).
 - The merge question shows `CHANCE n% FAIL: UP TO -N` (the worst loss; no loss line at 100).
@@ -652,7 +817,7 @@ The numbers come from the same formulas as the roll.
 
 ## Deadly Games mods
 
-Three mods take mercs, voices and faces from **Jagged Alliance: Deadly Games** (Sir-tech, 1995) into the port. You need your own copy of Deadly Games (the GOG version). No Deadly Games file ships with the port. A converter makes the mod files from your copy, once.
+Four mods take mercs, voices, faces and the gun dealer Micky from **Jagged Alliance: Deadly Games** (Sir-tech, 1995) into the port. You need your own copy of Deadly Games (the GOG version). No Deadly Games file ships with the port. A converter makes the mod files from your copy, once.
 
 ### What you need
 

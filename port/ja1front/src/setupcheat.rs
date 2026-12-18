@@ -258,10 +258,8 @@ pub fn info_get(dir: &Path, key: &str) -> Option<String> {
     })
 }
 
-/// Sets `key = val` in the GAME.TXT of `dir` (the other lines stay; a missing file gets this line only).
-fn info_set(dir: &Path, key: &str, val: &str) -> Result<(), String> {
-    let p = crate::iso::any_case(&dir.join(crate::games::INFO));
-    let t = std::fs::read_to_string(&p).unwrap_or_default();
+/// The GAME.TXT text `t` with `key = val` (the other lines stay; an empty text gets this line only).
+fn info_set(t: &str, key: &str, val: &str) -> String {
     let mut found = false;
     let mut out: Vec<String> = t
         .lines()
@@ -276,7 +274,7 @@ fn info_set(dir: &Path, key: &str, val: &str) -> Result<(), String> {
     if !found {
         out.push(format!("{} = {}", key, val));
     }
-    std::fs::write(&p, out.join("\n") + "\n").map_err(|e| format!("{}: {}", p.display(), e))
+    out.join("\n") + "\n"
 }
 
 /// Item 5: the cheats used in the game of `dir` (0 = none; the GAMES help line says "Cheats used" when > 0).
@@ -285,8 +283,17 @@ pub fn cheats_used(dir: &Path) -> u32 {
 }
 
 /// Items 1, 4, 5, 6: cheat `c` on the QUICK.SAV of game folder `dir` at once (no APPLY). Before the first cheat on
-/// this QUICK.SAV the day files are kept as `CHEAT hh:mm` (returned). Err = the red help line; the file stays.
+/// this QUICK.SAV the day files are kept as `CHEAT hh:mm` (returned). Err = the red help line; the files stay.
+/// Insert #16326 part 2: the side files that fit the old QUICK.SAV get the hash of the new one (no cheat changes the
+/// order of the team store, so the record numbers in QUICK.GUN stay right). QUICK.SAV, its side files and GAME.TXT change
+/// together or not at all.
 pub fn cheat_game(dir: &Path, base: &World, jagged: &[u8], c: Cheat, ns: u128) -> Result<Option<PathBuf>, String> {
+    cheat_game_at(dir, base, jagged, c, ns, None)
+}
+
+/// `cheat_game`; `fail_at` (tests) = the number of the file whose write fails.
+fn cheat_game_at(dir: &Path, base: &World, jagged: &[u8], c: Cheat, ns: u128, fail_at: Option<usize>)
+                 -> Result<Option<PathBuf>, String> {
     if crate::games::held(dir) {
         return Err("The game runs in another copy of the port: close it first.".into());
     }
@@ -295,16 +302,24 @@ pub fn cheat_game(dir: &Path, base: &World, jagged: &[u8], c: Cheat, ns: u128) -
     };
     let q = std::fs::read(&path).map_err(|e| format!("{}: {}", path.display(), e))?;
     let out = cheat_quick(base, jagged, &q, c)?;
+    let mut files = vec![(path.clone(), out.clone())];
+    files.extend(crate::sidesave::rebound(&path, &q, &out)?);
+    let info = crate::iso::any_case(&dir.join(crate::games::INFO));
+    let t = std::fs::read_to_string(&info).unwrap_or_default();
+    let t = info_set(&info_set(&t, CHEATS_KEY, &(cheats_used(dir) + 1).to_string()), SUM_KEY, &sum(&out));
+    files.push((info, t.into_bytes()));
     let mut kept = None;
     if info_get(dir, SUM_KEY).as_deref() != Some(sum(&q).as_str()) {
         let (folder, name) = quickkeep::word_folder(&dir.join(quickkeep::KEPT), ns, "CHEAT");
         kept = quickkeep::keep(dir, &folder, &name, quickkeep::Reason::Cheat, true, ns)?;
     }
-    let part = dir.join(".part-QUICK.SAV");
-    std::fs::write(&part, &out).map_err(|e| format!("{}: {}", part.display(), e))?;
-    std::fs::rename(&part, &path).map_err(|e| format!("{}: {}", path.display(), e))?;
-    info_set(dir, CHEATS_KEY, &(cheats_used(dir) + 1).to_string())?;
-    info_set(dir, SUM_KEY, &sum(&out))?;
+    if let Err(e) = crate::savewrite::write_all(&files, fail_at) {
+        // no cheat, so no CHEAT set: UNDO must not offer one
+        if let Some(k) = &kept {
+            let _ = std::fs::remove_dir_all(k);
+        }
+        return Err(format!("{}: {}", path.display(), e));
+    }
     Ok(kept)
 }
 
@@ -541,6 +556,108 @@ mod tests {
         undo(&g).unwrap().unwrap();
         assert!(std::fs::read(g.join("QUICK.SAV")).unwrap() == q, "UNDO did not give the old bytes back");
         let _ = std::fs::remove_dir_all(&g);
+    }
+
+    /// Insert #16326 part 2: the side files go with the save through each cheat and UNDO.
+    #[test]
+    fn side_files_go_with_the_cheat() {
+        crate::sidesave::run_alone("setupcheat::tests::side_files_go_with_the_cheat", side_files_case);
+    }
+
+    /// The files of folder `g` (GAME.TXT too, no kept sets), by name.
+    fn folder(g: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut v: Vec<_> = std::fs::read_dir(g).unwrap().flatten().filter(|e| e.path().is_file())
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())).collect();
+        v.sort();
+        v
+    }
+
+    fn side_files_case() {
+        use ja1logic::guns::{mark_of, store_type, BURST, GUN_ROLES, MORE_GUNS};
+        let Some((base, jagged, dir)) = setup() else { return };
+        ja1logic::fanfix::extra_set([GUN_ROLES, BURST, MORE_GUNS].iter().fold(0, |m, x| m | 1 << (x - 1)));
+        let g = std::env::temp_dir().join(format!("ja1-cheat-sides-{}", std::process::id()));
+        let mut runs = 0;
+        for name in ["QUICK_t10.SAV", "QUICK_t2.SAV", "QUICK_s59start.SAV"] {
+            let Ok(q) = std::fs::read(dir.join(name)) else { continue };
+            // the quick save with our guns in the team store: an Uzi and a new gun between two Berettas
+            let mut w = base.clone();
+            let theme = quicksave::restore(&mut w, &jagged, &q).unwrap();
+            for (t, m, n, c) in [(3u8, 0u8, 15u8, 90u8), (3, 0x7A, 4, 80), (3, 0, 7, 80), (3, mark_of(6, true), 1, 70)] {
+                w.stash_records.push([store_type(t, m), n, c]);
+                w.stash_counts[t as usize] += 1;
+            }
+            w.stash_records.sort_by_key(|&[t, _, c]| (t, std::cmp::Reverse(c as i8)));
+            let q = quicksave::write(&w, theme);
+            let stats = [[7u8; 12]; 8];
+            // what a load of the folder gives: the store with its marks, the seed, and that each side file is valid
+            let load = |g: &Path| {
+                let p = crate::iso::any_case(&g.join("QUICK.SAV"));
+                let q = std::fs::read(&p).unwrap();
+                let mut w = base.clone();
+                quicksave::restore(&mut w, &jagged, &q).unwrap();
+                crate::gunsave::after_load(&p, &q);
+                crate::gunsave::stash_load(&p, &q, &mut w.stash_records);
+                let rd = |n: &str| std::fs::read(g.join(n)).unwrap();
+                let ok = [
+                    crate::dayloop::day_stats_from(&q, &rd("QUICK.STS")).is_some_and(|x| x.0 == stats),
+                    crate::perksave::side_chunks(&q, &rd("QUICK.FND")) == Some(vec![(1, vec![5; 9])]),
+                    crate::daylog::Log::parse(&q, &rd("QUICK.DLG")).is_some_and(|l| l.lines.len() == 1),
+                    crate::dgsave::side_records(&q, &rd("QUICK.DGM")).is_some(),
+                ];
+                (w.stash_records, ja1logic::guns::campaign(), ok)
+            };
+            for c in [Cheat::Funds(5000), Cheat::Heal, Cheat::Medkits, Cheat::Aim(5), Cheat::Armor] {
+                if !can(&w, c) {
+                    continue;
+                }
+                for stale in [false, true] {
+                    let _ = std::fs::remove_dir_all(&g);
+                    std::fs::create_dir_all(&g).unwrap();
+                    std::fs::write(g.join("QUICK.SAV"), &q).unwrap();
+                    let of: &[u8] = if stale { b"another save" } else { &q };
+                    ja1logic::guns::campaign_set(0x1234_5678);
+                    crate::gunsave::after_write(&g.join("QUICK.SAV"), &q, &w.stash_records);
+                    std::fs::write(g.join("QUICK.STS"), crate::dayloop::day_stats_file(of, &stats, &[])).unwrap();
+                    std::fs::write(g.join("QUICK.FND"), crate::perksave::tagged_bytes(of, &[(1, vec![5; 9])])).unwrap();
+                    let mut l = crate::daylog::Log::default();
+                    l.push(3, 60, "a line");
+                    std::fs::write(g.join("QUICK.DLG"), l.bytes(of)).unwrap();
+                    std::fs::write(g.join("QUICK.DGM"), crate::dgsave::side_bytes(of, &vec![9; 77 * 0x5A])).unwrap();
+                    let (old, first) = (folder(&g), load(&g));
+                    assert_eq!((&first.0, first.1, first.2), (&w.stash_records, 0x1234_5678, [!stale; 4]), "{name} {c:?}: the set before");
+                    assert!(first.0.iter().filter(|r| r[0] >= 136).count() == 2, "no gun of ours in the store");
+                    cheat_game(&g, &base, &jagged, c, 1_700_000_000_000_000_000).unwrap();
+                    assert!(std::fs::read(g.join("QUICK.SAV")).unwrap() != q);
+                    ja1logic::guns::campaign_set(0);
+                    assert_eq!(load(&g), first, "{name} {c:?} stale {stale}: after the cheat");
+                    for (n, b) in folder(&g).iter().filter(|_| stale) {
+                        if ["QUICK.STS", "QUICK.FND", "QUICK.DLG", "QUICK.DGM"].contains(&n.as_str()) {
+                            assert!(old.iter().any(|o| &o.0 == n && &o.1 == b), "{n}: a stale file changed");
+                        }
+                    }
+                    undo(&g).unwrap().unwrap();
+                    ja1logic::guns::campaign_set(0);
+                    assert_eq!(load(&g), first, "{name} {c:?} stale {stale}: after UNDO");
+                    let now = folder(&g);
+                    assert!(old.iter().all(|o| now.contains(o)), "{name} {c:?}: UNDO does not give the old set");
+                    runs += 1;
+                    if stale || c != Cheat::Funds(5000) {
+                        continue;
+                    }
+                    // a failed write of each of the 7 files: the folder is as before, with no kept set and no part file
+                    let kept = quickkeep::list(&g).len();
+                    for at in 0..7 {
+                        let r = cheat_game_at(&g, &base, &jagged, c, 1_700_000_100_000_000_000, Some(at));
+                        assert!(r.is_err(), "file {at}: no error");
+                        assert!(folder(&g) == now, "file {at}: the folder is not as before");
+                        assert_eq!(quickkeep::list(&g).len(), kept, "file {at}: a kept set of a cheat that failed");
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&g);
+        assert!(runs >= 12, "only {runs} runs");
     }
 
     /// The CHEATS sheet uses a new-game world as base: a cheat gives the same file on the day-3 world.

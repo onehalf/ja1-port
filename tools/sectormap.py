@@ -13,7 +13,7 @@ JAGGED.DAT (LoadJaggedDat 0x371BC) from 0x3470: 34 remap tables x 256 (pointers 
 Sprite numbers (offsets into the TILES table 0xA8C48): t0 -> t0, t1 -> 157+t1, t2/t3 -> 413+v, shadows -> 1293+k.
 
 Redraw = TacticalRedraw 0x176C8; visible window = cols x rows tiles from the view's top-left tile, tile (c, r) of the
-window at back-buffer (32+16c, 28+14r), pitch 0x180. Static passes modelled here (fog flag 0x92DDB = 1, shadows flag
+window at back-buffer (32+16c, 28+14r), pitch 0x180 (our buffer: pitch BW, wide enough for the whole map). Static passes modelled here (fog flag 0x92DDB = 1, shadows flag
 0x1163BC = 1, as in play):
   1  0x169E8 window:       t0 if (cls93B4C[t1] && cls93C4C[t3]) || t3 == 0x73;  t1 if t1 && t1cls < 6 && t3 != 0x73;
                            t2 if t2 && t2cls < 12.  t7 path marks. (ground items, t3 1..9 animations: not modelled)
@@ -34,7 +34,9 @@ from pcx import png
 
 REC, NT, W = 0x3D41, 56 * 56, 56
 T1, T2, SH = 157, 413, 1293
-BW, BH = 0x180, 28 + 14 * 57 + 28            # back buffer pitch 0x180; tall enough for a whole-map window
+GAME_BW, GAME_BH = 0x180, 28 + 14 * 57 + 28  # the original's back buffer 0x22A4EF: pitch 0x180 (a 14-column window fits)
+BW, BH = 32 + 16 * 58 + 32, 28 + 14 * 58 + 28  # our buffer: wide enough for a whole 56-column map (0x180 wrapped it
+                                              # every 24 columns); the window starts at (32, 28) in both
 
 
 class Tables:
@@ -87,6 +89,7 @@ class Renderer:
         self.raw = bank(cd_read(f"DAT/TILES{tileset}.DAT"))
         self.buf = bytearray(BW * BH)
         self.sol = None        # Soldiers (below) to draw soldiers in pass 4; None = the static scene only
+        self.pics = {}         # map index -> pixels from the tile corner: picture records (tools/newpics.py)
         self.roofs = True      # g_roofsOn 0x92DDB: False = every t0 and tall t1 drawn, no roofs (debug key Alt+Q)
 
     def soldier(self, slot, c0, r0, cols, rows):
@@ -140,7 +143,10 @@ class Renderer:
                 b[o] = d[b[o]] if v == 0x1C else a[v]
 
     def blit(self, i, x, y):
-        b, s = self.buf, self.spr[i]
+        self.put(self.spr[i], x, y)
+
+    def put(self, s, x, y):
+        b = self.buf
         for (dx, dy), v in s.items():
             o = (y + dy) * BW + x + dx
             if 0 <= o < len(b):
@@ -208,7 +214,12 @@ class Renderer:
                     if inside and 0 <= i and T[i][1] in (0x41, 0x60):
                         self.blit(T1 + T[i][1], x + 16, y - 14)
                 if tb.t1cls[t1] >= 7 and inside:
-                    if tb.c93c4c[t3] or not self.roofs:
+                    pic = self.pics.get((r0 + r) * W + c0 + c)
+                    if not (tb.c93c4c[t3] or not self.roofs):
+                        pass
+                    elif pic is not None:
+                        self.put(pic, x, y)
+                    else:
                         self.blit(T1 + t1, x - 2 if t1 > 0x82 else x, y - 1 if t1 > 0x82 else y)
                 elif tb.t1cls[t1] == 6:
                     e = 3 * (t1 - 0x27)
@@ -236,7 +247,7 @@ def settled_back_buffer(g, n=12):
     seen = collections.Counter()
     for _ in range(n):
         with g.frozen():
-            seen[g.mem(0x22A4EF, BW * BH)] += 1
+            seen[g.mem(0x22A4EF, GAME_BW * GAME_BH)] += 1
         time.sleep(0.04)
     buf, k = seen.most_common(1)[0]
     print(f"back buffer: {len(seen)} distinct of {n} reads, using one seen {k}x")
@@ -272,7 +283,7 @@ def main(argv):
     out = argv[argv.index("--out") + 1] if "--out" in argv else os.path.join(ROOT, "gfx", name + ".png")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     if live and "--cmp" in argv:
-        ref = b"".join(bytes(back[(28 + y) * BW + 32:(28 + y) * BW + 32 + w]) for y in range(h))
+        ref = b"".join(bytes(back[(28 + y) * GAME_BW + 32:(28 + y) * GAME_BW + 32 + w]) for y in range(h))
         same = sum(a == b for a, b in zip(ref, pix))
         print(f"view {view}: {same}/{len(ref)} = {100 * same / len(ref):.2f}% pixels equal the back buffer")
         G = w + 4

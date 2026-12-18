@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::iso::Iso;
 
 /// The converter version in DGMOD-BACKUP/FILES.TXT (`version` row): a folder made by an older one converts again.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 5;
 pub const BACKUP: &str = "DGMOD-BACKUP";
 pub const GOG_DG: &str = "Jagged Alliance - Deadly Games";
 
@@ -64,6 +64,37 @@ const PST_TEXT: &[(usize, &str)] = &[(0, "That's not what you owe me! Don't thin
 pub const PERK_LARRY: usize = 12;
 const PERK_DG_Q: usize = 31;
 const PERK_JA_Q: usize = 29;
+/// Insert #16242 part 3: the Uzi of Deadly Games (its item 11) for the mod `burst`, as members of `DAT/DGGUNS.DAT`:
+/// UZI.PIC = picture 25 of INV.DAT (42 x 16, the width of every gun), UZI.SPR = ground sprite 25 of SINV.DAT (compiled),
+/// UZI.8 = its shot sound from FX/OVER. SNAKE.PIC = picture 23 of INV.DAT (its item 9): gunart.rs makes the Python
+/// of the mod `more_guns` from it (Insert #16297 part 9).
+pub const GUNS_FILE: &str = "DAT/DGGUNS.DAT";
+const UZI_PIC: usize = 25;
+/// The Uzi with a piece at the muzzle: the picture of our Modified Uzi (UZIMOD.PIC, Insert #16340 part 2).
+const UZIMOD_PIC: usize = 26;
+const SNAKE_PIC: usize = 23;
+const GUN_PIC_LEN: usize = 42 * 16;
+/// Insert #16340 part 4: the gun dealer of Deadly Games for the mod `micky`, as members of `DAT/DGMICK.DAT`, each byte as
+/// in Deadly Games: MICK.PCC (the panel, 216 x 120), MICKBOX.PCC (the box, 140 x 81), 96 (his face strip, 148 x 69),
+/// MICKY.EDT (all his lines, 200 bytes each) and MIC<n>.8, the voice of each line n of `MICK_LINES`.
+pub const MICK_FILE: &str = "DAT/DGMICK.DAT";
+const MICK_PICS: [(&str, usize, usize); 3] = [("MICK.PCC", 216, 120), ("MICKBOX.PCC", 140, 81), ("96", 148, 69)];
+/// The voice archives of the CD with whole lines (96M1 and 96M2 hold the numbers of his offers: we have set prices).
+const MICK_VOICES: [&str; 3] = ["MIC/96A", "MIC/96B", "MIC/96C"];
+/// His lines by the moment that they fit, chosen by their words (MICKY.EDT). His lines about offers, bids and the
+/// number of goods stay out: our Micky has four goods at set prices.
+#[rustfmt::skip]
+pub const MICK_LINES: [(&str, &[usize]); 9] = [
+    ("first", &[0, 1, 2, 3, 4]), // the first visit
+    ("again", &[8, 9, 19, 20, 25]), // a later visit, the player bought before
+    ("looker", &[5, 6, 21, 22]), // a later visit, the player did not buy
+    ("sell", &[105, 106, 107, 108]), // the SELL side opens
+    ("bought", &[152, 153, 155, 156]), // the player buys a thing
+    ("sold", &[157, 158, 159, 160]), // the player sells a thing
+    ("refuse", &[116, 173, 175]), // a thing that he does not take
+    ("leave", &[74, 76, 77]), // the player leaves without a deal
+    ("bye", &[162, 163, 164]), // the player leaves after a deal
+];
 const SNDS_ALT: [&str; 9] = ["ATT.8", "OK.8", "HIT.8", "DIE.8", "BAD.VOC", "GOOD.VOC", "EMPTY.VOC", "NOTHING.VOC", "HMM.VOC"];
 
 /// One quote category: (CD folder, JA1 file, JA1 slots, DG file, DG slots, JA1 slot -> DG slot, DG member name suffix,
@@ -203,6 +234,18 @@ pub fn arc_read(d: &[u8]) -> Vec<(String, Vec<u8>)> {
         }
     }
     out
+}
+
+/// Entry `n` of an offset bank (offsetbank.rs: count, offsets from the end of the table, data), up to the next offset.
+fn bank_entry(b: &[u8], n: usize) -> Option<&[u8]> {
+    let word = |k: usize| b.get(4 * k..4 * k + 4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as usize);
+    let count = word(0)?;
+    if n >= count {
+        return None;
+    }
+    let data = b.get(4 + 4 * count..)?;
+    let end = if n + 1 < count { word(n + 2)? } else { data.len() };
+    data.get(word(n + 1)?..end)
 }
 
 /// A Sir-tech archive (tools/dgswap.py arc_write): header (name, cap, members + 1), entries, data at cap * 0x20.
@@ -492,6 +535,35 @@ impl Conv {
         Ok(())
     }
 
+    /// `MICK_FILE` from the members `main` of the Deadly Games DAT/MAIN.DAT, his text and his voice archives.
+    fn micky(&mut self, main: &HashMap<String, Vec<u8>>) -> io::Result<Vec<u8>> {
+        let mut out = vec![];
+        for (m, w, h) in MICK_PICS {
+            let b = main.get(m).ok_or_else(|| err(format!("no {} in DG DAT/MAIN.DAT", m)))?;
+            let (pw, ph, ..) = pcx_decode(b)?;
+            if (pw, ph) != (w, h) {
+                return Err(err(format!("DG picture {}: {} x {}", m, pw, ph)));
+            }
+            out.push((m.to_string(), b.clone()));
+        }
+        let text = self.dg_cd.read("EDT/MICKY.EDT")?;
+        let mut voice = HashMap::new();
+        for a in MICK_VOICES {
+            voice.extend(self.dg_arc(a)?.into_iter().map(|(n, b)| (n.to_ascii_uppercase(), b)));
+        }
+        let mut lines: Vec<usize> = MICK_LINES.iter().flat_map(|(_, l)| l.iter().copied()).collect();
+        lines.sort_unstable();
+        let voices = lines.iter().map(|&n| {
+            let m = format!("MIC{}.8", n);
+            let b = voice.remove(&m).filter(|b| !b.is_empty() && !first(rec(&text, 200 * n)).is_empty());
+            b.map(|b| (m, b)).ok_or_else(|| err(format!("DG Micky line {} has no text or no voice", n)))
+        }).collect::<io::Result<Vec<_>>>()?;
+        out.push(("MICKY.EDT".into(), text));
+        out.extend(voices);
+        // one empty entry at the end: the readers take `members + 1` entries, and the data starts with no zero byte
+        Ok(arc_write(b"dgmick", &out, out.len() + 2))
+    }
+
     fn build(&mut self) -> io::Result<Files> {
         let mut files = Files::new();
         let dg_in: Vec<usize> = DG_IDS.filter(|&d| d != DG_SKIP).collect();
@@ -640,6 +712,22 @@ impl Conv {
         files.insert("DAT/MF2.DAT".into(), arc_write(first(&mf[..16]), &items, mcap));
         files.insert("DAT/DGEYES.DAT".into(),
                      DG_IDS.map(|d| if d + SHIFT == EMPTY { 0 } else { eye_row(&sheet, 320, d + SHIFT) }).collect());
+        // 5. the Uzi (Insert #16242 part 3)
+        let mut uzi = vec![];
+        for (bank, member) in [("DAT/INV.DAT", "UZI.PIC"), ("DAT/SINV.DAT", "UZI.SPR")] {
+            let b = self.dg_cd.read(bank)?;
+            let e = bank_entry(&b, UZI_PIC).filter(|e| if member == "UZI.PIC" { e.len() == GUN_PIC_LEN } else { !e.is_empty() });
+            uzi.push((member.to_string(), e.ok_or_else(|| err(format!("no Uzi picture in DG {}", bank)))?.to_vec()));
+        }
+        let shot = self.dg_arc("FX/OVER")?.into_iter().find(|(n, _)| n.eq_ignore_ascii_case("UZI.8"));
+        uzi.push(("UZI.8".into(), shot.ok_or_else(|| err("no UZI.8 in DG FX/OVER".into()))?.1));
+        let inv = self.dg_cd.read("DAT/INV.DAT")?;
+        let snake = bank_entry(&inv, SNAKE_PIC).filter(|e| e.len() == GUN_PIC_LEN);
+        uzi.push(("SNAKE.PIC".into(), snake.ok_or_else(|| err("no revolver picture in DG DAT/INV.DAT".into()))?.to_vec()));
+        let steel = bank_entry(&inv, UZIMOD_PIC).filter(|e| e.len() == GUN_PIC_LEN);
+        uzi.push(("UZIMOD.PIC".into(), steel.ok_or_else(|| err("no picture 26 in DG DAT/INV.DAT".into()))?.to_vec()));
+        files.insert(GUNS_FILE.into(), arc_write(b"dgguns", &uzi, 5));
+        files.insert(MICK_FILE.into(), self.micky(&dmain)?);
         Ok(files)
     }
 }
@@ -871,6 +959,63 @@ mod tests {
         assert_eq!(a.len(), 3 * 0x20 + 3);
         assert_eq!(arc_read(&a), vec![("A.8".to_string(), vec![1, 2]), ("B".to_string(), vec![3])]);
         assert!(placeholder(&edt_encode("Member 12 Bug 3")) && !placeholder(&edt_encode("Member Bug ")));
+    }
+
+    /// Insert #16242 part 3: an entry of an offset bank ends at the next offset, the last one at the file end.
+    #[test]
+    fn bank_entries_end_at_the_next_offset() {
+        let mut b = vec![];
+        for w in [3u32, 0, 2, 5] {
+            b.extend(w.to_le_bytes());
+        }
+        b.extend([1, 2, 3, 4, 5, 6]);
+        assert_eq!([0, 1, 2, 3].map(|n| bank_entry(&b, n).map(|e| e.to_vec())),
+                   [Some(vec![1, 2]), Some(vec![3, 4, 5]), Some(vec![6]), None]);
+        assert_eq!(bank_entry(&b[..9], 1), None, "a table past the file end");
+    }
+
+    /// Insert #16340 part 4: Micky's file from a made-up CD folder: each member unchanged, the voices in line order, and an
+    /// error that names the fault for a picture of another size, a line with no voice and a line with no text.
+    #[test]
+    fn micky_file_members_and_faults() {
+        let cd = std::env::temp_dir().join(format!("ja1_dgmick_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&cd);
+        for d in ["MIC", "EDT"] {
+            fs::create_dir_all(cd.join(d)).unwrap();
+        }
+        let mut lines: Vec<usize> = MICK_LINES.iter().flat_map(|(_, l)| l.iter().copied()).collect();
+        lines.sort_unstable();
+        assert!(lines.windows(2).all(|w| w[0] < w[1]) && lines[lines.len() - 1] < 211, "a line twice, or past the text");
+        let write = |skip: Option<usize>| {
+            for (k, a) in MICK_VOICES.iter().enumerate() {
+                let m: Vec<_> = lines.iter().rev().filter(|&&n| (n > 78) as usize + (n > 151) as usize == k && Some(n) != skip)
+                    .map(|n| (format!("mic{}.8", n), vec![*n as u8; 3])).collect();
+                fs::write(cd.join(a), arc_write(b"96", &m, 0)).unwrap();
+            }
+        };
+        write(None);
+        let mut text = vec![b'B'; 200 * 211];
+        fs::write(cd.join("EDT/MICKY.EDT"), &text).unwrap();
+        let mut main: HashMap<String, Vec<u8>> = MICK_PICS.iter()
+            .map(|&(m, w, h)| (m.to_string(), pcx_encode(w, h, &vec![m.len() as u8; w * h], &[7; 769], &[10; 128]))).collect();
+        let mut c = Conv { game: Src::new(None, None).unwrap(), dg_hd: cd.clone(), dg_cd: Src::new(Some(&cd), None).unwrap(),
+                           prof: vec![], ja_prof: vec![], ja_greed: vec![], item: HashMap::new(), dg_items: vec![] };
+        let got = arc_read(&c.micky(&main).unwrap());
+        let mut want: Vec<(String, Vec<u8>)> = MICK_PICS.iter().map(|(m, ..)| (m.to_string(), main[*m].clone())).collect();
+        want.push(("MICKY.EDT".into(), text.clone()));
+        want.extend(lines.iter().map(|&n| (format!("MIC{}.8", n), vec![n as u8; 3])));
+        assert!(got == want, "members {:?}", got.iter().map(|(n, b)| (n, b.len())).collect::<Vec<_>>());
+        write(Some(107));
+        assert!(c.micky(&main).unwrap_err().to_string().contains("line 107 "));
+        write(None);
+        text[200 * 19..200 * 20].fill(0);
+        fs::write(cd.join("EDT/MICKY.EDT"), &text).unwrap();
+        assert!(c.micky(&main).unwrap_err().to_string().contains("line 19 "));
+        main.insert("96".into(), pcx_encode(148, 68, &vec![1; 148 * 68], &[7; 769], &[0; 128]));
+        assert!(c.micky(&main).unwrap_err().to_string().contains("picture 96: 148 x 68"));
+        main.remove("MICK.PCC");
+        assert!(c.micky(&main).unwrap_err().to_string().contains("no MICK.PCC"));
+        let _ = fs::remove_dir_all(&cd);
     }
 
     /// Insert #14698 C: a synthetic two-file install (one replaced original each in DAT/ and EDT/, one new file,

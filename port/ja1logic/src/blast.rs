@@ -71,6 +71,7 @@ impl B {
 
     // ---- Blast tile ----
     fn blast_tile(&self, c: i32, t: i32, ring: i32, kind: u32) {
+        super::barrels::touch(self.w, t, kind);
         // 1.
         let (mut dmg, mut stun, mut fx, mut flag) = (0i32, 0i32, 0u8, 1u8);
         match kind {
@@ -131,6 +132,7 @@ impl B {
         }
         // 4.
         let blaster = self.w().blaster;
+        let hand = p.s8(2);
         if (dmg != 0 || stun != 0) && blaster < 8 {
             self.a.call(op::STAT_PRACTICE, &[blaster as i32, 6, 1, 0]);
         }
@@ -204,6 +206,10 @@ impl B {
                 p.wr8(0x1C1, 1);
             }
         }
+        if (dmg != 0 || stun != 0) && p.s8(0xBA) != 4 {
+            let cond = (hand, p.s8(2));
+            crate::trace::roll(crate::trace::Roll::Blasted { to: o, kind: kind as i32, dmg, stun, item: p.rd8(0), cond });
+        }
         // 8.
         p.wr8(0x1C4, 1);
         // 9.
@@ -276,6 +282,10 @@ impl B {
 
     // ---- Blast ----
     fn blast(&self, c: i32, r: i32, kind: u32) {
+        // Insert #16389: the red drums that the blast touches go off after it.
+        super::barrels::chain(c, self.w().blaster, || self.blast_rings(c, r, kind));
+    }
+    fn blast_rings(&self, c: i32, r: i32, kind: u32) {
         self.blast_tile(c, c, 0, kind);
         for d in 1..=8 {
             // 1.
@@ -332,6 +342,7 @@ impl B {
     fn explode(&self, thrower: u8, t: i32, kind: i32, hit: i32) {
         // 1.
         let kind = if kind == 10 { 3 } else { kind };
+        crate::trace::roll(crate::trace::Roll::Blast { by: thrower, tile: t, kind });
         let (size, loud, mut vol) = match kind {
             2 => (2, 25, 30),
             3 => (3, 50, 50),

@@ -60,31 +60,30 @@ pub fn list_opts() -> String {
 }
 
 /// Insert #14391 (#87), tabs of Insert #15806 part 2: the setup tabs, in strip order. The question each one answers:
-/// SETUP the window, mouse, sound and films; CONTROLS what a key or a click does; VIEW what the tactical view draws;
-/// INFO cards, boxes and numbers off the map; RULES the results of play (Fixes and the 1.15m switches); CAMPAIGN the
-/// new game's level, merc traits and the Deadly Games content.
+/// SETUP the window, mouse, sound and films; CONTROLS what a key or a click does; DISPLAY what the view, the cards and
+/// the boxes show (2026-12-16: VIEW and INFO are one tab); RULES the results of play (Fixes and the 1.15m
+/// switches); CAMPAIGN the new game's level, merc traits, the guns and the Deadly Games content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cat {
     Setup,
     Controls,
-    View,
-    Info,
+    Display,
     Rules,
     Campaign,
 }
 
 impl Cat {
     /// The tabs in strip order.
-    pub const ALL: [Cat; 6] = [Cat::Setup, Cat::Controls, Cat::View, Cat::Info, Cat::Rules, Cat::Campaign];
+    pub const ALL: [Cat; 5] = [Cat::Setup, Cat::Controls, Cat::Display, Cat::Rules, Cat::Campaign];
 
     /// The tab name on the strip.
     pub fn name(self) -> &'static str {
-        ["SETUP", "CONTROLS", "VIEW", "INFO", "RULES", "CAMPAIGN"][self as usize]
+        ["SETUP", "CONTROLS", "DISPLAY", "RULES", "CAMPAIGN"][self as usize]
     }
 
     /// The help head of the tab.
     pub fn head(self) -> &'static str {
-        ["Setup", "Controls", "View", "Info", "Rules", "Campaign"][self as usize]
+        ["Setup", "Controls", "Display", "Rules", "Campaign"][self as usize]
     }
 
     /// The idle help of the tab: the question that it answers (#87).
@@ -92,17 +91,16 @@ impl Cat {
         [
             "Pull the lever to play. Esc or the door quits. Tabs or Tab key: the mods, by what they change.",
             "What a key or a click does. Off = as 1.13b.",
-            "What the tactical view draws. Off = as 1.13b.",
-            "Cards, boxes and numbers off the map. Off = as 1.13b.",
+            "What the view, the cards and the boxes show. Off = as 1.13b.",
             "Rules change the results of play. Most are switches of the 1.15m fan patch (DarzaR).",
-            "The level of a new game, merc traits and Deadly Games content. Off = as 1.13b.",
+            "The level of a new game, merc traits, guns and Deadly Games content. Off = as 1.13b.",
         ][self as usize]
     }
 }
 
-/// Insert #14391 (#87 mock 1), Insert #15806 part 2: the options that start the right column of their tab (the rows
+/// Insert #14391 (#87 mock 1), Insert #15806 part 2, Insert #16295 (Steady aim moved to the left column for Quest items): the options that start the right column of their tab (the rows
 /// above fill the left column; a column also ends after 7 rows).
-pub const RIGHT_TOP: [&str; 6] = ["music", "item_hand", "spotted_eye", "item_stats", "impact", "dg_mercs"];
+pub const RIGHT_TOP: [&str; 5] = ["music", "item_hand", "aim_browser", "air", "dg_mercs"];
 
 /// Where a player changes an option (Insert #15947 later item: one field in place of the lists MODS_ONLY, LOG_ONLY,
 /// NOT_ON_MODS and TAB_ONLY).
@@ -123,6 +121,9 @@ pub enum Ui {
     Log,
     /// #98 Insert #15263 part 2c: no setup row and no MODS row; a tab of the ui_revamp tab bar changes it.
     Tab,
+    /// the maintainer 2026-12-16: no row on any screen while the mod is on hold (#98 UI revamp); only its ja1.cfg line and its
+    /// variable change it.
+    File,
 }
 
 impl Opt {
@@ -133,7 +134,7 @@ impl Opt {
 
     /// Live, but never an H card MODS row (#107: the LOG tab, the tab bar or the setup row change it).
     pub fn not_on_mods(&self) -> bool {
-        matches!(self.ui, Ui::Setup | Ui::Log | Ui::Tab)
+        matches!(self.ui, Ui::Setup | Ui::Log | Ui::Tab | Ui::File)
     }
 
     /// A lever switch: two values, off then on.
@@ -187,8 +188,35 @@ pub const AIM: usize = idx("aim");
 pub const IMPACT: usize = idx("impact");
 pub const AIR: usize = idx("air");
 
-pub const OPTS: [Opt; 64] = [
-    // ---- tab SETUP (Insert #15806 part 2) ----
+pub const GUNS: usize = idx("guns");
+
+/// The parts of the mod `guns` (#123): the ja1.cfg key that each one had before 2026-12-16 and its variable. They have no
+/// row and no ja1.cfg line now. A test or a launcher can still set one variable; it wins over JA1_GUNS.
+pub const GUN_PARTS: [(&str, &str); 10] = [
+    ("gun_roles", "JA1_GUN_ROLES"), ("burst", "JA1_BURST"), ("more_guns", "JA1_MORE_GUNS"), ("attachments", "JA1_ATTACHMENTS"),
+    ("gun_drop", "JA1_GUN_DROP"), ("gun_kit", "JA1_GUN_KIT"), ("micky", "JA1_MICKY"), ("ammo_types", "JA1_AMMO_TYPES"),
+    ("gun_art", "JA1_GUN_ART"), ("ammo_art", "JA1_AMMO_ART"),
+];
+/// The parts that only change pictures: an old ja1.cfg line with one of them does not turn the mod on.
+const GUN_PICTURES: [&str; 2] = ["gun_art", "ammo_art"];
+
+/// The variables that `guns` = `v` (JA1_GUNS) gives: each part that `is_set` does not report, on; nothing with the mod off.
+pub fn guns_pairs(v: Option<&str>, is_set: impl Fn(&str) -> bool) -> Vec<(&'static str, &'static str)> {
+    if !read::guns(v) {
+        return vec![];
+    }
+    GUN_PARTS.iter().filter(|(_, e)| !is_set(e)).map(|&(_, e)| (e, "1")).collect()
+}
+
+/// The game start, after load_into_env: JA1_GUNS sets the variables of its parts.
+pub fn guns_into_env() {
+    for (k, val) in guns_pairs(std::env::var("JA1_GUNS").ok().as_deref(), |k| std::env::var_os(k).is_some()) {
+        std::env::set_var(k, val);
+    }
+}
+
+pub const OPTS: [Opt; 67] = [
+    // ---- tab SETUP ----
     Opt { key: "fullscreen", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_FULLSCREEN", values: ONOFF, default: 0,
           label: "Fullscreen", help: "ON: the whole screen; the picture keeps its shape. OFF: a window." },
     Opt { key: "window_size", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_WINDOW_SCALE",
@@ -217,7 +245,7 @@ pub const OPTS: [Opt; 64] = [
     // opens the setup screen first (main.rs), its lever starts the game. OFF = the #13506 start (title films, menu).
     Opt { key: "start_setup", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_START_SETUP", values: ONOFF, default: 1,
           label: "Setup first", help: "ON: a double-click opens this setup screen, the lever starts the game. OFF: the game starts at once." },
-    // ---- tab CONTROLS (Insert #15806 part 2) ----
+    // ---- tab CONTROLS ----
     // Insert #14169 + #14170 (page 1 slot 15): keys and clicks that 1.13b does not have; input only, no game rules.
     Opt { key: "qol_keys", cat: Cat::Controls, parent: None, live: true, kind: Kind::Input, b113: 0, ui: Ui::Both, env: "JA1_QOL_KEYS", values: ONOFF, default: 1,
           label: "Quick keys",
@@ -251,56 +279,60 @@ pub const OPTS: [Opt; 64] = [
     Opt { key: "quiet_pickup", cat: Cat::Controls, parent: None, live: false, kind: Kind::Input, b113: 0, ui: Ui::Both, env: "JA1_QUIET_PICKUP", values: ONOFF, default: 0,
           label: "Quiet pickup",
           help: "No voice and no box at a pick-up." },
-    // ---- tab VIEW (Insert #15806 part 2) ----
+    // #82 Insert #14228 (page 1 slot 16, under Fixes beside Quick keys): key H opens the help card (helpcard.rs).
+    Opt { key: "help_card", cat: Cat::Controls, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_HELP_CARD", values: ONOFF, default: 1,
+          label: "Help card",
+          help: "Key H: keys, mouse and mods on one card." },
+    // ---- tab DISPLAY ----
     // #98 Insert #15017 rule 0 (Tactical, right column under Menu bar): the tactical screen fills a big window with a
     // big map view (uirevamp.rs).
-    Opt { key: "ui_revamp", cat: Cat::View, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_UI_REVAMP", values: ONOFF, default: 0,
+    Opt { key: "ui_revamp", cat: Cat::Display, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::File, env: "JA1_UI_REVAMP", values: ONOFF, default: 0,
           label: "UI revamp",
           help: "Experimental. ON: in a big window the tactical screen shows a much bigger map; the strip and the merc faces stay at the edges. OFF: the 1.13b screen." },
     // #98 Insert #15017 rule 1 (Tactical, under UI revamp): the canvas scale (uirevamp::scale; Ctrl + wheel steps it).
-    Opt { key: "ui_scale", cat: Cat::View, parent: Some("ui_revamp"), live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_UI_SCALE",
+    Opt { key: "ui_scale", cat: Cat::Display, parent: Some("ui_revamp"), live: false, kind: Kind::Display, b113: 0, ui: Ui::File, env: "JA1_UI_SCALE",
           values: &[("auto", "0", "Auto"), ("2", "2", "2x"), ("3", "3", "3x"), ("4", "4", "4x"), ("5", "5", "5x"), ("6", "6", "6x"),
                     ("7", "7", "7x"), ("8", "8", "8x")], default: 0,
           label: "Scale",
           help: "Auto: the biggest scale with 540 game pixels of height (else 360). 2x..8x: that scale, or the biggest smaller one that fits." },
     // #103 Insert #15093 rule 8 (Tactical, under Scale; H -> MODS live row): the guard window's SECTOR mode shows an
     // enemy band for a sector next to an owned one (guardwin::enemy_band).
-    Opt { key: "sector_intel", cat: Cat::View, parent: Some("ui_revamp"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_SECTOR_INTEL", values: ONOFF, default: 0,
+    Opt { key: "sector_intel", cat: Cat::Display, parent: Some("ui_revamp"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_SECTOR_INTEL", values: ONOFF, default: 0,
           label: "Sector intel",
           help: "ON: the guard screen shows how many enemies hold a sector next to yours (none, few, some, many). OFF: unknown." },
     // #98 Insert #15017 rule 7 (CONTROLS; Insert #15466: Tactical, child of ui_revamp): the 1.13b mouse-edge scroll in the 2 px band at the wide canvas edge.
-    Opt { key: "edge_scroll", cat: Cat::View, parent: Some("ui_revamp"), live: true, kind: Kind::Input, b113: 0, ui: Ui::Mods, env: "JA1_EDGE_SCROLL", values: ONOFF, default: 1,
+    Opt { key: "edge_scroll", cat: Cat::Display, parent: Some("ui_revamp"), live: true, kind: Kind::Input, b113: 0, ui: Ui::Mods, env: "JA1_EDGE_SCROLL", values: ONOFF, default: 1,
           label: "Edge scroll",
           help: "ON: the mouse at the window edge moves the map, as in 1.13b. OFF: the window edge does not move the map." },
     // #98 Insert #15017 rule 7 (CONTROLS; Insert #15466: Tactical, child of ui_revamp): what a held middle button over the wide map does.
-    Opt { key: "middle_button", cat: Cat::View, parent: Some("ui_revamp"), live: true, kind: Kind::Input, b113: 0, ui: Ui::Mods, env: "JA1_MIDDLE_BUTTON", values: &[("drag", "0", "Drag"), ("autoscroll", "1", "Auto")], default: 0,
+    Opt { key: "middle_button", cat: Cat::Display, parent: Some("ui_revamp"), live: true, kind: Kind::Input, b113: 0, ui: Ui::Mods, env: "JA1_MIDDLE_BUTTON", values: &[("drag", "0", "Drag"), ("autoscroll", "1", "Auto")], default: 0,
           label: "Middle",
           help: "Hold the middle button on the map. DRAG: the map follows the mouse. AUTO: the map moves toward the mouse, faster when it is far." },
     // #98 Insert #15017 rule 7 (CONTROLS; Insert #15466: Tactical, child of ui_revamp): tile = the 1.13b steps; smooth = a short pixel pan of the wide map.
-    Opt { key: "view_scroll", cat: Cat::View, parent: Some("ui_revamp"), live: true, kind: Kind::Input, b113: 0, ui: Ui::Mods, env: "JA1_VIEW_SCROLL", values: &[("tile", "0", "Step"), ("smooth", "1", "Smooth")], default: 0,
+    Opt { key: "view_scroll", cat: Cat::Display, parent: Some("ui_revamp"), live: true, kind: Kind::Input, b113: 0, ui: Ui::Mods, env: "JA1_VIEW_SCROLL", values: &[("tile", "0", "Step"), ("smooth", "1", "Smooth")], default: 0,
           label: "Pan",
           help: "STEP: the map jumps one tile per step, as in 1.13b. SMOOTH: the map glides to each step (the game still moves in tile steps)." },
     // #98 Insert #15263 part 2c: whether the minimap of the ui_revamp tab bar shows (the MAP tab; Ui::Tab).
-    Opt { key: "mini_map", cat: Cat::View, parent: Some("ui_revamp"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Tab, env: "JA1_MINI_MAP", values: ONOFF, default: 0,
+    Opt { key: "mini_map", cat: Cat::Display, parent: Some("ui_revamp"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Tab, env: "JA1_MINI_MAP", values: ONOFF, default: 0,
           label: "Minimap",
           help: "ON: the minimap of the sector shows at the top right of the big view. The MAP tab switches it." },
     // #98 Insert #15263 part 2c (b): whether the action bar of the ui_revamp tab bar shows (the ACT tab; Ui::Tab).
-    Opt { key: "act_bar", cat: Cat::View, parent: Some("ui_revamp"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Tab, env: "JA1_ACT_BAR", values: ONOFF, default: 0,
+    Opt { key: "act_bar", cat: Cat::Display, parent: Some("ui_revamp"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Tab, env: "JA1_ACT_BAR", values: ONOFF, default: 0,
           label: "Action bar",
           help: "ON: the action bar shows above the merc faces of the big view. The ACT tab switches it." },
     // #97 Insert #14949 (Tactical, right column under Item ping): the top strip keeps DONE and INV and puts the other
     // buttons in one MENU list (menubar.rs).
-    Opt { key: "menu_bar", cat: Cat::View, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_MENU_BAR", values: ONOFF, default: 0,
+    Opt { key: "menu_bar", cat: Cat::Display, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_MENU_BAR", values: ONOFF, default: 0,
           label: "Menu bar",
           help: "ON: the top strip shows DONE, INV and MENU; MENU opens MAP, TRAV, OPT, HELP, MODS and ABORT. OFF: six buttons, as 1.13b." },
     // #83 Insert #14253 (page 2 slot 14): a row of sockets at the top of the map view, one per enemy seen in this
     // sector (enemyrow.rs; draw only, reads the side knowledge).
-    Opt { key: "enemy_row", cat: Cat::View, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_ENEMY_ROW", values: ONOFF, default: 0,
+    Opt { key: "enemy_row", cat: Cat::Display, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_ENEMY_ROW", values: ONOFF, default: 0,
           label: "Enemy row",
           help: "A bust per enemy seen in this sector, at the top of the view (in the top strip with Menu bar on)." },
     // #83 Insert #14253 item 5 (no setup row, page 0; acts only with enemy_row on): the gray bust on the map at the
     // last known place of each enemy out of sight.
-    Opt { key: "enemy_marks", cat: Cat::View, parent: Some("enemy_row"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_ENEMY_MARKS", values: ONOFF, default: 0,
+    Opt { key: "enemy_marks", cat: Cat::Display, parent: Some("enemy_row"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_ENEMY_MARKS", values: ONOFF, default: 0,
           label: "Last seen",
           help: "ON: a gray bust on the map where an enemy was last seen. OFF: no busts on the map." },
     // #80 hold_actions (Up / Right release actions of a right hold) left the table: Insert #14531 item 5 (the maintainer
@@ -310,77 +342,72 @@ pub const OPTS: [Opt; 64] = [
     // (RETIRED; holdhint.rs keeps the code, only the test variable JA1_HOLD_HINT=1 turns it on).
     // #79 (Insert #14172 + #14200; page 2 slot 3): a mark on each merc's face for what the enemies know of the merc
     // (panel::draw_spotted; reads the side knowledge only).
-    Opt { key: "spotted_eye", cat: Cat::View, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_SPOTTED_EYE", values: ONOFF, default: 0,
+    Opt { key: "spotted_eye", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_SPOTTED_EYE", values: ONOFF, default: 0,
           label: "Face marks",
           help: "ON: marks on each merc face. Red eye = an enemy sees him now, amber = seen before, gray = only heard. Also bleeding, swim, alone and lock marks." },
     // #79 Insert #14203 item 7: the place of the merc marks (key B in the tactical screen) and show / hide (Shift+B).
     // No setup row (setup.rs PAGE 0): the keys change them and write this file.
-    Opt { key: "marks_place", cat: Cat::View, parent: Some("spotted_eye"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_MARKS_PLACE", values: &[("a", "0", "Face"), ("b", "1", "Row"), ("c", "2", "Card")], default: 0,
+    Opt { key: "marks_place", cat: Cat::Display, parent: Some("spotted_eye"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_MARKS_PLACE", values: &[("a", "0", "Face"), ("b", "1", "Row"), ("c", "2", "Card")], default: 0,
           label: "Place",
           help: "FACE: in the corners of the face. ROW: in a row beside the face. CARD: as words on the held stat card." },
-    Opt { key: "marks_shown", cat: Cat::View, parent: Some("spotted_eye"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_MARKS_SHOWN", values: ONOFF, default: 1,
+    Opt { key: "marks_shown", cat: Cat::Display, parent: Some("spotted_eye"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_MARKS_SHOWN", values: ONOFF, default: 1,
           label: "Show marks",
           help: "ON: the marks show. OFF: they hide. Shift+B switches it in the sector." },
     // #79 Insert #14397 todo 3.4 (live switch, child of spotted_eye, on by default): whether an enemy the squad does
     // not see can give a merc its eye mark (panel::spotted_level).
-    Opt { key: "hidden_spotter", cat: Cat::View, parent: Some("spotted_eye"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_HIDDEN_SPOTTER", values: ONOFF, default: 1,
+    Opt { key: "hidden_spotter", cat: Cat::Display, parent: Some("spotted_eye"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Mods, env: "JA1_HIDDEN_SPOTTER", values: ONOFF, default: 1,
           label: "Unseen enemy",
           help: "ON: an enemy you do not see also gives the eye or ear mark. OFF: only an enemy you see gives them." },
     // #74 (Insert #13869 todo 1): the combat aim step shows the hit chance under the reticule (cursor.rs aim_label).
-    Opt { key: "aim_chance", cat: Cat::View, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_AIM_CHANCE", values: ONOFF, default: 0,
+    Opt { key: "aim_chance", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_AIM_CHANCE", values: ONOFF, default: 0,
           label: "Hit chance", help: "ON: the chance to hit shows under the aim cursor. OFF: no number, as 1.13b." },
     // #81 Insert #14210 (page 2 slot 6): key R rings the seen items on the ground in the view (cursor::ping_tiles).
-    Opt { key: "item_ping", cat: Cat::View, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_ITEM_PING", values: ONOFF, default: 0,
+    Opt { key: "item_ping", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_ITEM_PING", values: ONOFF, default: 0,
           label: "Item ping",
           help: "ON: key R puts a ring on every item your mercs saw. OFF: key R does nothing." },
     // #107 Insert #15255 slice 1: the event log window (eventlog.rs; read only: no random number, no world write).
-    Opt { key: "event_log", cat: Cat::View, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Setup, env: "JA1_EVENT_LOG", values: ONOFF, default: 0,
+    Opt { key: "event_log", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Setup, env: "JA1_EVENT_LOG", values: ONOFF, default: 0,
           label: "Event log",
           help: "ON: key J shows a window with the turns, shots, hits, kills and speech of the sector. OFF: no window." },
     // #107: whether the log window shows (key J; Ui::Log: no setup row and no MODS row).
-    Opt { key: "log_window", cat: Cat::View, parent: Some("event_log"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Log, env: "JA1_LOG_WINDOW", values: ONOFF, default: 0,
+    Opt { key: "log_window", cat: Cat::Display, parent: Some("event_log"), live: true, kind: Kind::Display, b113: 0, ui: Ui::Log, env: "JA1_LOG_WINDOW", values: ONOFF, default: 0,
           label: "Log window",
           help: "ON: the log window shows in the sector. Key J switches it." },
     // #109 Insert #15515 part 12 (design c15414): where "NAME hears a ... noise" goes. BOX = the 1.13b status box (25 s,
     // play waits); VIEW = a short line in the INTERRUPT! place for 3 s; LOG = no screen text. Each value logs the line.
-    Opt { key: "noise_msgs", cat: Cat::View, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_NOISE_MSGS", values: &[("1.13b", "0", "Box"), ("view", "1", "View"), ("log", "2", "Log")], default: 0,
+    Opt { key: "noise_msgs", cat: Cat::Display, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_NOISE_MSGS", values: &[("1.13b", "0", "Box"), ("view", "1", "View"), ("log", "2", "Log")], default: 0,
           label: "Noises",
           help: "Where a merc's 'hears a noise' line goes: the 1.13b box, a short line on the view for 3 s, or the event log only." },
-    // ---- tab INFO (Insert #15806 part 2) ----
-    // #82 Insert #14228 (page 1 slot 16, under Fixes beside Quick keys): key H opens the help card (helpcard.rs).
-    Opt { key: "help_card", cat: Cat::Info, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_HELP_CARD", values: ONOFF, default: 1,
-          label: "Help card",
-          help: "Key H: keys, mouse and mods on one card." },
     // #42 (Insert #13454), the first mod of the port: A.I.M. opens on a grid of all mercs (aimgrid.rs).
-    Opt { key: "aim_browser", cat: Cat::Info, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_AIM_BROWSER", values: ONOFF, default: 0,
+    Opt { key: "aim_browser", cat: Cat::Display, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_AIM_BROWSER", values: ONOFF, default: 0,
           label: "A.I.M. grid", help: "A.I.M. opens on a grid of all mercs (24 faces a page), with sort and filter." },
     // #73 (Insert #13869 todo 2, slice 4c; Insert #13896 page 2 slot 2): the stat card and the inventory stat box show
     // what wounds and low energy cost (panel::stat_rows).
-    Opt { key: "stat_tips", cat: Cat::Info, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_STAT_TIPS", values: ONOFF, default: 0,
+    Opt { key: "stat_tips", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_STAT_TIPS", values: ONOFF, default: 0,
           label: "Stat costs", help: "ON: the stat card shows what wounds and low breath cost. OFF: as 1.13b." },
     // #95 Insert #14934 (+ #14940): a click on the inventory stat box flips the numbers and a bar per stat toward its
     // next point (progview.rs; drawing only, no save data).
-    Opt { key: "stat_progress", cat: Cat::Info, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_STAT_PROGRESS", values: ONOFF, default: 0,
+    Opt { key: "stat_progress", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_STAT_PROGRESS", values: ONOFF, default: 0,
           label: "Stat bars",
           help: "ON: a click on the inventory stats shows bars toward the next point. OFF: as 1.13b." },
     // #85 Insert #14300 (page 2 slot 15): a band of stat rows on the item box (iteminfo::band_rows; drawing only).
-    Opt { key: "item_stats", cat: Cat::Info, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_ITEM_STATS", values: ONOFF, default: 0,
+    Opt { key: "item_stats", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_ITEM_STATS", values: ONOFF, default: 0,
           label: "Item stats",
           help: "ON: a band of stat rows on the item box (damage, range, AP, noise and more). OFF: as 1.13b." },
     // #85 Insert #14300 (page 2 slot 7): one line from docs/help/item_lines.tsv in place of the item box's full text
     // (iteminfo::rect / draw; drawing only).
-    Opt { key: "short_text", cat: Cat::Info, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_SHORT_TEXT", values: ONOFF, default: 0,
+    Opt { key: "short_text", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_SHORT_TEXT", values: ONOFF, default: 0,
           label: "Short text",
           help: "ON: one line of text on the item box. OFF: the full 1.13b text." },
     // Insert #14610: the item box without its voice (iteminfo::box_voice); on = 1.13b.
-    Opt { key: "item_voice", cat: Cat::Info, parent: None, live: true, kind: Kind::Display, b113: 1, ui: Ui::Both, env: "JA1_ITEM_VOICE", values: ONOFF, default: 1,
+    Opt { key: "item_voice", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 1, ui: Ui::Mods, env: "JA1_ITEM_VOICE", values: ONOFF, default: 1,
           label: "Item voice",
           help: "On: the item box says the item name. Off: the item box is silent." },
     // #86 Insert #14343 (page 2 slot 16, the last free one): the success chance on the disarm question (drawing only).
-    Opt { key: "action_chance", cat: Cat::Info, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_ACTION_CHANCE", values: ONOFF, default: 0,
+    Opt { key: "action_chance", cat: Cat::Display, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_ACTION_CHANCE", values: ONOFF, default: 0,
           label: "Task chance",
           help: "The success chance on the disarm and merge questions. An explosives merge shows the range of the new condition." },
-    // ---- tab RULES (Insert #15806 part 2) ----
+    // ---- tab RULES ----
     // #71 (was #70 fan_fixes): off = 1.13b as Sir-tech made it, 1.15m = the fan patch fixes (ja1logic::fanfix F ids),
     // all = 1.15m + our own port fixes (P ids). An old `fan_fixes = on` line reads as 1.15m.
     Opt { key: "fixes", cat: Cat::Rules, parent: None, live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_FIXES", values: &[("off", "off", "Off"), ("1.15m", "1.15m", "1.15m"), ("all", "all", "All")],
@@ -424,7 +451,15 @@ pub const OPTS: [Opt; 64] = [
     Opt { key: "cover", cat: Cat::Rules, parent: None, live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_COVER", values: ONOFF, default: 0,
           label: "Cover",
           help: "A crouched soldier on or next to brush or a tree on the sight line is seen 15% less far (40% with camo)." },
-    // ---- tab CAMPAIGN (Insert #15806 part 2) ----
+    // #123 Insert #16242 part 6 (ja1logic sweep.rs, extra X13).
+    Opt { key: "sweep", cat: Cat::Rules, parent: None, live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_SWEEP", values: ONOFF, default: 0,
+          label: "Sweep",
+          help: "At the end of a day that won the sector, loose items that a merc saw and can walk to go to the team's shared items." },
+    // #123 Insert #16295 (ja1logic sweep.rs, extra X14): a story item goes to a merc, so the quest counts it.
+    Opt { key: "sweep_story", cat: Cat::Rules, parent: Some("sweep"), live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_SWEEP_STORY", values: ONOFF, default: 0,
+          label: "Quest items",
+          help: "The sweep also takes quest items. Each goes into a free hand or vest pocket of a merc in the sector, not to the shared items." },
+    // ---- tab CAMPAIGN ----
     // X09 GOAHEAD (#70 row 54): 1.15m always offers the level; the rules follow the save, not this switch.
     Opt { key: "goahead", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_GOAHEAD", values: ONOFF, default: 0,
           label: "New Game+",
@@ -432,18 +467,22 @@ pub const OPTS: [Opt; 64] = [
     // #76 Insert #14316 (page 3 slot 12 until #87 places it): merc traits get new rules (ja1logic perks.rs).
     Opt { key: "merc_perks", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_MERC_PERKS", values: ONOFF, default: 0,
           label: "New traits",
-          help: "21 mercs get a new trait. Old traits get new names. Rules: NEW_TRAITS.md." },
+          help: "WIP. 21/60 mercs have a new trait. Old traits get new names. Rules: NEW_TRAITS.md." },
     // #76 Insert #15349 part 1: group switch of the joke traits (Murderer first); only with merc_perks on. Insert #15806
     // part 1: it stands right under New traits (its parent), Traits after it.
     Opt { key: "joke_traits", cat: Cat::Campaign, parent: Some("merc_perks"), live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_JOKE_TRAITS", values: ONOFF,
           default: 0,
           label: "Joke traits",
-          help: "Multicolor traits. Now: Reuban's Murderer gets its strong numbers, Needle gets Evil Eye, Smoke gets Prankster. Not for a fair game." },
+          help: "WIP. 3/60 mercs. Multicolor: strong Murderer (Reuban), Evil Eye (Needle), Prankster (Smoke). Not for a fair game." },
     // #76 Insert #14316 (page 3 slot 13): how the traits show; only with merc_perks on.
     Opt { key: "perk_display", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Display, b113: 2, ui: Ui::Both, env: "JA1_PERK_DISPLAY", values: &[("show", "0", "Show"), ("discover", "1", "Find"), ("off", "2", "Hide")],
           default: 0,
           label: "Traits",
           help: "Show = always, Find = after the trait acts, Hide = never." },
+    // the maintainer 2026-12-16: one row for the whole gun and ammo mod (#123). It sets the variables of GUN_PARTS (guns_into_env).
+    Opt { key: "guns", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_GUNS", values: ONOFF, default: 0,
+          label: "Guns & ammo",
+          help: "Experimental. New guns, bursts (key B), gun roles, attachments, ammo types and new pictures. The Uzi and the gun dealer Micky need Deadly Games." },
     // #43 (Insert #13869 todo 3; page 2 slot 10): 9 Deadly Games mercs as profiles 67, 69..76 (ja1logic::is_aim_merc; 68 empty, Insert #13986).
     // It needs a game folder made by `./t dgconvert` (main.rs turns it off without DAT/DGEYES.DAT there).
     Opt { key: "dg_mercs", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_DG_MERCS", values: ONOFF, default: 0,
@@ -465,6 +504,8 @@ pub fn dg_files(key: &str) -> &'static [&'static str] {
         "dg_mercs" => &["DAT/DGEYES.DAT"],
         "dg_voices" => &["DGALT/AIMQUOTE.EDT", "DGALT/DAYQUOTE.EDT", "DGALT/PSTQUOTE.EDT"],
         "dg_faces" => &["DAT/DGFACES.DAT"],
+        "burst" => &["DAT/DGGUNS.DAT"],
+        "micky" => &["DAT/DGMICK.DAT"],
         _ => &[],
     }
 }
@@ -529,13 +570,24 @@ pub fn parent_index(i: usize) -> Option<usize> {
     OPTS[i].parent.and_then(|p| OPTS.iter().position(|o| o.key == p))
 }
 
+/// The switch that must be on for option i to act: its parent.
+pub fn needs_index(i: usize) -> Option<usize> {
+    parent_index(i)
+}
+
 /// The help of option i: the SETUP screen help and the H card MODS help well (Insert #14629, one source). While its
 /// parent is off, "Needs <parent> on." comes first (the maintainer 2026-12-04: "Needs New traits." read as a description).
 pub fn opt_help(i: usize, parent_off: bool) -> String {
-    match parent_index(i) {
+    match needs_index(i) {
         Some(p) if parent_off => format!("Needs {} on. {}", OPTS[p].label, OPTS[i].help),
         _ => OPTS[i].help.to_string(),
     }
+}
+
+/// The merc total of the trait helps ("21/60 mercs"): the 60 A.I.M. mercs, with the switch `dg_mercs` on also its 9
+/// mercs (2026-12-16).
+pub fn merc_total(help: String, dg_on: bool) -> String {
+    if dg_on { help.replace("/60 mercs", "/69 mercs") } else { help }
 }
 
 #[cfg(test)]
@@ -556,6 +608,7 @@ pub fn path() -> std::path::PathBuf {
 /// `bad` for each unknown key or value).
 pub fn parse(text: &str, bad: &mut Vec<String>) -> [usize; OPTS.len()] {
     let mut v = OPTS.each_ref().map(|o| o.default);
+    let (mut guns_line, mut old_guns) = (false, false);
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -577,6 +630,13 @@ pub fn parse(text: &str, bad: &mut Vec<String>) -> [usize; OPTS.len()] {
         } else {
             k
         };
+        // the maintainer 2026-12-16: the switches of the gun mod are one switch. An old file with one of its rules on (and no `guns`
+        // line) turns the whole mod on.
+        if GUN_PARTS.iter().any(|(p, _)| *p == k) {
+            old_guns |= !GUN_PICTURES.contains(&k) && (val.eq_ignore_ascii_case("on") || val == "1");
+            continue;
+        }
+        guns_line |= k == "guns";
         // The old start switch (test saves on the lever) left the setup for the release: its line is skipped.
         // The kept volume numbers (Insert #14709 part 2) are no setup option: kept_volumes reads them.
         // #93: the picked game folder is no setup option either: kept_game reads it.
@@ -592,6 +652,9 @@ pub fn parse(text: &str, bad: &mut Vec<String>) -> [usize; OPTS.len()] {
             },
             None => bad.push(format!("config: unknown key {:?}", k)),
         }
+    }
+    if old_guns && !guns_line {
+        v[GUNS] = 1;
     }
     v
 }
@@ -1019,6 +1082,16 @@ pub mod read {
     pub fn healthy(v: Option<&str>) -> bool { v == Some("1") }
     /// Insert #14004 extra X07 rating (JA1_RATING), setup page 3.
     pub fn rating(v: Option<&str>) -> bool { v == Some("1") }
+    /// #123 guns (JA1_GUNS), setup CAMPAIGN tab: the whole gun and ammo mod (GUN_PARTS).
+    pub fn guns(v: Option<&str>) -> bool { v == Some("1") }
+    /// #123 sweep (JA1_SWEEP), extra X13, setup RULES tab.
+    pub fn sweep(v: Option<&str>) -> bool { v == Some("1") }
+    /// #123 Insert #16295 sweep_story (JA1_SWEEP_STORY), extra X14, setup RULES tab under Sweep.
+    pub fn sweep_story(v: Option<&str>) -> bool { v == Some("1") }
+    /// #123 ammo_art (JA1_AMMO_ART), a part of `guns`: the new .38 box picture.
+    pub fn ammo_art(v: Option<&str>) -> bool { v == Some("1") }
+    /// #123 gun_art (JA1_GUN_ART), a part of `guns`: the redrawn pictures of the retail guns.
+    pub fn gun_art(v: Option<&str>) -> bool { v == Some("1") }
     /// Insert #14004 extra X08 arrows (JA1_ARROWS), setup page 3.
     pub fn arrows(v: Option<&str>) -> bool { v == Some("1") }
     /// Insert #14004 extra X09 goahead (JA1_GOAHEAD), setup page 3.
@@ -1153,6 +1226,9 @@ pub mod read {
             "air" => air(v).to_string(),
             "healthy" => healthy(v).to_string(),
             "rating" => rating(v).to_string(),
+            "guns" => guns(v).to_string(),
+            "sweep" => sweep(v).to_string(),
+            "sweep_story" => sweep_story(v).to_string(),
             "arrows" => arrows(v).to_string(),
             "goahead" => goahead(v).to_string(),
             "qol_keys" => qol_keys(v).to_string(),
@@ -1228,20 +1304,21 @@ mod tests {
         assert_eq!(list_opts().lines().count(), OPTS.len() + 1);
     }
 
-    /// Insert #15947 later item: the `ui` field holds the old lists (10 MODS-only, event_log on the setup alone,
+    /// Insert #15947 later item: the `ui` field holds the old lists (11 MODS-only, event_log on the setup alone,
     /// log_window on the LOG tab, mini_map + act_bar on the tab bar); every not-Both option is live.
     #[test]
     fn ui_field_counts() {
         let keys = |u: Ui| OPTS.iter().filter(|o| o.ui == u).map(|o| o.key).collect::<Vec<_>>();
         let mut mods = keys(Ui::Mods);
         mods.sort();
-        assert_eq!(mods, ["edge_scroll", "enemy_marks", "hidden_spotter", "marks_place", "marks_shown", "middle_button", "middle_click",
-                          "sector_intel", "turn_warn_reserve", "view_scroll"]);
+        assert_eq!(mods, ["edge_scroll", "enemy_marks", "hidden_spotter", "item_voice", "marks_place", "marks_shown", "middle_button",
+                          "middle_click", "sector_intel", "turn_warn_reserve", "view_scroll"]);
         assert_eq!(keys(Ui::Setup), ["event_log"]);
         assert_eq!(keys(Ui::Log), ["log_window"]);
         assert_eq!(keys(Ui::Tab), ["mini_map", "act_bar"]);
-        assert!(OPTS.iter().all(|o| o.ui == Ui::Both || o.live), "a not-Both option that is not live");
-        assert_eq!(OPTS.iter().filter(|o| o.setup_row()).count(), OPTS.len() - 13);
+        assert_eq!(keys(Ui::File), ["ui_revamp", "ui_scale"]);
+        assert!(OPTS.iter().all(|o| matches!(o.ui, Ui::Both | Ui::File) || o.live), "a not-Both option that is not live");
+        assert_eq!(OPTS.iter().filter(|o| o.setup_row()).count(), OPTS.len() - 16);
     }
 
     /// Insert #15947 part 2: each option with a setup row (not on the SETUP tab: the game settings, README "Settings")
@@ -1256,6 +1333,25 @@ mod tests {
             .map(|o| o.key)
             .collect();
         assert!(missing.is_empty(), "no switches.tsv row: {:?}", missing);
+    }
+
+    /// Insert #16326 part 9: a switch of the tab bar (no setup row) has a switches.tsv row too, found by its key; the
+    /// Sweep texts name what stays (a Uzi goes to the store since 6fe2e18f, a baseball stays); one version in both crates.
+    #[test]
+    fn help_texts_are_up_to_date() {
+        let tsv = include_str!("../../../docs/help/switches.tsv");
+        let missing: Vec<&str> = OPTS.iter().filter(|o| o.ui == Ui::Tab)
+            .filter(|o| !tsv.lines().any(|l| l.starts_with("setup\t") && l.contains(&format!("({}, ", o.key))))
+            .map(|o| o.key).collect();
+        assert!(missing.is_empty(), "no switches.tsv row: {:?}", missing);
+        let row = tsv.lines().find(|l| l.starts_with("setup\tSweep (")).unwrap();
+        let readme = include_str!("../../../docs/README-dev.md");
+        let stays = readme.lines().find(|l| l.starts_with("- It is not a mine, ")).unwrap();
+        for t in [row.split(" stay. ").next().unwrap(), stays.split(". ").next().unwrap()] {
+            assert!(t.contains("baseball") && !t.contains("Uzi"), "{t}");
+        }
+        let logic = include_str!("../../ja1logic/Cargo.toml");
+        assert!(logic.contains(&format!("\nversion = \"{}\"\n", env!("CARGO_PKG_VERSION"))), "two versions");
     }
 
     /// Insert #14391 (#87): every option has one tab; a parent is an option of the same tab that comes before its
@@ -1277,7 +1373,7 @@ mod tests {
         // OPTS order = row order: the rows of one tab stand together, the tabs in strip order.
         assert!(OPTS.windows(2).all(|w| w[0].cat as u8 <= w[1].cat as u8), "OPTS not in tab order");
         let n = |c| OPTS.iter().filter(|o| o.cat == c).count();
-        assert_eq!([n(Cat::Controls), n(Cat::View), n(Cat::Info), n(Cat::Rules), n(Cat::Campaign)], [7, 20, 8, 10, 7]);
+        assert_eq!([n(Cat::Controls), n(Cat::Display), n(Cat::Rules), n(Cat::Campaign)], [8, 27, 12, 8]);
     }
 
     /// Insert #14391, new form of Insert #15947 part 3: the live keys = the options with the `live` flag, in OPTS
@@ -1387,9 +1483,75 @@ mod tests {
     #[test]
     fn help_numbers_follow_the_code() {
         let n = (0..=255u8).filter(|&p| ja1logic::perks::mod_trait(p).is_some_and(|t| t.0 != "Murderer")).count();
-        assert!(OPTS[idx_rt("merc_perks")].help.starts_with(&format!("{n} mercs get a new trait")), "{n}");
+        assert!(OPTS[idx_rt("merc_perks")].help.starts_with(&format!("WIP. {n}/60 mercs have a new trait")), "{n}");
+        // the maintainer 2026-12-16: the joke count = Murderer + the joke traits beside a mod trait (Needle, Smoke).
+        let dg = (0..256).filter(|&p| ja1logic::dg_merc_id(p)).count();
+        for k in ["merc_perks", "joke_traits"] {
+            let h = opt_help(idx_rt(k), false);
+            assert!(merc_total(h.clone(), true).contains(&format!("/{} mercs", 60 + dg)), "{k}: {dg} DG mercs");
+            assert_eq!(merc_total(h.clone(), false), h);
+        }
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        ja1logic::perks::merc_perks_set(true);
+        ja1logic::perks::joke_traits_set(true);
+        let j = 1 + (0..=255u8).filter(|&p| ja1logic::perks::joke_trait(p).is_some()).count();
+        ja1logic::perks::joke_traits_set(false);
+        ja1logic::perks::merc_perks_set(false);
+        assert!(OPTS[idx_rt("joke_traits")].help.starts_with(&format!("WIP. {j}/60 mercs. ")), "{j}");
         assert!(OPTS[idx_rt("ui_revamp")].help.starts_with("Experimental. "));
+        // Insert #16304 part B item 6: the weapon mods are experimental in the release
+        assert!(OPTS[GUNS].help.starts_with("Experimental. "));
         assert!(OPTS.iter().filter(|o| o.parent == Some("ui_revamp")).all(|o| !o.help.contains("Experimental")));
+    }
+
+    /// Insert #16304 part B item 5: each switch that is new since v1.2.2 is off and 1.13b on a fresh config, and stays so
+    /// when a ja1.cfg of v1.2.2 (no line for it) is read.
+    #[test]
+    fn switches_new_since_v122_start_off() {
+        for k in ["guns", "sweep", "sweep_story"] {
+            let i = idx_rt(k);
+            assert_eq!((OPTS[i].values[OPTS[i].default].0, OPTS[i].default), ("off", OPTS[i].b113), "{k}");
+            let mut bad = vec![];
+            assert_eq!(parse("", &mut bad)[i], OPTS[i].default, "{k}");
+            let old: String = write(&parse("", &mut bad)).lines().filter(|l| l.split('=').next().map(str::trim) != Some(k))
+                .map(|l| format!("{l}\n")).collect();
+            assert_eq!(parse(&old, &mut bad)[i], OPTS[i].default, "{k}");
+            assert!(bad.is_empty(), "{bad:?}");
+        }
+    }
+
+    /// the maintainer 2026-12-16: one switch for the gun mod. An old file with a rule part on turns it on, with no bad line; a
+    /// picture part or a part that is off does not; a `guns` line wins, also before the old lines; a new file has no
+    /// part line.
+    #[test]
+    fn old_gun_lines_read_as_guns() {
+        let mut bad = vec![];
+        for (k, _) in GUN_PARTS {
+            let rule = k != "gun_art" && k != "ammo_art";
+            assert_eq!(parse(&format!("{k} = on\n"), &mut bad)[GUNS], rule as usize, "{k}");
+            assert_eq!(parse(&format!("{k} = off\n"), &mut bad)[GUNS], 0, "{k}");
+            assert!(!OPTS.iter().any(|o| o.key == k), "{k} has a row");
+        }
+        assert_eq!(parse("gun_roles = on\nmicky = off\n", &mut bad)[GUNS], 1);
+        assert_eq!(parse("guns = off\ngun_roles = on\n", &mut bad)[GUNS], 0);
+        assert_eq!(parse("gun_roles = off\nguns = on\n", &mut bad)[GUNS], 1);
+        assert!(bad.is_empty(), "{bad:?}");
+        let t = write(&parse("burst = on\n", &mut bad));
+        assert!(t.contains("\nguns = on\n") && !t.contains("\nburst"), "{t}");
+    }
+
+    /// JA1_GUNS sets each part; a variable that is set stays; off or not set gives nothing (1.13b).
+    #[test]
+    fn guns_gives_its_parts() {
+        assert_eq!(guns_pairs(Some("1"), |_| false), GUN_PARTS.map(|(_, e)| (e, "1")));
+        let p = guns_pairs(Some("1"), |k| k == "JA1_MICKY");
+        assert!(p.len() == GUN_PARTS.len() - 1 && !p.iter().any(|(k, _)| *k == "JA1_MICKY"));
+        assert!(guns_pairs(Some("0"), |_| false).is_empty() && guns_pairs(None, |_| false).is_empty());
+        // every rule part is an extra of the same name, which main.rs reads as JA1_<KEY>
+        for (k, e) in GUN_PARTS {
+            assert_eq!(e, format!("JA1_{}", k.to_ascii_uppercase()));
+            assert_eq!(ja1logic::fanfix::EXTRA_KEYS.contains(&k), !GUN_PICTURES.contains(&k), "{k}");
+        }
     }
 
     #[test]
@@ -1443,7 +1605,7 @@ mod tests {
     #[test]
     fn tab_texts() {
         let names: Vec<&str> = Cat::ALL.iter().map(|c| c.name()).collect();
-        assert_eq!(names, ["SETUP", "CONTROLS", "VIEW", "INFO", "RULES", "CAMPAIGN"]);
+        assert_eq!(names, ["SETUP", "CONTROLS", "DISPLAY", "RULES", "CAMPAIGN"]);
         assert_eq!((Cat::Setup.head(), Cat::Campaign.head()), ("Setup", "Campaign"));
         assert!(Cat::Setup.question().starts_with("Pull the lever"));
         assert!(Cat::Campaign.question().contains("Deadly Games"));

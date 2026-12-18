@@ -545,7 +545,10 @@ pub extern "C" fn ja1_go_ahead_set(on: i32) {
 /// The highest extra id.
 pub const EXTRA_MAX_ID: u32 = 64;
 /// The ja1.cfg key of each extra, X01 first (Insert #14004: one key per extra).
-pub const EXTRA_KEYS: [&str; 10] = ["gear", "inv", "aim", "impact", "air", "healthy", "rating", "arrows", "goahead", "fixed_perks"];
+pub const EXTRA_KEYS: [&str; 20] = [
+    "gear", "inv", "aim", "impact", "air", "healthy", "rating", "arrows", "goahead", "fixed_perks", "gun_roles", "burst", "sweep", "sweep_story", "more_guns",
+    "gun_drop", "attachments", "gun_kit", "micky", "ammo_types",
+];
 
 /// Is extra `Xnn` (`id` = nn) on?
 #[inline]

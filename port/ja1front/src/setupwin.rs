@@ -4,6 +4,7 @@
 use ja1front::config;
 use ja1front::setup::{Act, Setup};
 use ja1front::switchbox::Step;
+use ja1front::println; // a failed write is ignored (lib.rs)
 
 /// The setup screen until Esc (exit 0) or the lever (the game runs, then its exit code).
 pub fn run(iso: &str, exe: &str) -> ! {

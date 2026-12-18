@@ -121,6 +121,13 @@ pub(super) fn leave_sector(w: *mut Ja1World, h: *const Ja1Host, flag: i32) {
             super::ledger::recalc_territory(w);
         }
     }
+    // Port mod `sweep` (Insert #16242 part 6): the end of a day that won the sector (flag = Leave path).
+    if flag as u8 != 0 && super::sweep::sweep_on() {
+        let won = super::sweep::won_today() || b0 & 1 == 0;
+        if won && sector8(w, c, 0) & 1 != 0 && sector8(w, c, 1) == 0 {
+            super::sweep::sweep(w, h);
+        }
+    }
     // 6.
     a.call(op::SAVE_TMP, &[]);
 }

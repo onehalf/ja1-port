@@ -36,10 +36,34 @@ impl Ring {
 
 static RING: Ring = Ring::new();
 
-/// One log line: stderr as before, and a copy into the ring (`elog!`).
+/// One log line: a copy into the ring, then stderr (`elog!`). A stderr that nobody reads is no error: the std macro
+/// panics there, and the game must run on (Insert #16326 part 3).
 pub fn log_line(s: &str) {
-    eprintln!("{}", s);
     ring_push(s);
+    err_text(format_args!("{}\n", s));
+}
+
+/// The text on stdout / stderr; a failed write is ignored (the `println!` family of this crate, lib.rs).
+pub fn out_text(a: std::fmt::Arguments) {
+    use std::io::Write;
+    let _ = std::io::stdout().lock().write_fmt(a);
+}
+
+pub fn err_text(a: std::fmt::Arguments) {
+    use std::io::Write;
+    let _ = std::io::stderr().lock().write_fmt(a);
+}
+
+/// Hands `rec` to `put` until all bytes are out (`put` returns how many it took). False: `put` took none.
+fn put_all(mut rec: &[u8], mut put: impl FnMut(&[u8]) -> usize) -> bool {
+    while !rec.is_empty() {
+        let n = put(rec).min(rec.len());
+        if n == 0 {
+            return false;
+        }
+        rec = &rec[n..];
+    }
+    true
 }
 
 /// Copies each line of `s` into the ring (longer lines are cut in the ring only).
@@ -195,12 +219,13 @@ fn clock(s: &Setup) -> (u64, u64) {
     (unix_s, s.t0.elapsed().as_secs())
 }
 
-/// Appends `rec` to crash.txt (moves a file above [`MAX_FILE`] to crash.old.txt first). Async-signal-safe.
-fn append(s: &Setup, rec: &[u8]) {
+/// Appends `rec` to crash.txt (moves a file above [`MAX_FILE`] to crash.old.txt first). False: not all of it is in
+/// the file. Async-signal-safe.
+fn append(s: &Setup, rec: &[u8]) -> bool {
     if sys::stat(&s.crash).is_some_and(|i| i.size > MAX_FILE) {
         sys::rename(&s.crash, &s.old);
     }
-    sys::append(&s.crash, rec);
+    sys::append(&s.crash, rec)
 }
 
 /// The signal / exception path: one record from the static state. Async-signal-safe.
@@ -225,7 +250,8 @@ pub fn fault_record(f: &Fault) {
     append(s, &mem[..n]);
 }
 
-/// The panic hook's record: the same head, then the message with its place and the backtrace. Returns the path.
+/// The panic hook's record: the same head, then the message with its place and the backtrace. Returns the path
+/// (None: the record is not in the file, so nothing may name it).
 pub fn panic_record(msg: &str, backtrace: &str) -> Option<std::path::PathBuf> {
     let s = SETUP.get()?;
     let mut mem = vec![0u8; 12288];
@@ -234,8 +260,15 @@ pub fn panic_record(msg: &str, backtrace: &str) -> Option<std::path::PathBuf> {
     render_head(&RING, &mut out, "panic", "", None, None, None, &s.exe_shown, s.start, sys::stat(&s.exe), unix_s, up_s);
     let mut rec = out.done().to_vec();
     rec.extend_from_slice(format!("message:\n{}\n\nbacktrace:\n{}\n=== end ===\n", msg, backtrace).as_bytes());
-    append(s, &rec);
-    Some(sys::shown(&s.crash).into())
+    append(s, &rec).then(|| sys::shown(&s.crash).into())
+}
+
+/// The text of the crash box. It names the record file only when the record is in it.
+pub fn box_text(rec: Option<&std::path::Path>) -> String {
+    match rec {
+        Some(p) => format!("The game crashed. Details are in {}.", p.display()),
+        None => "The game crashed.".into(),
+    }
 }
 
 /// Program start: the record path (`crash` = crash.txt beside ja1.cfg), the exe identity and the load base, then the
@@ -419,21 +452,15 @@ mod sys {
         unsafe { c_rename(a.as_ptr() as *const c_char, b.as_ptr() as *const c_char) };
     }
 
-    pub fn append(p: &CPath, rec: &[u8]) {
+    pub fn append(p: &CPath, rec: &[u8]) -> bool {
         unsafe {
             let fd = open(p.as_ptr() as *const c_char, k::O_WRONLY | k::O_CREAT | k::O_APPEND, 0o644 as c_int);
             if fd < 0 {
-                return;
+                return false;
             }
-            let mut d = rec;
-            while !d.is_empty() {
-                let w = write(fd, d.as_ptr() as *const c_void, d.len());
-                if w <= 0 {
-                    break;
-                }
-                d = &d[w as usize..];
-            }
+            let ok = super::put_all(rec, |d| write(fd, d.as_ptr() as *const c_void, d.len()).max(0) as usize);
             close(fd);
+            ok
         }
     }
 
@@ -625,16 +652,20 @@ mod sys {
         unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 1) }; // MOVEFILE_REPLACE_EXISTING
     }
 
-    pub fn append(p: &CPath, rec: &[u8]) {
+    pub fn append(p: &CPath, rec: &[u8]) -> bool {
         unsafe {
             // FILE_APPEND_DATA, share read + write, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL
             let h = CreateFileW(p.as_ptr(), 4, 3, std::ptr::null_mut(), 4, 0x80, 0);
             if h == -1 {
-                return;
+                return false;
             }
-            let mut done = 0u32;
-            WriteFile(h, rec.as_ptr(), rec.len() as u32, &mut done, std::ptr::null_mut());
+            let ok = super::put_all(rec, |d| {
+                let mut done = 0u32;
+                let r = WriteFile(h, d.as_ptr(), d.len() as u32, &mut done, std::ptr::null_mut());
+                if r == 0 { 0 } else { done as usize }
+            });
             CloseHandle(h);
+            ok
         }
     }
 
@@ -700,7 +731,9 @@ mod sys {
         None
     }
     pub fn rename(_a: &CPath, _b: &CPath) {}
-    pub fn append(_p: &CPath, _rec: &[u8]) {}
+    pub fn append(_p: &CPath, _rec: &[u8]) -> bool {
+        false
+    }
     pub fn base() -> Option<usize> {
         None
     }
@@ -731,7 +764,7 @@ macro_rules! dlog {
     };
 }
 
-/// `elog!(...)` = `eprintln!(...)` plus a copy of the line into the crash ring.
+/// `elog!(...)` = a copy of the line into the crash ring, then the line on stderr.
 #[macro_export]
 macro_rules! elog {
     () => {
@@ -757,6 +790,36 @@ mod tests {
         assert_eq!(child_end(&st(0)), 0);
         assert_eq!(sys::sig_name(11), "SIGSEGV");
         assert_eq!(sys::sig_name(sys::k::SIGBUS), "SIGBUS");
+    }
+
+    #[test]
+    fn put_all_loops_over_short_writes() {
+        let mut got = Vec::new();
+        assert!(put_all(b"0123456789", |d| {
+            let n = d.len().min(3);
+            got.extend_from_slice(&d[..n]);
+            n
+        }));
+        assert_eq!(got, b"0123456789");
+        let mut left = 2; // two good writes, then a full disk
+        assert!(!put_all(b"0123456789", |_| if left == 0 { 0 } else { left -= 1; 3 }));
+        assert!(put_all(b"", |_| 0));
+    }
+
+    /// Insert #16326 part 3: a record that is not in a file has no file name for the crash box.
+    #[test]
+    fn a_failed_record_names_no_file() {
+        let d = std::env::temp_dir().join(format!("ja1-crashlog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let f = d.join("crash.txt");
+        assert!(!sys::append(&sys::cpath(&f), b"x")); // no folder
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(sys::append(&sys::cpath(&f), b"one\n") && sys::append(&sys::cpath(&f), b"two\n"));
+        assert_eq!(std::fs::read(&f).unwrap(), b"one\ntwo\n");
+        assert!(!sys::append(&sys::cpath(&d), b"x")); // a folder has the name
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(box_text(None), "The game crashed.");
+        assert!(box_text(Some(&f)).contains("crash.txt"));
     }
 
     #[test]

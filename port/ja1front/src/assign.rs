@@ -439,8 +439,9 @@ pub struct Store<'a> {
 
 /// Fix(T, p) of the store list: the top type of view 1.
 pub fn fix_top(counts: &[u8], t: i32, p: i32) -> u8 {
+    let last = counts.len() as i32 - 1; // 135; more with a gun of ours in the store (ItemStore::list_counts)
     let first4 = |from: i32| -> Vec<i32> {
-        (from.max(0)..=135).filter(|&u| counts.get(u as usize).copied().unwrap_or(0) != 0).take(4).collect()
+        (from.max(0)..=last).filter(|&u| counts.get(u as usize).copied().unwrap_or(0) != 0).take(4).collect()
     };
     let mut l = first4(t);
     if !l.contains(&p) {
@@ -449,7 +450,7 @@ pub fn fix_top(counts: &[u8], t: i32, p: i32) -> u8 {
     if l.len() == 4 {
         return l[0] as u8;
     }
-    let down: Vec<i32> = (1..=135).rev().filter(|&u| counts[u as usize] != 0).take(4).collect();
+    let down: Vec<i32> = (1..=last).rev().filter(|&u| counts[u as usize] != 0).take(4).collect();
     down.last().copied().unwrap_or(0) as u8
 }
 
@@ -468,6 +469,10 @@ pub fn store_list(p: &mut Painter, main: &InvData, st: &mut Store) {
                 crate::invdraw::cond_bar(p, 0, x - 11, y + 4);
                 continue;
             };
+            // mod ammo_types: one box per record, so its type fills the bar
+            let boxes = if ja1logic::ammo::is_box(t) { 5 } else { q };
+            let entry = [ja1logic::guns::from_store(t).0, boxes, c, 0, 0, 0, 0, 0, c, ja1logic::ammo::store_byte([t, q, c]).unwrap_or(c), c, c];
+            let t = ja1logic::guns::store_shown(t);
             crate::invdraw::picture(p, main, main.ib(t, 4), x + 1, y + 1, 8);
             let (q, c) = (q as i8 as i32, c as i8 as i32);
             if c < 10 && (main.ib(t, 9) != 0 || main.ib(t, 7) != 0) {
@@ -475,7 +480,9 @@ pub fn store_list(p: &mut Painter, main: &InvData, st: &mut Store) {
             } else if q < 0 {
                 p.text(b"jammed", x + 22, y + 7, true, 0xED, 1, 0);
             }
-            crate::invdraw::cond_bar(p, c, x - 11, y + 4);
+            if !crate::ammoart::bar(p, &entry, x - 11, y + 4, true) {
+                crate::invdraw::cond_bar(p, c, x - 11, y + 4);
+            }
         }
         return;
     }
@@ -484,13 +491,13 @@ pub fn store_list(p: &mut Painter, main: &InvData, st: &mut Store) {
     for j in 0..4 {
         let (x, y) = place(j);
         p.element(0x32, x, y, None);
-        crate::invdraw::picture(p, main, main.ib(v, 4), x + 1, y + 1, 8);
+        crate::invdraw::picture(p, main, main.ib(ja1logic::guns::store_shown(v), 4), x + 1, y + 1, 8);
         let n = st.counts.get(v as usize).copied().unwrap_or(0);
         let txt = if n != 0 { format!("{:^>2}", n).into_bytes() } else { b"  ".to_vec() };
         p.text_mode(&txt, x - 14, y + 7, false, 0x27, 0x32, 0, 11);
         st.shown[j] = v;
         if v != 0 {
-            v = (v as usize + 1..=135).find(|&u| st.counts[u] != 0).unwrap_or(0) as u8;
+            v = (v as usize + 1..st.counts.len()).find(|&u| st.counts[u] != 0).unwrap_or(0) as u8;
         }
     }
 }
@@ -682,7 +689,7 @@ impl Store<'_> {
         if down {
             loop {
                 let t = self.top as i32;
-                let u = (t + 1..=135).find(|&u| self.count(u) != 0);
+                let u = (t + 1..self.counts.len() as i32).find(|&u| self.count(u) != 0);
                 self.top = self.fix(u.unwrap_or(t0 as i32));
                 if self.top == t0 {
                     break;

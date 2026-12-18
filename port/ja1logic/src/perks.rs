@@ -281,17 +281,18 @@ pub const PITCH_REACH: i32 = PITCH_REACH_RANK[0];
 /// Insert #14891 had + 2 / + 3 / + 4).
 pub const PITCH_REACH_RANK: [i32; 3] = [45, 60, 75];
 pub const PITCH_HIT: i32 = 10;
-/// Pitcher (Insert #15906 part 1): from rank PITCH_AP_RANK Wink's pitch (a rock or a ball, not a grenade) costs the
-/// 1.13b throw AP x 3 / 4, rounded up, at least 1. Wink (NEWPROF dexterity 68) at levels 2..6 has max AP 17..19 and a
-/// throw AP of 10..11: x 3 / 4 = 8..9, two pitches a turn. Rank I keeps the 1.13b price (one pitch a turn).
-pub const PITCH_AP: (i32, i32) = (3, 4);
-pub const PITCH_AP_RANK: u8 = 2;
+/// Pitcher (Insert #15906 part 1; by rank since the maintainer 2026-12-16): Wink's pitch (a rock or a ball, not a grenade) costs
+/// the 1.13b throw AP x 3 / 4, x 2 / 3, x 1 / 2 at rank I / II / III, rounded up, at least 1. Wink (NEWPROF dexterity
+/// 68) at levels 1..6 has max AP 17..19 and a throw AP of 10..11: 8, 7, 6 AP = 2, 2, 3 pitches a turn (PITCH_THROWS).
+pub const PITCH_AP_BY_RANK: [(i32, i32); 3] = [(3, 4), (2, 3), (1, 2)];
+pub const PITCH_THROWS: [i32; 3] = [2, 2, 3];
 pub const ROCK: u8 = 0x5D;
 /// Pitcher round 2 (Insert #14744, #76): Wink's rock hits at height 5000 (hit_location step 7 = head: helmet absorb if
-/// worn, else damage + 50 % and the wisdom roll) instead of 2500 (torso, body armour), and take_damage step 5 cuts the
-/// target's breath PITCH_BREATH times (the cut uses the damage before hit_location, so armour does not lower it).
+/// worn, else damage + 50 % and the wisdom roll) instead of 2500 (torso, body armour), and take_damage step 5 takes
+/// PITCH_BREATH fatigue points (of 10000 = 30 % of full breath) at every rank, whatever the damage and the helmet
+/// (2026-12-16; before: 2 x the 1.13b cut, too small to matter before the target died).
 pub const PITCH_HEIGHT: i32 = 5000;
-pub const PITCH_BREATH: i32 = 2;
+pub const PITCH_BREATH: i32 = 3000;
 
 /// Baseball (Insert #14788, #76): mod item 136 = 0x88, one past the retail item table (items 0..135; 135 = the
 /// sector 0xB safe item). Its type row is the rock row (0x5D) with the picture / sprite index (byte 4) = BALL_PIC.
@@ -955,7 +956,7 @@ pub fn boss_demanding(profile: u8) -> bool {
     true
 }
 
-/// Demanding: Boss's PST quote ("There's too many people flyin' out of here with empty pockets...").
+/// Demanding: Boss's PST quote about the people who leave without pay.
 pub const BOSS_LEAVE_QUOTE: i32 = 4;
 
 /// Fix the Unfixable Rank III: from this rank Boss repairs a condition up to `BOSS_TOP`.
@@ -1596,8 +1597,8 @@ pub fn mentor_clear() {
 /// Sibling Rivalry (Insert #15515 part 2, design #76 c15365 + c15367): the brother with fewer kills this contract
 /// (+0x1D9) gets this much more chance to hit while the other brother is on the team.
 pub const SIBLING_HIT: i32 = 10;
-/// Sibling Rivalry: the quote of a brother who passes the other in kills (DAY 2 "I'm gonna make this guy sorry he
-/// ever messed with me!").
+/// Sibling Rivalry: the quote of a brother who passes the other in kills (DAY 2, a threat
+/// to the one who hurt him).
 pub const SIBLING_QUOTE: i32 = 2;
 
 /// Sibling Rivalry: the other brother of profile `profile` (Gary <-> Larry); None with the mod off or another merc.
@@ -2989,10 +2990,10 @@ mod pacifist_tests {
     }
 }
 
-/// Quick Draw (Insert #14316 slice 7): is a shot of merc `slot` (profile `profile`, hand item `item`) at `tile` with last
+/// Quick Draw (Insert #14316 slice 7): is a shot of merc `slot` (profile `profile`, hand item row `item` = `guns::shown`) at `tile` with last
 /// target `last` (+0xD0, signed; 0xFFFF = none) a fresh draw of Tex's?
 pub fn quick_draw(slot: usize, profile: u8, item: u8, last: i32, tile: i32) -> bool {
-    let on = merc_perks_on() && slot < 8 && profile == TEX && (1..=7).contains(&item) && (last != tile || last == -1);
+    let on = merc_perks_on() && slot < 8 && profile == TEX && crate::guns::is_pistol(item) && (last != tile || last == -1);
     if on {
         find(profile, FOUND_MOD);
     }
@@ -3014,9 +3015,11 @@ mod quick_draw_tests {
             quick_draw(0, TEX, 9, -1, 500),
             quick_draw(0, 26, 3, -1, 500),
             quick_draw(8, TEX, 3, -1, 500),
+            // Insert #16297 part 3: the Python is a pistol, the Sharps is not
+            (quick_draw(0, TEX, 143, -1, 500), quick_draw(0, TEX, 141, -1, 500)),
         );
         merc_perks_set(false);
-        assert_eq!(got, (true, true, false, false, false, false));
+        assert_eq!(got, (true, true, false, false, false, false, (true, false)));
         assert!(!quick_draw(0, TEX, 3, -1, 500), "mod off");
     }
 }
@@ -3046,10 +3049,11 @@ pub fn pitch_damage_of(thrown: u8, dexterity: i32) -> i32 {
 }
 
 /// Pitcher: the AP of a throw of item `thrown` that costs `ap` in 1.13b, by Wink at rank `rank` (a pitch = the rock or
-/// a ball; PITCH_AP from PITCH_AP_RANK). Call only for Wink (pitcher true).
+/// a ball; PITCH_AP_BY_RANK). Call only for Wink (pitcher true).
 pub fn pitch_ap(thrown: u8, rank: u8, ap: i32) -> i32 {
-    if rank >= PITCH_AP_RANK && (thrown == ROCK || BALLS.contains(&thrown)) {
-        ((ap * PITCH_AP.0 + PITCH_AP.1 - 1) / PITCH_AP.1).max(1)
+    if thrown == ROCK || BALLS.contains(&thrown) {
+        let (n, d) = PITCH_AP_BY_RANK[rank.clamp(1, 3) as usize - 1];
+        ((ap * n + d - 1) / d).max(1)
     } else {
         ap
     }
@@ -3128,7 +3132,7 @@ pub fn lab_delta(base: i32, amount: i32, bonus: bool) -> i32 {
 }
 
 /// Lab Rat (slice 9b, c14288): Larry's line for today's dose, said at his next turn start in a sector
-/// (turns.rs start_turn): DAY 29 "Yaaaaahhh... Would a brewski go down nice right about now!" for a bonus (the base
+/// (turns.rs start_turn): DAY 29 (he wants a beer) for a bonus (the base
 /// fallback: with the converter files dgvoice.rs serves DG DAY 31 for it), DAY 30 "I'm fried, man..." for a malus. 0xFF = no line.
 /// Process state only (not in a save): a reload before his turn drops the line.
 pub const LAB_LINE_BONUS: u8 = 29;
@@ -3447,9 +3451,9 @@ pub fn trait_card_rank(name: &str, rank: u8) -> String {
         },
         // Insert #14788: the baseball line.
         // Insert #14893 part 2: the ball by rank (worn at II, spiked at III).
-        "Pitcher" => format!("Throws {} squares farther, +{} to hit{}. His rock hits the head and comes back. \
+        "Pitcher" => format!("Throws {} squares farther, +{} to hit, {} throws a turn. Hits the head, -{}% breath. Rock comes back. \
                               {}: +{} damage.", pitch_reach(rank) / 15, PITCH_HIT,
-                             if rank >= PITCH_AP_RANK { ", 2 throws a turn" } else { "" },
+                             PITCH_THROWS[rank as usize - 1], PITCH_BREATH / 100,
                              ["Baseball", "Worn ball", "Spiked ball"][rank as usize - 1],
                              if rank >= 3 { SPIKED_DMG } else { BALL_DMG }),
         "Body Slam" => format!("His fist hits like a knife{}, +{} to hit. Knocks down, hits winded ones harder. \
@@ -4072,8 +4076,8 @@ mod ball_tests {
         merc_perks_set(false);
         found_clear();
         assert_eq!(got, (true, false, true, false));
-        assert_eq!([8, 9, 11, 12, 1].map(|a| pitch_ap(ROCK, 2, a)), [6, 7, 9, 9, 1]);
-        assert_eq!((pitch_ap(BALL, 3, 8), pitch_ap(ROCK, 1, 8), pitch_ap(0x1F, 2, 8)), (6, 8, 8));
+        assert_eq!([8, 9, 11, 12, 1].map(|a| pitch_ap(ROCK, 2, a)), [6, 6, 8, 8, 1]);
+        assert_eq!((pitch_ap(BALL, 3, 8), pitch_ap(ROCK, 1, 8), pitch_ap(0x1F, 2, 8)), (4, 6, 8));
     }
 
     /// Insert #14788 + #14893 part 2: the balls 0x88..0x8A are rocks only with the mod on; the table has 139 rows on,
@@ -4097,7 +4101,7 @@ mod ball_tests {
         assert_eq!((BALL_DMG, SPIKED_DMG), (4, 12));
         assert_eq!([1, 2, 3, 9].map(pitch_reach), [45, 60, 75, 75], "Pitcher reach + 3 / + 4 / + 5 tiles");
         assert_eq!((pitch_ap(ROCK, 2, 10), pitch_ap(BALL, 3, 11), pitch_ap(SPIKED_BALL, 2, 1), pitch_ap(ROCK, 1, 10),
-                    pitch_ap(0x18, 3, 10)), (8, 9, 1, 10, 10), "pitch AP x 3 / 4 up from Rank II, rock and balls only");
+                    pitch_ap(0x18, 3, 10)), (7, 6, 1, 8, 10), "pitch AP x 3 / 4, 2 / 3, 1 / 2 by rank, rock and balls only");
         assert_eq!(dmg_off, [7; 3]);
         assert_eq!(land_on, (BALLS, ROCK, ROCK));
         assert_eq!(land_off, [ROCK; 3]);
@@ -4211,8 +4215,8 @@ mod rank_card_tests {
                          "walk this turn: shots cost 1/4 less AP, +10 to hit, armor stops more."]),
             ("Knife Surgeon", ["steps, quiet. Plus a kit: +25% damage.", "steps, quiet, +10 to hit. Plus a kit: +25% damage.",
                                "very quiet, +10 to hit. Plus a kit: +25% damage."]),
-            ("Pitcher", ["Throws 3 squares farther, +10 to hit.", "Throws 4 squares farther, +10 to hit, 2 throws a turn.",
-                         "Throws 5 squares farther, +10 to hit, 2 throws a turn."]),
+            ("Pitcher", ["Throws 3 squares farther, +10 to hit, 2 throws a turn.", "Throws 4 squares farther, +10 to hit, 2 throws a turn.",
+                         "Throws 5 squares farther, +10 to hit, 3 throws a turn."]),
             ("Lab Rat", ["up 6 times in 10", "up 7 times in 10", "up 8 times in 10"]),
             ("Relentless", ["cost 1 AP less.", "cost 1 AP less, +5 to hit.", "cost 1 AP less, +10 to hit."]),
         ];

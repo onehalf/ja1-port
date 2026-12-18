@@ -96,7 +96,7 @@ fn slot(key: Key) -> Arc<Mutex<Slot>> {
 /// True for a file that the port writes (never cached).
 pub fn written(path: &Path) -> bool {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_uppercase()).unwrap_or_default();
-    if ["SAV", "DGM", "STS", "FND", "DLG", "CFG", "LOG", "TXT", "TSV", "JSON", "PNG", "WAV", "TMP"].contains(&ext.as_str()) {
+    if ["SAV", "DGM", "STS", "FND", "DLG", "GUN", "CFG", "LOG", "TXT", "TSV", "JSON", "PNG", "WAV", "TMP"].contains(&ext.as_str()) {
         return true;
     }
     path.components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("saves"))
@@ -248,7 +248,10 @@ mod tests {
     /// a missing path stays missing; after `recheck` both are seen.
     #[test]
     fn checks_once_per_interval() {
-        let _g = RECHECK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::sidesave::run_alone("datacache::tests::checks_once_per_interval", interval_case);
+    }
+
+    fn interval_case() {
         let dir = std::env::temp_dir().join(format!("ja1_dcache_chk_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("DATA");
@@ -304,7 +307,7 @@ mod tests {
         }
         assert!(written(&dir.join("saves").join("GAME1")));
         assert!(written(&dir.join("QUICK.SAV")));
-        assert!(written(&dir.join("G").join("GAME3.FND")) && written(&dir.join("quick.fnd")) && written(&dir.join("G").join("DAY.DLG")), "#93: perk + day log side files");
+        assert!(written(&dir.join("G").join("GAME3.FND")) && written(&dir.join("quick.fnd")) && written(&dir.join("G").join("DAY.DLG")) && written(&dir.join("G").join("game0.gun")), "#93: the side files");
         assert!(!written(&dir.join("INV").join("1_54")));
         std::fs::remove_dir_all(&dir).ok();
     }

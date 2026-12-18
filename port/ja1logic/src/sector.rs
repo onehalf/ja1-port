@@ -516,7 +516,8 @@ impl Ctx {
                 wr(5, (self.random(31) + 70) as u8);
             }
         }
-        // 10.
+        // 10. `hand_copy`: pocket 7 holds a copy of the hand item, which a dead enemy drops.
+        let mut hand_copy = false;
         if flag == 0 {
             for k in 7..10 {
                 let t = rd(12 * k);
@@ -536,6 +537,7 @@ impl Ctx {
                         wr(12 * dst + o, rd(12 * k + o));
                     }
                     self.item_reset(item(dst), 0, 0);
+                    hand_copy |= k == 0;
                     dst += 1;
                     if dst > 9 {
                         break;
@@ -549,6 +551,14 @@ impl Ctx {
             wr(0x84, self.weapon_ammo(t));
             wr(0x85, self.stack_count(rd(0x84)));
             self.item_reset(item(11), 1, 0);
+        }
+        // Insert #16242 part 3 (mod burst): some Berettas of the enemies are Uzis; Insert #16297 part 3: the new guns.
+        if let Some(m) = crate::guns::enemy_gun(day as i32, rd(0), |n| self.random(n)) {
+            wr(8, m);
+            // Insert #16326 part 4: the copy of the gun (always the first one, in pocket 7) is the same gun.
+            if hand_copy {
+                wr(12 * 7 + 8, m);
+            }
         }
     }
 }
@@ -1145,7 +1155,7 @@ impl Ctx {
                     // PutItem 0x3FDDB has no bound: for entry 199 a big stack fills on into g_textBuf 0xEBAC0 and
                     // g_profiles 0xEBB40, as gi / gi_put read and write them (SPEC GAP: past the profiles, nothing).
                     if self.gi(0, off) == 0 {
-                        self.gi_put(off, self.gi(k, 2));
+                        self.gi_put(off, crate::ammo::landed(self.gi(k, 0), self.gi(k, 2)));
                     }
                     j += 1;
                 }
@@ -1260,6 +1270,10 @@ impl Ctx {
 
     // ---- Take ground item ----
     fn take_ground_item(&self, tile: i32, keep: u8) {
+        self.take_ground(tile, keep, false)
+    }
+    /// Take ground item; `story` (mod sweep_story only): no cursor, and a listed type goes too.
+    fn take_ground(&self, tile: i32, keep: u8, story: bool) {
         // 1.
         if !(0..=0xC40).contains(&tile) || self.tile_g(tile) == 0xFF {
             return;
@@ -1275,7 +1289,9 @@ impl Ctx {
         // 3.
         self.blast_remove(tile);
         // 4.
-        if keep != 0 {
+        if story {
+            // Mod sweep_story: the item goes to a merc, not to the cursor.
+        } else if keep != 0 {
             self.host(op::CURSOR_BACK, &[]);
             let held = unsafe { (*self.w).held };
             // SPEC GAP: a null held buffer is not written.
@@ -1285,7 +1301,7 @@ impl Ctx {
                 }
                 let ty = unsafe { *held };
                 if self.item_type(ty, 0xA) == 0 && !matches!(ty, 0x6F | 0x57 | 0x58) {
-                    unsafe { *held.add(2) = 100 };
+                    unsafe { *held.add(2) = crate::ammo::picked(ty, *held.add(2)) };
                 }
             }
         } else if self.listed(self.gi(g, 0)) {
@@ -1296,6 +1312,12 @@ impl Ctx {
         if g < GROUND {
             for i in 0..7 {
                 self.gi_put(12 * g + i, 0);
+            }
+            if crate::guns::stale_mark(self.gi(g, 8)) {
+                self.gi_put(12 * g + 8, 0); // Mods burst, more_guns: a later gun in this entry is not one of ours
+            }
+            if let Some(b) = crate::ammo::cleared([9, 10, 11].map(|i| self.gi(g, i))) {
+                (0..3).for_each(|i| self.gi_put(12 * g + 9 + i, b[i])); // mod ammo_types: it has normal rounds
             }
         }
     }
@@ -1797,6 +1819,17 @@ impl Ctx {
                     unsafe { *ib.add(i) = b };
                 }
             }
+            // Insert #16242 part 3 (mod burst): the crate of day 17 holds an Uzi.
+            if !ib.is_null() && kind == 1 {
+                let e = unsafe { &mut *(ib as *mut [u8; 12]) };
+                crate::guns::crate_uzi(number, e);
+                crate::ammo::crate_boxes(number, e); // Insert #16361 part 5 (mod ammo_types)
+                // Insert #16297 part 3 (mod more_guns)
+                let place = crate::guns::crate_place(number, i16::from_le_bytes(rec) as i32);
+                if let Some(m) = crate::guns::placed_gun(place, e[0]).filter(|_| e[8] == 0) {
+                    e[8] = m;
+                }
+            }
             let ib0 = if ib.is_null() { 0 } else { unsafe { *ib } };
             // b.
             let t = i16::from_le_bytes(rec) as i32;
@@ -2147,6 +2180,7 @@ impl Ctx {
             (*w).show_ai = 0;
             (*w).santino_timer = 0;
             (*w).anim_signal = -1;
+            crate::ai::barrels::clear();
             (*w).mission_slot = 0x40;
             (*w).last_spotter = 0x40;
             (*w).active_slot = 0x40;
@@ -2304,6 +2338,18 @@ impl Ctx {
                             }
                             ep(o, u);
                             j += 1;
+                        }
+                    }
+                }
+                // Insert #16242 part 3 (mod burst): a Beretta of this map is an Uzi.
+                if let Some(i) = crate::guns::map_uzi(self.cur(), (0..XRA_ITEMS).map(|i| self.gi(i, 0))) {
+                    self.gi_put(12 * i + 8, crate::guns::UZI_MARK);
+                }
+                // Insert #16297 part 3 (mod more_guns): the campaign seed picks the new guns of this map.
+                for i in 0..XRA_ITEMS {
+                    if let Some(m) = crate::guns::placed_gun(crate::guns::map_place(self.cur(), i), self.gi(i, 0)) {
+                        if self.gi(i, 8) == 0 {
+                            self.gi_put(12 * i + 8, m);
                         }
                     }
                 }
@@ -2646,6 +2692,13 @@ pub(crate) fn put_item_at(w: *mut Ja1World, h: *const Ja1Host, tile: i32, item: 
     match Ctx::new(w, h) {
         Some(c) => c.put_item(tile, item, b6, exact, note, near),
         None => tile,
+    }
+}
+/// Mod sweep_story (Insert #16295): Take ground item for a story item that the sweep gives to a merc. Steps 1, 2, 3
+/// and 5: no cursor, and the retail list does not keep the item on the floor.
+pub(crate) fn take_ground_story(w: *mut Ja1World, h: *const Ja1Host, tile: i32) {
+    if let Some(c) = Ctx::new(w, h) {
+        c.take_ground(tile, 0, true);
     }
 }
 /// Listed (batch 4) for the library's other procedures.
@@ -4091,6 +4144,79 @@ mod tests {
         assert_eq!(&codes[6270..6272], &1200u16.to_le_bytes());
     }
 
+    /// Mod ammo_types: a mixed stack goes to the floor and back to the hand with the type of each box, and a normal box
+    /// of condition 0 stays normal. Switch off and each other item = 1.13b.
+    #[test]
+    fn a_mixed_ammo_stack_goes_down_and_up() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::fanfix::extra_mask();
+        let go = |on: bool, item: [u8; 12]| {
+            crate::fanfix::extra_set(if on { 1 << (crate::ammo::AMMO_TYPES - 1) } else { 0 });
+            let mut sold = vec![0u8; SLOTS * REC];
+            let mut it = vec![0u8; crate::perks::item_types_len()];
+            (it[12 * 0x38 + 6], it[12 * 0x1C + 6]) = (5, 5);
+            let mut m = ground_map();
+            let (mut ground, mut held) = (vec![0u8; 200 * 12], vec![0u8; 12]);
+            let mut w = world2(&mut sold, &it, &mut m);
+            (w.ground_items, w.held) = (ground.as_mut_ptr(), held.as_mut_ptr());
+            let r = rng(vec![]);
+            let h = host(&r);
+            ja1_put_item(&mut w, &h, 570, item.as_ptr(), 0xFF, 1, 0, 0);
+            ja1_take_ground_item(&mut w, &h, 570, 1);
+            assert!(r.borrow().log.is_empty(), "no random number");
+            (held[0], held[1], [held[2], held[8], held[9], held[10], held[11]])
+        };
+        for (on, t, i, want) in [
+            (true, 0x38, [11, 12, 100, 0, 11], [11, 12, 100, 100, 11]),
+            (true, 0x38, [12, 80, 11, 12, 0], [12, 80, 11, 12, 100]),
+            (true, 0x38, [80, 12, 0, 11, 12], [100, 12, 80, 11, 12]),
+            (true, 0x1C, [11, 12, 0, 7, 0], [100, 12, 11, 7, 11]),
+            (false, 0x38, [11, 12, 0, 100, 0], [100, 12, 11, 100, 11]),
+        ] {
+            assert_eq!(go(on, [t, 5, i[0], 0, 0, 0, 0, 0, i[1], i[2], i[3], i[4]]), (t, 5, want), "{on} {t:x} {i:?}");
+        }
+        crate::fanfix::extra_set(old);
+    }
+
+    /// Insert #16326 part 10 c: an entry that gave up one of our guns holds no mark. A gun that a later drop puts there with
+    /// 7 bytes is a retail gun. Any other byte +8, and each one with the switches off, stays as in 1.13b.
+    #[test]
+    fn take_ground_item_clears_our_mark() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::fanfix::extra_mask();
+        let take9 = |keep: i32, b8: u8, b9: u8| {
+            let mut sold = vec![0u8; SLOTS * REC];
+            let it = vec![0u8; crate::perks::item_types_len()];
+            let mut m = ground_map();
+            let mut ground = vec![0u8; 200 * 12];
+            ground[3 * 12..4 * 12].copy_from_slice(&[3, 5, 90, 0, 0, 0, 1, 7, b8, b9, 9, 9]);
+            let mut held = vec![0u8; 12];
+            m.tiles[500 * 8 + 6] = 3;
+            let mut w = world2(&mut sold, &it, &mut m);
+            (w.ground_items, w.held) = (ground.as_mut_ptr(), held.as_mut_ptr());
+            let r = rng(vec![]);
+            let h = host(&r);
+            ja1_take_ground_item(&mut w, &h, 500, keep);
+            assert_eq!((&ground[36..44], &ground[45..48]), (&[0, 0, 0, 0, 0, 0, 0, 7][..], &[if crate::ammo::stale(b9) { 0 } else { b9 }, 9, 9][..]));
+            if keep == 1 {
+                assert_eq!((held[0], held[8], held[9]), (3, b8, b9), "the gun on the cursor keeps its mark and its type of rounds");
+            }
+            ground[44]
+        };
+        let take = |keep, b8| {
+            assert_eq!(take9(keep, b8, 9), take9(keep, b8, 211)); // mod ammo_types
+            take9(keep, b8, 9)
+        };
+        for keep in [0, 1] {
+            crate::fanfix::extra_set(1 << (crate::guns::BURST - 1) | 1 << (crate::ammo::AMMO_TYPES - 1));
+            assert_eq!((take(keep, crate::guns::UZI_MARK), take(keep, crate::guns::BURST_MARK)), (0, 0));
+            assert_eq!((take(keep, 70), take(keep, 0x90)), (70, 0x90), "a condition, another byte");
+            crate::fanfix::extra_set(0);
+            assert_eq!(take(keep, crate::guns::UZI_MARK), crate::guns::UZI_MARK);
+        }
+        crate::fanfix::extra_set(old);
+    }
+
     #[test]
     fn take_ground_patch_connected() {
         let mut sold = vec![0u8; SLOTS * REC];
@@ -4283,6 +4409,184 @@ mod tests {
         ja1_plant_done(&mut w, &h);
         assert_eq!(plants[24 + 8], 0);
         assert_eq!(r.borrow().calls.last().unwrap(), &(89, vec![9, 0, 0x51]));
+    }
+
+    /// Insert #16242 part 3 (mod burst): the .357 of file ITEM17 comes as an Uzi with its rounds and condition; another
+    /// gun, another file or the switch off = the bytes of the file. A .357 patch that takes away keeps its count.
+    #[test]
+    fn crate_of_day_17_holds_an_uzi() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::fanfix::extra_mask();
+        let m = crate::guns::UZI_MARK;
+        for (on, file, want) in [(true, 17, [3, m]), (true, 35, [4, 0]), (false, 17, [4, 0])] {
+            crate::fanfix::extra_set(if on { 1 << (crate::guns::BURST - 1) } else { 0 });
+            let mut sold = vec![0u8; SLOTS * REC];
+            let it = vec![0u8; ITEM_TYPES * 12];
+            let mut mp = map();
+            blast_map(&mut mp);
+            let (mut ground, mut ib) = (vec![0u8; 200 * 12], vec![0u8; 12]);
+            let (mut text, mut notes) = (vec![0u8; 128], vec![0u8; 30]);
+            let mut w = world2(&mut sold, &it, &mut mp);
+            w.ground_items = ground.as_mut_ptr();
+            w.item_buf = ib.as_mut_ptr();
+            w.text_buf = text.as_mut_ptr();
+            w.notes = notes.as_mut_ptr();
+            let r = rng(vec![]);
+            r.borrow_mut().stream = vec![
+                0x2C, 1, 4, 1, 90, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0, //
+                0x2D, 1, 8, 1, 80, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0,
+            ];
+            let h = host(&r);
+            assert_eq!(ja1_item_patch(&mut w, &h, 1, file, 2, 0, 1), 2);
+            let case = format!("on {on}, file {file}");
+            assert_eq!(ground[..12], [want[0], 1, 90, 0, 0, 0, 0xFF, 0, want[1], 0, 0, 0], "{case}");
+            assert_eq!(ground[12..24], [8, 1, 80, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0], "{case}");
+        }
+        crate::fanfix::extra_set(old);
+    }
+
+    /// Insert #16297 part 3 (mod more_guns): the two guns of a crate file are new ones where `placed_gun` says so.
+    #[test]
+    fn crates_hold_new_guns() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = (crate::fanfix::extra_mask(), crate::guns::campaign());
+        let on = 1u64 << (crate::guns::GUN_ROLES - 1) | 1 << (crate::guns::MORE_GUNS - 1);
+        let mut seen = std::collections::BTreeSet::new();
+        for (mask, seed) in (0..24).map(|k| (on, k)).chain([(0, 5)]) {
+            crate::fanfix::extra_set(mask);
+            crate::guns::campaign_set(seed);
+            let mut sold = vec![0u8; SLOTS * REC];
+            let it = vec![0u8; ITEM_TYPES * 12];
+            let mut mp = map();
+            blast_map(&mut mp);
+            let (mut ground, mut ib) = (vec![0u8; 200 * 12], vec![0u8; 12]);
+            let (mut text, mut notes) = (vec![0u8; 128], vec![0u8; 30]);
+            let mut w = world2(&mut sold, &it, &mut mp);
+            w.ground_items = ground.as_mut_ptr();
+            w.item_buf = ib.as_mut_ptr();
+            w.text_buf = text.as_mut_ptr();
+            w.notes = notes.as_mut_ptr();
+            let r = rng(vec![]);
+            r.borrow_mut().stream = vec![
+                0x2C, 1, 4, 1, 90, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0, //
+                0x2D, 1, 8, 1, 80, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0,
+            ];
+            let h = host(&r);
+            assert_eq!(ja1_item_patch(&mut w, &h, 1, 17, 2, 0, 1), 2);
+            let want = |t: i32, gun| crate::guns::placed_gun(crate::guns::crate_place(17, t), gun).unwrap_or(0);
+            let got = [ground[8], ground[20]];
+            assert_eq!(got, [want(0x12C, 4), want(0x12D, 8)], "seed {seed}");
+            assert_eq!((ground[0], ground[1], ground[2], ground[12]), (4, 1, 90, 8));
+            assert!(mask != 0 || got == [0, 0]);
+            seen.insert(got.map(|m| m != 0));
+        }
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        crate::fanfix::extra_set(old.0);
+        crate::guns::campaign_set(old.1);
+    }
+
+    /// Insert #16242 part 3 (mod burst): from day 10 an enemy who has a Beretta after the equipment roll has an Uzi when the
+    /// extra random(4) gives 0. Before day 10, with another gun or the switch off there is no mark and no extra draw.
+    #[test]
+    fn enemies_get_uzis_from_day_10() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::fanfix::extra_mask();
+        let m = crate::guns::UZI_MARK;
+        // flag 0 and supplies 0: the gun of the template stays. The log of the last draws tells the extra one.
+        let mut base = 0;
+        for (on, day, gun, last, want, more) in [
+            (false, 10, 3u8, 0, 0u8, 0),
+            (true, 10, 3, 0, m, 1),
+            (true, 10, 3, 1, 0, 1),
+            (true, 10, 3, 3, 0, 1),
+            (true, 30, 3, 0, m, 1),
+            (true, 9, 3, 0, 0, 0),
+            (true, 10, 4, 0, 0, 0),
+        ] {
+            crate::fanfix::extra_set(if on { 1 << (crate::guns::BURST - 1) } else { 0 });
+            let mut sold = vec![0u8; SLOTS * REC];
+            (sold[40 * REC], sold[40 * REC + 1], sold[40 * REC + 2]) = (gun, 15, 100);
+            let mut it = vec![0u8; ITEM_TYPES * 12];
+            (it[12 * gun as usize + 5], it[12 * gun as usize + 6]) = (15, 1);
+            let mut w = world(&mut sold, &it);
+            w.day = day;
+            // every roll(x) = 99 fails; the extra draw is the last one
+            let r = rng(vec![99; 200]);
+            if more == 1 {
+                r.borrow_mut().vals[base] = last;
+            }
+            let h = host(&r);
+            ja1_equip(&mut w, &h, 40, 0);
+            let n = r.borrow().log.len();
+            if !on {
+                base = n;
+            }
+            let case = format!("on {on}, day {day}, gun {gun}, draw {last}");
+            assert_eq!((sold[40 * REC], sold[40 * REC + 8]), (gun, want), "{case}");
+            assert_eq!(n, base + more, "{case}: draws");
+            assert!(more == 0 || r.borrow().log[base] == 4, "{case}");
+        }
+        crate::fanfix::extra_set(old);
+    }
+
+    /// Insert #16326 part 4: the gun that a dead enemy drops is the gun from his hand. Step 10 copies the hand gun to
+    /// pocket 7 before the mark is drawn, so the copy gets the same mark, and it keeps it on the ground. The mark changes
+    /// no other byte, and the draws before it stay the same.
+    #[test]
+    fn dropped_gun_keeps_the_mark() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::fanfix::extra_mask();
+        let on = 1u64 << (crate::guns::BURST - 1) | 1 << (crate::guns::GUN_ROLES - 1) | 1 << (crate::guns::MORE_GUNS - 1);
+        let mut it = vec![0u8; ITEM_TYPES * 12];
+        for g in 1..15 {
+            (it[12 * g + 5], it[12 * g + 6]) = (15, 1);
+        }
+        // a new enemy (flag 1) on day 10: his record and the draws
+        let equip = |mask: u64, seed: u32| {
+            crate::fanfix::extra_set(mask);
+            let mut sold = vec![0u8; SLOTS * REC];
+            let mut w = world(&mut sold, &it);
+            w.day = 10;
+            let mut x = seed.wrapping_mul(2654435761) | 1;
+            let r = rng((0..200).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; (x >> 8) as i32 }).collect());
+            ja1_equip(&mut w, &host(&r), 40, 1);
+            let log = r.borrow().log.clone();
+            (sold[40 * REC..41 * REC].to_vec(), log)
+        };
+        let (mut copies, mut others, mut uzis, mut new) = (0, 0, 0, 0);
+        for seed in 1..20000 {
+            let ((a, la), (b, lb)) = (equip(0, seed), equip(on, seed));
+            assert!(lb.starts_with(&la), "seed {seed}: the draws before the mark");
+            let mark = b[8];
+            let mut want = a.clone();
+            want[8] = mark;
+            // steps 1..9 put a gun in the hand only: a gun in pocket 7 is the copy
+            let copy = (1..15).contains(&a[84]);
+            if copy {
+                assert_eq!(a[84..87], a[..3], "seed {seed}: the copy");
+                want[92] = mark;
+            }
+            assert!(b == want, "seed {seed}: hand {:?}, pocket 7 {:?}", &b[..12], &b[84..96]);
+            if mark == 0 {
+                continue;
+            }
+            if !copy {
+                others += (a[84] != 0) as i32;
+                continue;
+            }
+            copies += 1;
+            if mark == crate::guns::UZI_MARK { uzis += 1 } else { new += 1 }
+            if copies == 1 {
+                let (mut sold, mut m, mut ground) = (vec![0u8; SLOTS * REC], ground_map(), vec![0u8; 200 * 12]);
+                let mut w = world2(&mut sold, &it, &mut m);
+                w.ground_items = ground.as_mut_ptr();
+                let r = rng(vec![]);
+                ja1_put_item(&mut w, &host(&r), 570, b[84..].as_ptr(), 1, 0, 0, 0);
+                assert_eq!((ground[0], ground[8]), (b[0], mark), "on the ground");
+            }
+        }
+        crate::fanfix::extra_set(old);
+        assert!(uzis > 0 && new > 0 && others > 0, "{copies} copies: {uzis} Uzis, {new} new guns; {others} other items in pocket 7");
     }
 
     #[test]

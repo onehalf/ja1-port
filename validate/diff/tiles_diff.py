@@ -9,6 +9,10 @@ tileset byte are installed the way OpenTilesDat 0x36EA0 / LoadTerrainTileset 0x2
 original passes run (0x46F3C view tile, 0x169E8, 0x16C48, 0x17028, 0x17098; soldiers 0x165E8 stubbed out; ground
 items and t7 marks cleared) on a zeroed back buffer, and the window is compared byte for byte with sectormap.Renderer.
 Exits 1 on any mismatch.
+--folder DIR SECTOR PIC (Insert #16131 N3, run by validate/mapgen_port.py): the original passes draw SECTOR of a mapgen
+game folder with new tiles (its TERRAIN.DAT record, TILES<ts>.DAT and JAGGED.DAT object classes) from its top-left
+tile; compared with PIC, the port's `SECTOR --png` picture. The port has no ground under a hole 4D without NEWTILES.DAT, so
+its ground-visible byte goes into the emulated table first; the second number is the picture with the retail table (what DOSBox shows).
 """
 import os, random, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,6 +25,11 @@ TILEMAP, TILESBUF, VIEWX, VIEWY, COLS, ROWS, TSBYTE = 0x229D50, 0xA8C48, None, N
 BACK, REMAP_PTRS = 0x22A4EF, 0xE8C48
 VIEW_TILE, P1, P2, P4, P5, SOLDIER = 0x46F3C, 0x169E8, 0x16C48, 0x17028, 0x17098, 0x165E8
 
+FOLDER = None
+if "--folder" in sys.argv:
+    k = sys.argv.index("--folder")
+    FOLDER = sys.argv[k + 1], int(sys.argv[k + 2]), sys.argv[k + 3]
+    del sys.argv[k:k + 4]
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 dump = args[0] if args else os.path.join(HERE, "..", "..", "build", "mem_tac60.bin")
 nviews = int(args[1]) if len(args) > 1 else 40
@@ -33,14 +42,21 @@ cols, rows = e.r32(e.rt(COLS)), e.r32(e.rt(ROWS))
 rng = random.Random(1)
 
 
-def install(sector):
-    """TERRAIN.DAT record + its tileset into the emulated game (mirrors the loaders); -> tiles list for sectormap"""
-    tiles, ts = sm.terrain(sector)
+def install(sector, folder=None):
+    """TERRAIN.DAT record + its tileset into the emulated game (mirrors the loaders); -> tiles list for sectormap.
+    folder = a game folder whose TERRAIN.DAT, TILES<ts>.DAT and object classes are used."""
+    if folder:
+        own = lambda n: open(os.path.join(folder, "DAT", n), "rb").read()  # noqa: E731
+        rec = own("TERRAIN.DAT")[(sector - 1) * (5 * sm.NT + 1):sector * (5 * sm.NT + 1)]
+        tiles, ts = [rec[5 * k:5 * k + 5] for k in range(sm.NT - 1, -1, -1)], rec[-1]
+        e.uc.mem_write(e.rt(lab["g_t1Class"]), own("JAGGED.DAT")[22285:22285 + 256])
+    else:
+        tiles, ts = sm.terrain(sector)
     for i, t in enumerate(tiles):
         t = t[:5] + b"\x40\xff\x00"                      # occupant none, no ground item, t7 0 (as the loader sets)
         tiles[i] = t
         e.uc.mem_write(e.rt(TILEMAP) + 8 * i, t)
-    data = cd_read(f"DAT/TILES{ts}.DAT")
+    data = own(f"TILES{ts}.DAT") if folder else cd_read(f"DAT/TILES{ts}.DAT")
     n = struct.unpack_from("<I", data)[0]
     buf = bytearray(data[4:])                           # loader 0x52E00: drop the count, offsets -> pointers
     base = e.rt(TILESBUF)
@@ -58,11 +74,26 @@ def install(sector):
 def original(c0, r0, roofs=True):
     e.w8(e.rt(lab["g_roofsOn"]), int(roofs))
     e.w32(e.rt(VIEWX), 16 * c0); e.w32(e.rt(VIEWY), 14 * r0)
-    e.uc.mem_write(e.rt(BACK), bytes(sm.BW * sm.BH))
+    e.uc.mem_write(e.rt(BACK), bytes(sm.GAME_BW * sm.GAME_BH))
     t = e.call(e.rt(VIEW_TILE), 16 * c0, 14 * r0)
     e.call(e.rt(P1), t); e.call(e.rt(P2), t); e.call(e.rt(P4), c0, r0); e.call(e.rt(P5), t)
-    b = bytes(e.uc.mem_read(e.rt(BACK), sm.BW * sm.BH))
-    return b"".join(b[(28 + y) * sm.BW + 32:(28 + y) * sm.BW + 32 + 16 * cols] for y in range(14 * rows)), t
+    b = bytes(e.uc.mem_read(e.rt(BACK), sm.GAME_BW * sm.GAME_BH))
+    return b"".join(b[(28 + y) * sm.GAME_BW + 32:(28 + y) * sm.GAME_BW + 32 + 16 * cols] for y in range(14 * rows)), t
+
+
+def folder_main():
+    from spritec import read_png
+    folder, sector, pic = FOLDER
+    install(sector, folder)
+    w, h, pix, _ = read_png(pic)
+    retail = original(0, 0)[0]
+    e.w8(e.rt(lab["g_t1GroundVisible"]) + 0x4D, 1)
+    got = original(0, 0)[0]
+    if (w, h) != (16 * cols, 14 * rows):
+        sys.exit(f"picture is {w} x {h}, the original's view {16 * cols} x {14 * rows}")
+    n, m = (sum(x != y for x, y in zip(pix, v)) for v in (got, retail))
+    print(f"original passes vs port: {n} pixels differ; with the retail ground table {m}")
+    sys.exit(1 if n else 0)
 
 
 def main():
@@ -113,4 +144,4 @@ def main():
     sys.exit(1 if fails else 0)
 
 
-main()
+folder_main() if FOLDER else main()

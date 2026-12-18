@@ -3,6 +3,7 @@
 use crate::invdraw::{self, load_pcx, InvData};
 use crate::panel::{Painter, PW};
 use crate::question::BOX;
+use ja1logic::ammo;
 
 /// The Control Panel options Item Info and Subtitles where no world gives them (the values in the original's state
 /// tac60); the window's inventory and assignment screen read the world's switches 6 and 5 (ctlpanel::get).
@@ -32,6 +33,68 @@ pub struct Info {
     pub short: bool,
     /// #85 mod `item_stats` (Insert #14300): the stat band's inputs (None = no band, the retail box).
     pub stats: Option<Stats>,
+    /// Mod `ammo_types` (ammo::card): the entry of the item, for the rows of the round type; all 0 = none.
+    pub entry: [u8; 12],
+}
+
+/// Mod `ammo_types` (Insert #16361 part 4): what a round of type `kind` does to a hit (ammo::damage_percent, absorbed).
+fn round_effect(kind: u8) -> Option<&'static str> {
+    match kind {
+        ammo::AP => Some("10% LESS DAMAGE, ARMOR STOPS HALF"),
+        ammo::HP => Some("30% MORE DAMAGE, ARMOR STOPS DOUBLE"),
+        _ => None,
+    }
+}
+
+/// Mod `ammo_types`: the text of an ammo box, also without `short_text`. The text of 1.13b names one type for all boxes of
+/// a calibre (a 9mm clip is "hollowpoint", a .357 box "silvertip"), which is false beside the TYPE row.
+fn plain_line(t: u8) -> Option<&'static str> {
+    match t {
+        0x36 => Some("A SIX PACK OF .38-CALIBER AMMO"),
+        0x39 => Some("TEN BULLETS FOR A .357 MAGNUM"),
+        _ => short_line(t, false),
+    }
+}
+
+/// The rows of the round type, also without `item_stats`: the rounds in a loaded gun, or each type of a stack in the
+/// order in which it loads.
+fn round_rows(e: &[u8; 12]) -> Vec<Row> {
+    let Some(first) = crate::ammoart::shown(e) else { return vec![] };
+    let (label, types) = if ammo::is_box(e[0]) { ("TYPE:", ammo::types(e)) } else { ("LOADED:", vec![(first, 0)]) };
+    let mut out: Vec<Row> = Vec::new();
+    for (k, &(kind, n)) in types.iter().enumerate() {
+        let name = match kind {
+            ammo::AP => "ARMOR PIERCING",
+            ammo::HP => "HOLLOW POINT",
+            _ => "NORMAL",
+        };
+        let mut cell = vec![(name.to_string(), VAL)];
+        if types.len() > 1 {
+            cell.push((format!("  {n} {}", if n == 1 { "BOX" } else { "BOXES" }), LBL));
+            if k == 0 {
+                cell.push(("  LOADS NEXT".into(), ON));
+            }
+        }
+        out.push(((label, cell), None));
+        out.extend(round_effect(kind).map(|w| -> Row { (("EFFECT:", vec![(w.into(), VAL)]), None) }));
+    }
+    out
+}
+
+/// The round rows of the box of `i` as one line of the log, with the condition that the box shows; None = no round rows.
+pub fn round_log(i: &Info) -> Option<String> {
+    let rows: Vec<String> = round_rows(&i.entry).iter()
+        .map(|r| format!("{} {}", r.0 .0, r.0 .1.iter().map(|p| p.0.as_str()).collect::<String>())).collect();
+    (!rows.is_empty()).then(|| format!("item card {}% {}", i.value, rows.join(" / ")))
+}
+
+/// All band rows of the box of `i`: `item_stats`, and the round type above its last row (MODS of a gun) or on top of the
+/// rows of an ammo box.
+fn rows_of(i: &Info, inv: &InvData) -> Vec<Row> {
+    let mut rows = i.stats.map(|st| band_rows(inv, shown_t(i), known_cond(i), &st)).unwrap_or_default();
+    let at = if ammo::is_box(i.entry[0]) { 0 } else { rows.len().saturating_sub(1) };
+    rows.splice(at..at, round_rows(&i.entry));
+    rows
 }
 
 /// #85 item_stats: what the band needs besides the tables. `merc` = the merc whose inventory is open (None on the
@@ -58,7 +121,7 @@ impl Default for Pal {
 }
 
 impl Pal {
-    /// A palette of 6-bit VGA values (0..63) at 8 bits (data::load_palette's scale).
+    /// A palette of 6-bit VGA values (0..63) at 8 bits (data::load_palette_in's scale).
     pub fn from_vga(p6: &[u8]) -> Pal {
         let mut out = [0u8; 768];
         for (o, &v) in out.iter_mut().zip(p6) {
@@ -93,29 +156,33 @@ pub fn item_stats_on() -> bool {
 /// orange when it is worse: higher is better for DAMAGE / AT RANGE / RANGE (DAMAGE and AT RANGE compare their high
 /// end, the mock), lower is better for AP / FIRST / NOISE; an unchanged number keeps its colour (silenced NOISE blue).
 /// The chips = the held gun's chips in their places (STEEL with the hover frame), then the merged gun's new mods (FIT).
-fn steel_rows(inv: &InvData, t: u8, t2: u8, cond: i32, st: &Stats) -> Vec<Row> {
+fn steel_rows(inv: &InvData, t: u8, t2: u8, cond: Option<i32>, st: &Stats) -> Vec<Row> {
     let plain = Stats { steel: false, ..*st };
     let (old, mut new) = (band_rows(inv, t, cond, &plain), band_rows(inv, t2, cond, &plain));
     let num = |s: &str| -> i32 { s.rsplit('-').next().and_then(|v| v.parse().ok()).unwrap_or(0) };
-    let mut tint = |row: usize, right: bool, part: usize, high_good: bool| {
-        let get = |r: &[Row]| -> Option<(String, u8)> {
-            let c = if right { r.get(row)?.1.as_ref()? } else { &r.get(row)?.0 };
-            c.1.get(part).cloned()
+    // by label: a gun with pellets or a burst has rows of its own between the others
+    let find = |label: &str| old.iter().flat_map(|r| [Some(&r.0), r.1.as_ref()]).flatten().find(|c| c.0 == label);
+    for cell in new.iter_mut().flat_map(|r| [Some(&mut r.0), r.1.as_mut()]).flatten() {
+        let (parts, high_good): (&[usize], bool) = match cell.0 {
+            "DAMAGE:" | "AT RANGE:" | "RANGE:" | "PELLETS:" => (&[0], true),
+            "AP(FIRST):" | "BURST AP:" => (&[0, 2], false),
+            "NOISE:" | "SPREAD:" => (&[0], false),
+            "BURST:" => (&[0], true), // NO RECOIL is a gain
+            _ => continue,
         };
-        let (Some((a, _)), Some((b, fg))) = (get(&old), get(&new)) else { return };
-        let (a, b) = (num(&a), num(&b));
-        let c = if a == b { fg } else if (b > a) == high_good { FIT } else { WORSE };
-        let cell = if right { new[row].1.as_mut().map(|c| &mut c.1) } else { Some(&mut new[row].0 .1) };
-        if let Some(p) = cell.and_then(|c| c.get_mut(part)) {
-            p.1 = c;
+        let Some(was) = find(cell.0) else { continue };
+        for &k in parts {
+            let (Some((a, _)), Some(p)) = (was.1.get(k), cell.1.get_mut(k)) else { continue };
+            if p.0 == NO_RECOIL && *a != p.0 {
+                p.1 = FIT;
+                continue;
+            }
+            let (a, b) = (num(a), num(&p.0));
+            if a != b {
+                p.1 = if (b > a) == high_good { FIT } else { WORSE };
+            }
         }
-    };
-    tint(0, false, 0, true);
-    tint(0, true, 0, true);
-    tint(1, false, 0, true);
-    tint(1, true, 0, false);
-    tint(1, true, 2, false);
-    tint(2, false, 0, false);
+    }
     // Insert #14677 Part A: the chips of the gun the player holds keep their places (STEEL stays under the mouse,
     // with the hover frame); a mod the merged gun loses = WORSE in place; a mod only the merged gun takes goes after
     // STEEL, FIT (a gain).
@@ -178,6 +245,9 @@ const WORSE: u8 = 0x45;
 /// Insert #14588 item 7: the STEEL chip under the mouse (raised, white text, 1 px white frame); never a palette colour
 /// on the screen, `band_t3` draws it white.
 const HOVER: u8 = 0xFE;
+/// The BURST value of a gun with steel: bullets 2 and 3 have the chance of bullet 1 (Insert #16340 part 2).
+const NO_RECOIL: &str = "NO RECOIL";
+use ja1logic::guns::BURST_SHOTS;
 const SILENCER: u8 = 0x5B;
 const SCOPE: u8 = 0x42;
 const STEEL: u8 = 0x43;
@@ -193,8 +263,87 @@ fn cdiv(a: i32, b: i32) -> i32 {
 
 /// The short gun names of the FITS lists.
 fn gun_short(t: u8) -> &'static str {
+    // #123 mod gun_roles: the real names (invdraw::ROLE_NAMES)
+    if ja1logic::guns::roles_on() {
+        match t {
+            4 => return "RUGER",
+            7 => return "MOD RUGER",
+            8 => return "ITHACA",
+            9 => return "MOSSBERG",
+            12 => return "MOD MOSSBERG",
+            _ => {}
+        }
+    }
     ["", ".38", ".45", "9MM", ".357", "MOD .45", "MOD 9MM", "MOD .357", ".12G", ".12G RIFLE", "M14", "M16", "MOD .12G",
      "MOD M14", "MOD M16"].get(t as usize).copied().unwrap_or("")
+}
+
+/// The name of ammo box `b` in the AMMO row (Insert #16342 part 3): the words of the game's box names (.38 Ammo(6) ..).
+fn ammo_short(b: u8) -> &'static str {
+    match b {
+        0x36 => ".38",
+        0x37 => ".45",
+        0x38 => "9MM",
+        0x39 => ".357",
+        0x3B => "12 GAUGE",
+        0x3C => "M14",
+        0x3D => "M16",
+        _ => "",
+    }
+}
+
+/// The boxes that gun `t` takes (weapon byte 1 of its base type); a gun of ours with two base types takes both
+/// (the Python, as guns::bases).
+fn ammo_boxes(inv: &InvData, t: u8) -> Vec<u8> {
+    let of = |b: u8| inv.weapons.get(b as usize * 6 + 1).copied().unwrap_or(0);
+    let Some(own) = ja1logic::guns::row(t) else { return vec![of(t)] };
+    let mut out: Vec<u8> = ja1logic::guns::GUNS.iter().filter(|g| g.id == own.id).map(|g| of(g.base)).collect();
+    if out.is_empty() {
+        out.push(of(own.base)); // the Modified Ithaca has no plain row of ours
+    }
+    out
+}
+
+/// Where the box splits the name of item `t` into two small lines, None = one line. Only a gun of ours or a retail gun
+/// with a real name (gun_roles) is split, and only when its name ends less than 4 pixels before the round count
+/// (x 60..138). A Modified gun splits after "Mod.", another gun at its last space.
+fn name_split(fonts: &[crate::panel::Font; 3], roles: bool, t: u8, name: &[u8]) -> Option<usize> {
+    let ours = ja1logic::guns::row(t).is_some() || roles && invdraw::ROLE_NAMES.iter().any(|n| n.0 == t);
+    if !ours || crate::panel::text_width(fonts, 1, name) <= 74 {
+        return None;
+    }
+    if name.starts_with(b"Mod. ") { Some(4) } else { name.iter().rposition(|&b| b == b' ') }
+}
+
+/// The FITS rows of our own guns (Insert #16297 part 3), under the retail row: the short names of the guns whose item row
+/// and base type `fit` takes (the Python has two rows and one name). `uzi`, `more` = the switches. A row has 32 characters at most.
+fn own_fits(uzi: bool, more: bool, fit: impl Fn(u8, u8) -> bool) -> Vec<String> {
+    let guns = ja1logic::guns::GUNS.iter().enumerate()
+        .filter(|(k, g)| fit(ja1logic::guns::UZI_TYPE + *k as u8, g.base) && if g.name.starts_with("Uzi") { uzi } else { more });
+    let mut names: Vec<String> = guns.map(|(_, g)| g.name.trim_end_matches(" 9mm").to_uppercase()).collect();
+    names.dedup();
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        match out.last_mut() {
+            Some(l) if l.len() + 2 + name.len() <= 31 => *l = format!("{l}, {name}"),
+            Some(l) => {
+                l.push(',');
+                out.push(name);
+            }
+            None => out.push(name),
+        }
+    }
+    out
+}
+
+/// `own_fits` with the switches of this game, as band rows.
+fn own_fit_rows(fit: impl Fn(u8, u8) -> bool) -> impl Iterator<Item = Row> {
+    own_fits(ja1logic::guns::burst_on(), ja1logic::guns::more_guns_on(), fit).into_iter().map(|s| (("", vec![(s, VAL)]), None))
+}
+
+/// Does the silencer or the scope `x` go on our gun with item row `t` and base type `b`?
+fn own_takes(inv: &InvData, x: u8, t: u8, b: u8) -> bool {
+    ja1logic::guns::row_fit(x, t).map_or_else(|| fits(inv, x, b), |r| r == 1)
 }
 
 /// The merge table row (X, H) with result 0 (X attaches to H).
@@ -210,6 +359,10 @@ pub fn merc_of(so: &[u8], ap: i32) -> Merc {
 
 /// The result of merging X onto H (0 = none or an attach).
 fn merged(inv: &InvData, x: u8, h: u8) -> u8 {
+    // Insert #16340 part 2: the guns of ours and the Shotgun have their own steel rule (guns.rs `fit`)
+    if let Some(r) = ja1logic::guns::row_fit(x, h) {
+        return if r > 1 { r } else { 0 };
+    }
     inv.merge.chunks_exact(4).take(82).find(|r| r[0] == x && r[1] == h).map_or(0, |r| r[2])
 }
 
@@ -268,8 +421,10 @@ pub fn pct_text((n, d): (i32, i32)) -> String {
 }
 
 /// #85 item_stats: the band rows of item `t` at condition `cond` (issue #85 "The rows by item family", mock 2 MODS
-/// row). Empty = no band (kits, keys, story items).
-pub fn band_rows(inv: &InvData, t: u8, cond: i32, st: &Stats) -> Vec<Row> {
+/// row). Empty = no band (kits, keys, story items). `cond` None = the condition is not known (Insert #16347, see
+/// `known_cond`): no cell, row or note that comes from it.
+pub fn band_rows(inv: &InvData, t: u8, cond: impl Into<Option<i32>>, st: &Stats) -> Vec<Row> {
+    let cond: Option<i32> = cond.into();
     if st.steel && is_t3(t) {
         let t2 = merged(inv, STEEL, t);
         if t2 != 0 {
@@ -280,6 +435,9 @@ pub fn band_rows(inv: &InvData, t: u8, cond: i32, st: &Stats) -> Vec<Row> {
     let l = |s: &str| (s.to_string(), LBL);
     let it = |k: usize| inv.item_types.get(t as usize * 12 + k).copied().unwrap_or(0);
     let wb = |i: usize| inv.weapons.get(t as usize * 6 + i).copied().unwrap_or(0) as i32;
+    // #123 mod burst (Insert #16242 part 3): the Uzi has the Beretta's noise and attachments; STEEL does not merge
+    let own = ja1logic::guns::row(t);
+    let g = own.map_or(t, |x| x.base);
     // soldier_update.md step 7: reach = range x 15 + hp - 50, less cdiv((100 - energy) x reach, 200); no merc = range
     let throw_tiles = || match st.merc {
         Some(m) => {
@@ -303,12 +461,16 @@ pub fn band_rows(inv: &InvData, t: u8, cond: i32, st: &Stats) -> Vec<Row> {
             r.push((("THROW:", vec![v(format!("{} TILES", throw_tiles()))]), None));
             r.push((("CLOUD:", vec![l("NONE")]), Some(("DAMAGE:", vec![l("NONE")]))));
         }
-        1..=14 => {
+        _ if own.is_some() || (1..=14).contains(&t) => {
             // Insert #14588 item 2 (mock 8 c14581): DAMAGE | AT RANGE, RANGE | AP(FIRST), NOISE | JAM/BREAK, MODS.
             // No CLIP row (the top bar has it), no ON / SILENT words.
             let b = wb(5);
             r.push((("DAMAGE:", vec![v(format!("{}-{}", b * 75 / 100, b * 125 / 100))]),
                     Some(("AT RANGE:", vec![v(format!("{}-{}", b * 25 / 100, b * 75 / 100))]))));
+            // #123 mod gun_roles (Insert #16242 part 2): the damage is that of one pellet
+            if let Some((n, deg)) = ja1logic::guns::pellets(t).filter(|_| inv.roles) {
+                r.push((("PELLETS:", vec![v(n.to_string()), l(" A SHOT")]), Some(("SPREAD:", vec![v(deg.to_string()), l(" DEGREES")]))));
+            }
             let range: Cell = ("RANGE:", vec![v(it(11).to_string()), l(" TILES")]);
             let ap = st.merc.map(|m| -> Cell { {
                 let ap = shot_ap(inv, t, &m);
@@ -316,15 +478,45 @@ pub fn band_rows(inv: &InvData, t: u8, cond: i32, st: &Stats) -> Vec<Row> {
                 ("AP(FIRST):", vec![v(ap.to_string()), l(" ("), v(((ap + wb(2)) & 0xFF).to_string()), l(")")])
             } });
             r.push((range, ap));
+            // #123 mod burst (Insert #16242 part 4): the rounds of a burst and its AP
+            if let Some(b) = own.and_then(|x| x.burst.as_ref()) {
+                let ap = st.merc.map(|m| -> Cell {
+                    let ap = shot_ap(inv, t, &m) + b.ap;
+                    ("BURST AP:", vec![v(ap.to_string()), l(" ("), v(((ap + wb(2)) & 0xFF).to_string()), l(")")])
+                });
+                let left = if b.recoil == 0 { vec![v(NO_RECOIL.into())] } else { vec![v(BURST_SHOTS.to_string()), l(" ROUNDS")] };
+                r.push((("BURST:", left), ap));
+            }
             let sil = (st.att.0 == SILENCER).then_some(st.att.1);
-            let nz = vec![(noise(inv, t, sil).to_string(), if sil.is_some() { FIT } else { VAL }), l(" TILES")];
-            let (j, k) = jam_break(cond, it(7) != 0);
+            let nz = vec![(noise(inv, g, sil).to_string(), if sil.is_some() { FIT } else { VAL }), l(" TILES")];
             let pc = |x: (i32, i32)| (pct_text(x), if x.0 * 10 >= x.1 { ON } else { VAL });
-            r.push((("NOISE:", nz), Some(("JAM/BREAK:", vec![pc(j), l(" / "), pc(k)]))));
+            // #123 mod gun_roles: a revolver has its own NEVER JAMS row and only the break chance
+            let sure = inv.roles && ja1logic::guns::never_jams(t);
+            let jb = cond.map(|c| {
+                let (j, k) = jam_break(c, it(7) != 0);
+                if sure { ("BREAK:", vec![pc(k)]) } else { ("JAM/BREAK:", vec![pc(j), l(" / "), pc(k)]) }
+            });
+            r.push((("NOISE:", nz), jb));
+            if sure {
+                r.push((("", vec![v("NEVER JAMS".into())]), None));
+            }
+            // Insert #16342 part 3: the ammo, above MODS (the steel preview reads rows 0..2 and the last row by place)
+            let mut ammo: Vec<(String, u8)> = Vec::new();
+            for b in ammo_boxes(inv, t) {
+                if !ammo.is_empty() {
+                    ammo.push(l(" OR "));
+                }
+                ammo.push(v(ammo_short(b).into()));
+            }
+            r.push((("AMMO:", ammo), None));
             // item 5: one chip per mod the gun takes, SILENCER, SCOPE, STEEL; fitted = blue
             let mut mods: Vec<(String, u8)> = Vec::new();
             for (x, w) in [(SILENCER, "SILENCER"), (SCOPE, "SCOPE")] {
-                if st.att.0 == x || fits(inv, x, t) {
+                // a gun of ours with two boxes (the Python) takes what one of its base types takes, with each box in it
+                let takes = |b: u8| fits(inv, x, b);
+                let any = own.map_or(takes(g), |o| ja1logic::guns::GUNS.iter().any(|k| k.id == o.id && takes(k.base)));
+                let any = ja1logic::guns::row_fit(x, t).map_or(any, |r| r == 1);
+                if st.att.0 == x || any {
                     mods.push((w.into(), if st.att.0 == x { FIT } else { VAL }));
                 }
             }
@@ -355,8 +547,8 @@ pub fn band_rows(inv: &InvData, t: u8, cond: i32, st: &Stats) -> Vec<Row> {
         }
         0x23..=0x26 | 0x2D..=0x31 => {
             let (a, wear) = armour(inv, t);
-            let c = cond.clamp(0, 100);
-            r.push((("STOPS:", vec![v(a.to_string()), l(" A HIT")]), Some(("FULL ON:", vec![v(format!("{c}%")), l(" HITS")]))));
+            let full = cond.map(|c| ("FULL ON:", vec![v(format!("{}%", c.clamp(0, 100))), l(" HITS")]));
+            r.push((("STOPS:", vec![v(a.to_string()), l(" A HIT")]), full));
             let treated = merged(inv, 0x48, t);
             let place = if t <= 0x26 { "HEAD" } else { "BODY" };
             let comp = if treated != 0 { vec![v(format!("STOPS {}", armour(inv, treated).0))] } else { vec![l("NO")] };
@@ -366,18 +558,23 @@ pub fn band_rows(inv: &InvData, t: u8, cond: i32, st: &Stats) -> Vec<Row> {
         SILENCER => {
             let g: Vec<&str> = (1..=14).filter(|&g| fits(inv, SILENCER, g)).map(gun_short).collect();
             r.push((("FITS:", vec![v(g.join(" "))]), None));
-            r.push((("NOISE:", vec![l(&format!(".45 {} TILES, NOW ", noise(inv, 2, None))), (noise(inv, 2, Some(cond as u8)).to_string(), ON),
-                                    l(&format!(" AT {cond}% COND"))]), None));
+            r.extend(own_fit_rows(|t, b| own_takes(inv, SILENCER, t, b)));
+            if let Some(c) = cond {
+                r.push((("NOISE:", vec![l(&format!(".45 {} TILES, NOW ", noise(inv, 2, None))), (noise(inv, 2, Some(c as u8)).to_string(), ON),
+                                        l(&format!(" AT {c}% COND"))]), None));
+            }
         }
         SCOPE => {
             let g: Vec<&str> = (1..=14).filter(|&g| fits(inv, SCOPE, g)).map(gun_short).collect();
             for (k, part) in g.chunks(5).enumerate() {
                 r.push(((if k == 0 { "FITS:" } else { "" }, vec![v(part.join(" "))]), None));
             }
+            r.extend(own_fit_rows(|t, b| own_takes(inv, SCOPE, t, b)));
         }
         0x36..=0x3D => {
             let g: Vec<&str> = (1..=14).filter(|&g| inv.weapons.get(g * 6 + 1).copied() == Some(t)).map(|g| gun_short(g as u8)).collect();
             r.push((("FITS:", vec![v(g.join(" "))]), None));
+            r.extend(own_fit_rows(|_, b| inv.weapons.get(b as usize * 6 + 1).copied() == Some(t)));
         }
         0x11 => {
             // combat.md "Burying a mine" step 2 (armed only at condition 10+), "Using the hand item on a tile" (10 AP),
@@ -385,7 +582,7 @@ pub fn band_rows(inv: &InvData, t: u8, cond: i32, st: &Stats) -> Vec<Row> {
             r.push((("BURY:", vec![v("NEXT TILE".into())]), Some(("AP:", vec![v("10".into())]))));
             r.push((("DAMAGE:", vec![v("25-50".into())]), Some(("BLAST:", vec![v("2 TILES".into())]))));
             r.push((("", vec![l("20% LESS FOR EACH TILE OUT")]), None));
-            if cond < 10 {
+            if cond.is_some_and(|c| c < 10) {
                 r.push((("", vec![("UNDER 10% COND: NOT ARMED".into(), ON)]), None));
             }
         }
@@ -413,7 +610,7 @@ pub fn band_rows(inv: &InvData, t: u8, cond: i32, st: &Stats) -> Vec<Row> {
             // placed: UseCost 0x59AE8 kind 0x9D = path AP + 6 (combat.md "Use cost" step 3; the mine's BURY row shows
             // its + 10 the same way)
             let second: Option<Cell> = if it(2) == 0x95 {
-                Some(("DUD:", vec![v(format!("{}%", dud_pct(cond)))]))
+                cond.map(|c| ("DUD:", vec![v(format!("{}%", dud_pct(c)))]))
             } else {
                 Some(("AP:", vec![v("6".into())]))
             };
@@ -469,12 +666,14 @@ pub fn drinks_left(t: u8, mut c: i32) -> i32 {
 /// are the progress view's labels (MED, DEX, MEC, WIS: prefixes of the stat box words); BREATH = the band's word for
 /// energy. Each pair: (text, true = the red warning colour). A fan fix row "UNDER 10% COND: NO EFFECT" comes with
 /// F43 (gas mask, goggles + scope aim) or F75 (goggles view, extended ear); red when the item is under 10% now.
-pub fn effect_notes(t: u8, cond: i32) -> Vec<(String, bool)> {
+/// `cond` None (not known): no drinks row and no "UNDER 10% COND" row.
+pub fn effect_notes(t: u8, cond: Option<i32>) -> Vec<(String, bool)> {
     effect_notes_with(t, cond, ja1logic::fanfix::on(43), ja1logic::fanfix::on(75))
 }
 
 /// `effect_notes` with the fan fixes F43 and F75 given.
-pub fn effect_notes_with(t: u8, cond: i32, f43: bool, f75: bool) -> Vec<(String, bool)> {
+pub fn effect_notes_with(t: u8, cond: impl Into<Option<i32>>, f43: bool, f75: bool) -> Vec<(String, bool)> {
+    let cond: Option<i32> = cond.into();
     let s = |v: &[&str]| v.iter().map(|x| (x.to_string(), false)).collect::<Vec<_>>();
     let mut out = match t {
         // sun goggles (eyes place 3): view range 7 -> 8 tiles (sector.rs armour_bonus_115m, op 243), and the shot
@@ -507,14 +706,16 @@ pub fn effect_notes_with(t: u8, cond: i32, f43: bool, f75: bool) -> Vec<(String,
         // canteen / beer: 5 AP, rest (100 - energy) x n with n <= 20 (inventory.md "Drink"); the canteen refills
         // each night in the sector (strategic.md:1729-1732), the beer does not
         0x41 | 0x4F => {
-            let n = drinks_left(t, cond);
-            let left = match n {
-                0 => "EMPTY".to_string(),
-                1 => "1 DRINK".to_string(),
-                _ => format!("{n} DRINKS"),
-            };
-            vec![("5 AP: 20% OF LOST BREATH BACK".into(), false), (left, n == 0),
-                 ((if t == 0x41 { "REFILLS OVERNIGHT" } else { "NO REFILL" }).into(), false)]
+            let mut out = s(&["5 AP: 20% OF LOST BREATH BACK"]);
+            if let Some(n) = cond.map(|c| drinks_left(t, c)) {
+                out.push((match n {
+                    0 => "EMPTY".to_string(),
+                    1 => "1 DRINK".to_string(),
+                    _ => format!("{n} DRINKS"),
+                }, n == 0));
+            }
+            out.push(((if t == 0x41 { "REFILLS OVERNIGHT" } else { "NO REFILL" }).into(), false));
+            out
         }
         // knife / combat knife: the snake fight in deep water (ReviveRoll? 0x401B4, combat.md "Snake attack in deep
         // water"; the snake: strategy guide p. s013 RK / KS, docs/guide/md/s013.md): a knife in hand gives the
@@ -528,8 +729,8 @@ pub fn effect_notes_with(t: u8, cond: i32, f43: bool, f75: bool) -> Vec<(String,
         0x2B => f75,
         _ => false,
     };
-    if fix {
-        out.push(("UNDER 10% COND: NO EFFECT".into(), cond < 10));
+    if let Some(c) = cond.filter(|_| fix) {
+        out.push(("UNDER 10% COND: NO EFFECT".into(), c < 10));
     }
     out
 }
@@ -564,15 +765,17 @@ pub fn short_text_on() -> bool {
 }
 
 /// #85 docs/help/item_lines.tsv (Insert #14300): item, name, short line (every word from the item's INVQUOTE.EDT text;
-/// FULL = the full text fits one line).
+/// FULL = the full text fits one line), and for a changed gun the line with the mod gun_roles on (column 4, words from
+/// invdraw::ROLE_TEXTS, Insert #16242).
 const ITEM_LINES: &str = include_str!("../../../docs/help/item_lines.tsv");
 
 /// The short line of item `t`, or None (no row, or FULL: the box keeps its full text).
-pub fn short_line(t: u8) -> Option<&'static str> {
+pub fn short_line(t: u8, roles: bool) -> Option<&'static str> {
     ITEM_LINES.lines().filter(|l| !l.starts_with('#')).find_map(|l| {
         let mut f = l.split('\t');
         (f.next()?.parse::<u8>().ok()? == t).then_some(())?;
-        let line = f.nth(1)?.trim();
+        let old = f.nth(1)?.trim();
+        let line = f.next().map(str::trim).filter(|l| roles && !l.is_empty()).unwrap_or(old);
         (line != "FULL" && !line.is_empty()).then_some(line)
     })
 }
@@ -590,11 +793,14 @@ enum ShortRow {
 /// can not disagree. None = switch off, no row, or a FULL item whose full text wraps to more than 1 line at 194 (the
 /// tall box keeps it).
 fn short_row(i: &Info, inv: &InvData) -> Option<ShortRow> {
+    if ammo::is_box(i.entry[0]) && !round_rows(&i.entry).is_empty() {
+        return plain_line(i.entry[0]).map(ShortRow::Line);
+    }
     if !i.short {
         return None;
     }
     let t = shown_t(i);
-    if let Some(line) = short_line(t) {
+    if let Some(line) = short_line(t, inv.roles) {
         return Some(ShortRow::Line(line));
     }
     let full = ITEM_LINES.lines().filter(|l| !l.starts_with('#')).any(|l| {
@@ -633,7 +839,7 @@ pub fn rect(i: &Info, inv: &InvData) -> (i32, i32, i32, i32) {
         return BOX;
     }
     let h = if short { 50 } else { bh } + band;
-    (bx, by + (bh - h) / 2, bw, h)
+    (bx, (by + (bh - h) / 2).max(0), bw, h) // (a box of 155 rows or more starts at the top edge)
 }
 
 /// The item a box shows (a passport 0x59 of a merc who is not an A.I.M. merc shows 0x5A).
@@ -641,11 +847,17 @@ fn shown_t(i: &Info) -> u8 {
     if i.t == 0x59 && !ja1logic::is_aim_merc(i.profile as i32) { 0x5A } else { i.t }
 }
 
+/// Insert #16347: the condition of the item of the box. None with the numbers flag 0: a type of the store list or a kit
+/// item of the A.I.M. screen. 1.13b sends the fixed value 20 there and does not show it, so it is no condition.
+fn known_cond(i: &Info) -> Option<i32> {
+    i.numbers.then_some(i.value as i32)
+}
+
 /// Whether the box of `i` takes the short line, and its band height.
 fn shape(i: &Info, inv: &InvData) -> (bool, i32) {
     let t = shown_t(i);
     let short = short_row(i, inv).is_some();
-    let n = i.stats.map_or(0, |st| band_rows(inv, t, i.value as i32, &st).len());
+    let n = rows_of(i, inv).len();
     (short, band_h(n, is_t3(t)))
 }
 
@@ -657,7 +869,7 @@ pub fn steel_chip(fonts: &[crate::panel::Font; 3], i: &Info, inv: &InvData) -> O
     if !i.opt_info || !is_t3(t) || merged(inv, STEEL, t) == 0 {
         return None;
     }
-    let rows = band_rows(inv, t, i.value as i32, &st);
+    let rows = rows_of(&Info { stats: Some(st), ..*i }, inv);
     let k = rows.len().checked_sub(1)? as i32;
     let chip = t3_chips(fonts, &rows.last()?.0 .1).into_iter().find(|c| c.2 == "STEEL")?;
     let (bx, ny, _, _) = rect(i, inv);
@@ -741,9 +953,11 @@ pub fn draw(p: &mut Painter, inv: &InvData, i: Info) -> Shown {
     let row = short_row(&i, inv);
     let short_shape = row.is_some();
     let short = match row { Some(ShortRow::Line(l)) => Some(l), _ => None };
-    let rows = i.stats.map(|st| band_rows(inv, t, i.value as i32, &st)).unwrap_or_default();
+    let rows = rows_of(&i, inv);
     let s_h = band_h(rows.len(), is_t3(t));
     let (_, ny, _, nh) = rect(&i, inv);
+    // a tall box does not fit below the retail place: it is built at the top of the scratch picture
+    let by = if by + nh > 200 { 0 } else { by };
     {
         let mut q = Painter { d: p.d, buf: &mut scratch, table0: &mut table0, table29: p.table29 };
         load_pcx(&mut q, inv, "PANEL_P.PCC", bx, by);
@@ -780,7 +994,14 @@ pub fn draw(p: &mut Painter, inv: &InvData, i: Info) -> Shown {
             q.text(b"jammed", bx + 31, by + 16, true, 0xED, 1, 0);
         }
         let name: Vec<u8> = name.iter().map(|&b| if (b as i8) > 0x20 { b - 1 } else { b }).collect();
-        q.text(&name, bx + 60, by + 14, false, 0xFF, 8, 1);
+        // #123 mod gun_roles: a wide name does not fit in the place before the ammo count: 2 small lines
+        match name_split(&q.d.fonts, inv.roles, t, &name) {
+            Some(k) => {
+                q.text(&name[..k], bx + 60, by + 10, false, 0xFF, 8, 0);
+                q.text(&name[k + 1..], bx + 60, by + 18, false, 0xFF, 8, 0);
+            }
+            None => q.text(&name, bx + 60, by + 14, false, 0xFF, 8, 1),
+        }
         let clip = it(5) as i8;
         if i.numbers && clip != 99 && it(6) == 1 {
             invdraw::number(&mut q, (i.count as i32).abs(), 2, bx + 138, by + 14, 0x28, 8, 1);
@@ -1245,7 +1466,7 @@ mod tests {
     use super::*;
 
     fn info(t: u8, count: i8, value: i16) -> Info {
-        Info { profile: 0, t, count, value, numbers: true, opt_info: true, opt_sub: false, short: false, stats: None }
+        Info { profile: 0, t, count, value, numbers: true, opt_info: true, opt_sub: false, short: false, stats: None, entry: [0; 12] }
     }
 
     fn names(i: Info, types: &[u8], b: bool) -> Option<Vec<String>> {
@@ -1304,11 +1525,13 @@ mod tests {
     /// is 48 characters or less (punctuation . : ; ! ? at a word end does not count as a word).
     #[test]
     fn short_lines_come_from_the_item_text() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((iso, exe)) = game() else { return };
-        let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
+        for roles in [false, true] {
+        let inv = crate::invdraw::inv_data_for(&iso, &exe, roles).unwrap();
         let mut n = 0;
         for t in 1..=255u8 {
-            let Some(line) = short_line(t) else { continue };
+            let Some(line) = short_line(t, roles) else { continue };
             n += 1;
             assert!(line.len() <= 48, "item {t}: {} characters", line.len());
             let rec = &inv.quotes[t as usize * 270..t as usize * 270 + 270];
@@ -1319,8 +1542,30 @@ mod tests {
             }
         }
         assert!(n >= 80, "{n} short lines");
-        assert_eq!(short_line(111), None, "FULL keeps the full text");
-        assert_eq!(short_line(2), Some("SEMI-AUTOMATIC PISTOL WITH A SIX BULLET CLIP"));
+        }
+        assert_eq!(short_line(111, false), None, "FULL keeps the full text");
+        assert_eq!(short_line(2, false), Some("SEMI-AUTOMATIC PISTOL, SIX BULLET CLIP"));
+    }
+
+    /// Insert #16326 part 1: our item texts and short lines share no 8 words in a row with INVQUOTE.EDT (read from rom/).
+    #[test]
+    fn item_texts_are_our_own_words() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((iso, exe)) = game() else { return };
+        let inv = crate::invdraw::inv_data_for(&iso, &exe, false).unwrap();
+        let words = |s: &str| s.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
+        let mut retail = std::collections::HashSet::new();
+        for t in 0..ja1logic::perks::RETAIL_ITEM_TYPES {
+            let rec = &inv.quotes[t * 270..t * 270 + 270];
+            let text: String = text_of(rec, 30, 240).iter().map(|&b| if b == b' ' { ' ' } else { b.wrapping_sub(1) as char }).collect();
+            retail.extend(words(&text).windows(8).map(|w| w.join(" ")));
+        }
+        assert!(retail.len() > 1000, "{} runs", retail.len());
+        let own = crate::invdraw::ROLE_TEXTS.iter().chain(&crate::invdraw::GUN_TEXTS).chain(&crate::invdraw::MOD_TEXTS).chain([&crate::invdraw::TIGHT_TEXT]).map(|x| x.1)
+            .chain([crate::invdraw::UZI_TEXT]).chain(crate::invdraw::BALL_QUOTES.map(|x| x.1))
+            .chain(ITEM_LINES.lines().flat_map(|l| l.split('\t')));
+        let bad: Vec<String> = own.flat_map(|t| words(t).windows(8).map(|w| w.join(" ")).find(|w| retail.contains(w))).collect();
+        assert!(bad.is_empty(), "{} texts: {bad:#?}", bad.len());
     }
 
     /// #85: the short box is 50 rows at y 52..101, its top 28 rows are the retail box's, the line sits at row 30,
@@ -1377,6 +1622,7 @@ mod tests {
     /// row, not the guard), so each FULL item takes the short box.
     #[test]
     fn full_rows_fit_one_line() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         let full: Vec<u8> = ITEM_LINES.lines().filter(|l| l.contains("\tFULL")).filter_map(|l| l.split('\t').next()?.parse().ok()).collect();
@@ -1398,7 +1644,7 @@ mod tests {
         assert!(n > 0, "rock has band rows");
         assert_eq!(rect(&Info { short: true, ..rock }, &inv).3, 50 + band);
         assert_eq!(rect(&rock, &inv).3, 80 + band);
-        let twin = (1..=135u8).find(|&t| short_line(t).is_some() && is_t3(t) == is_t3(0x5D) && band_rows(&inv, t, 100, &Stats::default()).len() == n)
+        let twin = (1..=135u8).find(|&t| short_line(t, false).is_some() && is_t3(t) == is_t3(0x5D) && band_rows(&inv, t, 100, &Stats::default()).len() == n)
             .expect("a short-line item with the rock's band rows");
         assert_eq!(rect(&Info { short: true, ..rock }, &inv), rect(&Info { short: true, stats: st, ..info(twin, 1, 100) }, &inv));
     }
@@ -1406,6 +1652,7 @@ mod tests {
     /// #85: the mouse step of the short box tests its own rectangle and moves to (237, 87); the retail box as before.
     #[test]
     fn short_box_mouse() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         let colt = Info { short: true, ..info(2, 6, 92) };
@@ -1426,9 +1673,72 @@ mod tests {
         }
     }
 
+    /// Mod ammo_types (Insert #16361 part 4): the box of a gun tells the rounds in it and the box of a stack each type in
+    /// loading order, with and without `item_stats`; the effect text has the numbers of the rule; MODS stays the last row;
+    /// each text fits its cell; the tallest box fits the screen. Switch off: the box of before, pixel by pixel.
+    #[test]
+    fn the_card_tells_the_round() {
+        crate::sidesave::run_alone("iteminfo::tests::the_card_tells_the_round", || {
+            let Some((iso, exe)) = game() else { return };
+            let (d, inv) = (crate::panel::panel_data(&iso, &exe).unwrap(), crate::invdraw::inv_data_for(&iso, &exe, true).unwrap());
+            let on = |b: bool| ja1logic::fanfix::extra_set(if b { 1 << (ammo::AMMO_TYPES - 1) } else { 0 });
+            let shot = |i: Info| {
+                let (mut img, mut t0) = (vec![0u8; 64000], [0u8; 256]);
+                draw(&mut Painter { d: &d, buf: &mut img, table0: &mut t0, table29: &[0; 256] }, &inv, i);
+                (rect(&i, &inv), img)
+            };
+            let gun = |t: u8, n: i8, k: u8| { let mut e = [t, n as u8, 92, 0, 0, 0, 0, 0, 0, 0, 0, 0]; e[9] = if k == 0 { 0 } else { ammo::IN_GUN + k }; e };
+            let mixed = [0x38, 5, ammo::AP, 0, 0, 0, 0, 0, 100, ammo::HP, ammo::AP, ammo::HP];
+            let st = Some(Stats { merc: Some(Merc { ap: 25, mrk: 99, agi: 99, dex: 99, hp: 99, energy: 50, mech: 0 }), ..Default::default() });
+            let text = |i: Info| rows_of(&i, &inv).iter().map(row_text).collect::<Vec<_>>();
+            on(true);
+            let ap = "EFFECT: 10% LESS DAMAGE, ARMOR STOPS HALF";
+            let hp = "EFFECT: 30% MORE DAMAGE, ARMOR STOPS DOUBLE";
+            assert_eq!([ammo::damage_percent(ammo::AP), ammo::damage_percent(ammo::HP), ammo::absorbed(ammo::AP, 20), ammo::absorbed(ammo::HP, 20)], [90, 130, 10, 40]);
+            assert_eq!(text(Info { entry: gun(3, 9, ammo::AP), ..info(3, 9, 92) }), ["LOADED: ARMOR PIERCING", ap]);
+            assert_eq!(text(Info { entry: gun(3, -9, ammo::HP), ..info(3, -9, 92) }), ["LOADED: HOLLOW POINT", hp], "a jammed gun");
+            assert_eq!(text(Info { entry: gun(3, 9, 0), ..info(3, 9, 92) }), ["LOADED: NORMAL"]);
+            assert!(text(Info { entry: gun(3, 0, ammo::AP), ..info(3, 0, 92) }).is_empty(), "an empty gun");
+            assert_eq!(text(Info { entry: mixed, ..info(0x38, 5, 100) }),
+                       ["TYPE: HOLLOW POINT  2 BOXES  LOADS NEXT", hp, "TYPE: ARMOR PIERCING  2 BOXES", ap, "TYPE: NORMAL  1 BOX"]);
+            assert_eq!(text(Info { entry: [0x38, 1, ammo::AP, 0, 0, 0, 0, 0, 0, 0, 0, 0], ..info(0x38, 1, 100) }), ["TYPE: ARMOR PIERCING", ap]);
+            let full = text(Info { stats: st, entry: gun(3, 9, ammo::AP), ..info(3, 9, 92) });
+            assert!(full.last().unwrap().starts_with("MODS:") && full[full.len() - 3..][..2] == ["LOADED: ARMOR PIERCING", ap], "{full:?}");
+            assert!(text(Info { stats: st, entry: mixed, ..info(0x38, 5, 100) }).last().unwrap().contains("9MM"));
+            for t in (0x36..=0x39).chain(0x3B..=0x3D) {
+                let line = plain_line(t).unwrap();
+                assert!(!["HOLLOW", "SILVER", "LEAD", "ARMOR"].iter().any(|w| line.contains(w)), "{line}");
+                let i = Info { entry: [t, 1, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0], ..info(t, 1, 100) };
+                assert!(short_row(&i, &inv) == Some(ShortRow::Line(line)) && short_row(&Info { entry: [0; 12], ..i }, &inv).is_none());
+            }
+            let mut tall = 0;
+            for t in (1..=14).chain(0x36..=0x39).chain(0x3B..=0x3D).chain((ja1logic::guns::UZI_TYPE..=ja1logic::guns::KIT_ROW).filter(|&t| ja1logic::guns::row(t).is_some())) {
+                let mut e = if ammo::is_box(t) { mixed } else { gun(ja1logic::guns::row(t).map_or(t, |g| g.base), 5, ammo::HP) };
+                if ammo::is_box(t) { e[0] = t }
+                for stats in [None, st] {
+                    let i = Info { stats, entry: e, ..info(t, 5, 100) };
+                    let rows = rows_of(&i, &inv);
+                    for (end, lim) in band_edges(&d.fonts, &rows, true) {
+                        assert!(end <= lim, "item {t}: text to x {end}, edge {lim}");
+                    }
+                    let ((_, y, _, h), _) = shot(i);
+                    assert!(y >= 0 && y + h <= 200, "item {t}: box {y} + {h}");
+                    tall = tall.max(h);
+                }
+            }
+            assert!(tall > 163, "{tall}: no box is too tall for the retail place");
+            on(false);
+            for stats in [None, st] {
+                assert!(shot(Info { stats, entry: mixed, ..info(0x38, 5, 100) }) == shot(Info { stats, ..info(0x38, 5, 100) }));
+                assert!(shot(Info { stats, entry: gun(3, 9, ammo::AP), ..info(3, 9, 92) }) == shot(Info { stats, ..info(3, 9, 92) }));
+            }
+        });
+    }
+
     /// #85 Insert #14300 proof: the band numbers from the real JA.EXE tables (issue #85 "Where each number comes from").
     #[test]
     fn band_numbers() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner()); // the weapon mods stay off here
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         let rows = |t: u8, cond: i32, att: (u8, u8)| -> Vec<String> {
@@ -1438,14 +1748,15 @@ mod tests {
         assert_eq!(colt[0], "DAMAGE: 16-27 | AT RANGE: 5-16");
         assert_eq!(colt[1], "RANGE: 11 TILES");
         assert_eq!(colt[2], "NOISE: 11 TILES | JAM/BREAK: 1% / 0%");
-        assert_eq!(colt[3], "MODS: SILENCER STEEL");
+        assert_eq!(colt[3], "AMMO: .45");
+        assert_eq!(colt[4], "MODS: SILENCER STEEL");
         let sil = band_rows(&inv, 2, 92, &Stats { merc: None, att: (SILENCER, 95), ..Default::default() });
         assert_eq!(row_text(&sil[2]), "NOISE: 2 TILES | JAM/BREAK: 1% / 0%");
-        assert_eq!(row_text(&sil[3]), "MODS: SILENCER STEEL");
+        assert_eq!(row_text(&sil[4]), "MODS: SILENCER STEEL");
         // item 4: blue = what the fitted attachment changes (NOISE number, the fitted chip); others white
-        assert_eq!(((sil[2].0).1[0].1, (sil[3].0).1[0].1, (sil[3].0).1[2].1), (FIT, FIT, VAL));
+        assert_eq!(((sil[2].0).1[0].1, (sil[4].0).1[0].1, (sil[4].0).1[2].1), (FIT, FIT, VAL));
         assert_eq!(((band_rows(&inv, 2, 92, &Stats { merc: None, att: (0, 0), ..Default::default() })[2].0).1[0].1), VAL);
-        assert_eq!(rows(1, 80, (0, 0))[3], "MODS: NONE");
+        assert_eq!(rows(1, 80, (0, 0))[4], "MODS: NONE");
         // JAM/BREAK yellow at 10% and up (Colt 40: 36% / 11%), white under it
         let c40 = band_rows(&inv, 2, 40, &Stats { merc: None, att: (0, 0), ..Default::default() });
         assert_eq!(row_text(&c40[2]), "NOISE: 11 TILES | JAM/BREAK: 36% / 11%");
@@ -1559,15 +1870,17 @@ mod tests {
     /// #85: no band text runs past its column, and every character of the band has a glyph in font 0.
     #[test]
     fn band_fits() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((iso, exe)) = game() else { return };
-        let (d, inv) = (crate::panel::panel_data(&iso, &exe).unwrap(), crate::invdraw::inv_data(&iso, &exe).unwrap());
+        for roles in [false, true] {
+        let (d, inv) = (crate::panel::panel_data(&iso, &exe).unwrap(), crate::invdraw::inv_data_for(&iso, &exe, roles).unwrap());
         let m = Merc { ap: 25, mrk: 99, agi: 99, dex: 99, hp: 99, energy: 50, mech: 0 };
         let mut n = 0;
         for t in 1..=135u8 {
             for att in [(0, 0), (SILENCER, 100), (SCOPE, 100)] {
                 let rows = band_rows(&inv, t, 100, &Stats { merc: Some(m), att, ..Default::default() });
                 n += rows.len();
-                assert!(rows.len() <= 5, "item {t}: {} rows", rows.len());
+                assert!(rows.len() <= 6, "item {t}: {} rows", rows.len());
                 for (end, lim) in band_edges(&d.fonts, &rows, is_t3(t)) {
                     assert!(end <= lim, "item {t}: text to x {end}, edge {lim}");
                 }
@@ -1581,9 +1894,333 @@ mod tests {
             }
         }
         assert!(n > 60, "{n} rows");
+        }
     }
 
-    /// #85: the banded box (Colt, 4 T3 rows: S = 45) is 125 rows at y 15..139; top 28 rows = the retail box 22 rows
+    /// Insert #16347: with the numbers flag 0 (a type of the store list, an A.I.M. kit item) the box does not depend on the
+    /// condition: rows, height and pixels are the same for value 20 and 100, and no cell or note names a condition. With
+    /// flag 1 the Colt keeps its real JAM/BREAK.
+    #[test]
+    fn unknown_condition_shows_no_condition() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((iso, exe)) = game() else { return };
+        for roles in [false, true] {
+            let (d, inv) = (crate::panel::panel_data(&iso, &exe).unwrap(), crate::invdraw::inv_data_for(&iso, &exe, roles).unwrap());
+            let st = Stats { merc: Some(Merc { ap: 25, mrk: 60, agi: 60, dex: 60, hp: 80, energy: 90, mech: 40 }), ..Default::default() };
+            let shot = |i: Info| {
+                let (mut img, mut t0) = (vec![0u8; 64000], [0u8; 256]);
+                let mut p = Painter { d: &d, buf: &mut img, table0: &mut t0, table29: &[0; 256] };
+                let shown = draw(&mut p, &inv, i);
+                (shown, rect(&i, &inv), img)
+            };
+            let mut fewer = 0;
+            for t in (1..=135u8).chain(ja1logic::guns::UZI_TYPE..=ja1logic::guns::KIT_ROW) {
+                for steel in [false, true] {
+                    let i = |numbers: bool, value: i16| Info { numbers, stats: Some(Stats { steel, ..st }), ..info(t, 1, value) };
+                    // (0x6F money: the value is the amount in its text, as in 1.13b)
+                    assert!(t == 0x6F || shot(i(false, 20)) == shot(i(false, 100)), "item {t}: the box with flag 0 depends on the value");
+                    let text = |i: Info| band_rows(&inv, t, known_cond(&i), &i.stats.unwrap()).iter().map(row_text).collect::<Vec<_>>().join("\n");
+                    let (no, yes) = (text(i(false, 20)), text(i(true, 20)));
+                    for w in ["BREAK:", "FULL ON:", "DUD:", "DRINK", "EMPTY", "10% COND", "AT 20% COND"] {
+                        assert!(!no.contains(w), "item {t}: {no}");
+                    }
+                    fewer += (no != yes) as i32;
+                    // all that stays stands in the full band too
+                    for part in no.lines().flat_map(|l| l.split(" | ")) {
+                        assert!(yes.contains(part), "item {t}: {part}");
+                    }
+                }
+            }
+            assert!(fewer > 60, "{fewer}");
+            let colt = |i: Info| band_rows(&inv, 2, known_cond(&i), &st).iter().map(row_text).collect::<Vec<_>>();
+            assert_eq!(colt(info(2, 6, 92))[2], "NOISE: 11 TILES | JAM/BREAK: 1% / 0%");
+            assert_eq!(colt(Info { numbers: false, ..info(2, 99, 20) })[2], "NOISE: 11 TILES");
+        }
+    }
+
+    /// Insert #16242 part 1: the cards of the changed guns with gun_roles on say the numbers of ja1logic guns::ROLES; the
+    /// revolvers have a NEVER JAMS row; the full text fits 240 bytes and takes no more lines than the longest retail gun
+    /// text; off = the retail card; every other gun has the same card on and off.
+    #[test]
+    fn gun_role_cards() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((iso, exe)) = game() else { return };
+        let (off, on) = (crate::invdraw::inv_data_for(&iso, &exe, false).unwrap(), crate::invdraw::inv_data_for(&iso, &exe, true).unwrap());
+        let m = Merc { ap: 25, mrk: 80, agi: 80, dex: 80, hp: 80, energy: 100, mech: 0 };
+        let st = Stats { merc: Some(m), ..Default::default() };
+        let text = |inv: &InvData, t: u8| band_rows(inv, t, 60, &st).iter().map(row_text).collect::<Vec<_>>().join("\n");
+        let lines = |inv: &InvData, t: u8| crate::msgbox::lines_wrap_enc(&crate::panel::W0, &box_text(&info(t, 1, 60), inv), 194, true).0.len();
+        let most = (1..=14).map(|t| lines(&off, t)).max().unwrap();
+        for t in 1..=14u8 {
+            let (a, b) = (text(&off, t), text(&on, t));
+            let role = ja1logic::guns::ROLES.iter().find(|r| r.item == t);
+            let sure = ja1logic::guns::never_jams(t);
+            assert!(!a.contains("NEVER JAMS") && a.contains("JAM/BREAK:"), "item {t} off: {a}");
+            assert_eq!((b.contains("NEVER JAMS"), b.contains("JAM/BREAK:")), (sure, !sure), "item {t}: {b}");
+            if let Some(r) = role {
+                let d = r.damage as i32;
+                assert!(b.contains(&format!("{}-{}", d * 75 / 100, d * 125 / 100)), "item {t} damage: {b}");
+                assert!(b.contains(&format!("RANGE: {} TILES", r.range)) || b.contains(&format!("RANGE:{} TILES", r.range)), "item {t} range: {b}");
+            }
+            let shot = ja1logic::guns::pellets(t);
+            assert!(!a.contains("PELLETS:") && b.contains("PELLETS:") == shot.is_some(), "item {t} pellets: {b}");
+            if let Some((n, deg)) = shot {
+                let flat = b.replace(": ", ":");
+                assert!(flat.contains(&format!("PELLETS:{n} A SHOT")) && flat.contains(&format!("SPREAD:{deg} DEGREES")), "item {t}: {b}");
+            }
+            let changed = role.is_some() || sure;
+            assert_eq!(a != b, changed, "item {t}: {a} / {b}");
+            assert_eq!(box_text(&info(t, 1, 60), &off) != box_text(&info(t, 1, 60), &on), changed, "item {t} text");
+            assert_eq!(short_line(t, true) != short_line(t, false), changed, "item {t} short line");
+            assert!(lines(&on, t) <= most, "item {t}: {} lines, retail {most}", lines(&on, t));
+        }
+        assert!(crate::invdraw::ROLE_TEXTS.iter().chain([&crate::invdraw::TIGHT_TEXT]).all(|(_, x)| x.len() < 240));
+    }
+
+    /// Insert #16242 part 3: the Uzi's card (type 139) has its own damage, range, name and text, the Beretta's noise and
+    /// attachments and no STEEL; item 139 exists behind the balls only, and the Beretta keeps its card.
+    #[test]
+    fn uzi_card() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        use ja1logic::guns::{BERETTA, UZI_DAMAGE, UZI_RANGE, UZI_TYPE};
+        let Some((iso, exe)) = game() else { return };
+        for roles in [false, true] {
+            let inv = crate::invdraw::inv_data_for(&iso, &exe, roles).unwrap();
+            let m = Merc { ap: 25, mrk: 80, agi: 80, dex: 80, hp: 80, energy: 100, mech: 0 };
+            let text = |t: u8| band_rows(&inv, t, 60, &Stats { merc: Some(m), att: (SILENCER, 90), ..Default::default() }).iter()
+                .map(row_text).collect::<Vec<_>>().join("\n").replace(": ", ":");
+            let (u, b) = (text(UZI_TYPE), text(BERETTA));
+            let d = UZI_DAMAGE as i32;
+            assert!(u.contains(&format!("DAMAGE:{}-{}", d * 75 / 100, d * 125 / 100)), "{u}");
+            assert!(u.contains(&format!("RANGE:{UZI_RANGE} TILES")), "{u}");
+            assert!(u.contains("SILENCER") && !u.contains("STEEL") && b.contains("STEEL"), "{u} / {b}");
+            let ap = shot_ap(&inv, UZI_TYPE, &m) + 2;
+            let first = ap + inv.weapons[6 * UZI_TYPE as usize + 2] as i32;
+            let row = u.lines().find(|l| l.contains("BURST:")).expect("no burst row");
+            assert!(row.contains("BURST:3 ROUNDS") && row.contains(&format!("BURST AP:{ap} ({first})")), "{row}");
+            assert!(!b.contains("BURST"), "{b}");
+            let noise_of = |s: &str| s.lines().find(|l| l.contains("NOISE:")).unwrap().to_string();
+            assert_eq!(noise_of(&u), noise_of(&b));
+            assert_eq!(inv.item_types.len(), 12 * (UZI_TYPE as usize + ja1logic::guns::rows().count() + 1), "the guns, then the gun kit");
+            assert_eq!(crate::invdraw::drawn_size(UZI_TYPE).0, 42);
+            // Insert #16297 part 1: the row of each gun of ours has its name, its numbers and the picture of its base gun
+            for (k, g) in ja1logic::guns::GUNS.iter().enumerate() {
+                let t = UZI_TYPE + k as u8;
+                let (i, w) = (12 * t as usize, 6 * t as usize);
+                assert_eq!((inv.item_types[i + 11], &inv.weapons[w + 2..w + 6]), (g.range, &[g.extra_ap, g.speed, inv.weapons[6 * g.base as usize + 4], g.damage][..]), "{}", g.name);
+                let name = &inv.item_names[15 * t as usize..15 * t as usize + 15];
+                assert_eq!(name.iter().take_while(|&&c| c != 0).map(|&c| c as char).collect::<String>(), g.name);
+                let card = text(t);
+                let want = [(true, format!("RANGE:{} TILES", g.range)), (g.burst.is_some(), "BURST:3 ROUNDS".into()),
+                            (roles && g.pellets.is_some(), "PELLETS:4".into()), (roles && g.never_jams, "NEVER JAMS".into())];
+                for (has, line) in want {
+                    assert_eq!(card.contains(&line), has, "{} {line}: {card}", g.name);
+                }
+            }
+            // part 3: own text that fits the box, a short line whose words stand in it, the numbers the text names, and the
+            // same MODS row for both boxes of the Python
+            let wrap = |t: u8| crate::msgbox::lines_wrap_enc(&crate::panel::W0, &box_text(&info(t, 1, 60), &inv), 194, true).0.len();
+            let tall = (1..=14).map(wrap).max().unwrap();
+            let plain = |t: u8| box_text(&info(t, 1, 60), &inv).iter().map(|&c| if c == b' ' { c } else { c.wrapping_sub(1) } as char).collect::<String>().to_uppercase();
+            let words = |s: &str| s.split([' ', ',', ':', '-']).map(|w| w.trim_end_matches('.').to_string()).filter(|w| !w.is_empty()).collect::<Vec<_>>();
+            for (k, g) in ja1logic::guns::GUNS.iter().enumerate() {
+                let t = UZI_TYPE + k as u8;
+                let (full, short) = (plain(t), short_line(t, roles).unwrap_or_else(|| panic!("{}: no short line", g.name)));
+                assert!(wrap(t) <= tall, "{}: {} lines", g.name, wrap(t));
+                assert_ne!(full, plain(g.base), "{}", g.name);
+                assert!(short.len() <= 48 && words(short).iter().all(|w| words(&full).contains(w)), "{}: {short} / {full}", g.name);
+                assert_eq!(full.contains("KEY B SETS IT TO BURSTS OF THREE"), g.burst.is_some(), "{full}");
+                assert_eq!(full.contains("NEVER JAMS"), g.never_jams, "{full}");
+                assert_eq!(full.contains("FOUR PELLETS"), g.pellets.is_some_and(|p| p.0 == 4), "{full}");
+                let clip = [(6u8, "SIX"), (10, "TEN"), (15, "FIFTEEN"), (20, "TWENTY")];
+                let n = clip.iter().find(|c| c.0 == inv.item_types[12 * t as usize + 5]).map(|c| c.1);
+                assert!(g.pellets.is_some() || n.is_some_and(|n| words(&full).contains(&n.to_string())), "{} clip {n:?}: {full}", g.name);
+                assert!(crate::invdraw::GUN_TEXTS.iter().chain(&crate::invdraw::MOD_TEXTS).all(|x| x.1.len() < 240));
+            }
+            let mods = |t: u8| text(t).lines().find(|l| l.contains("MODS:")).unwrap().to_string();
+            let snakes: Vec<u8> = (0..ja1logic::guns::GUNS.len() as u8).map(|k| UZI_TYPE + k).filter(|&t| ja1logic::guns::row(t).unwrap().name == "Python").collect();
+            assert_eq!(snakes.len(), 2);
+            assert!(mods(snakes[0]) == mods(snakes[1]) && mods(snakes[0]).contains("SCOPE"), "{}", mods(snakes[0]));
+            let sawed = band_rows(&inv, UZI_TYPE + 8, 60, &Stats::default()).iter().map(row_text).collect::<String>();
+            assert!(sawed.contains("NONE") && !sawed.contains("SCOPE"), "{sawed}");
+            // without DGGUNS.DAT (build/game113b) the row shows the Beretta's picture
+            assert_eq!(inv.ib(UZI_TYPE, 4), inv.ib(BERETTA, 4));
+            let most = (1..=14).map(|t| crate::msgbox::lines_wrap_enc(&crate::panel::W0, &box_text(&info(t, 1, 60), &inv), 194, true).0.len()).max();
+            assert!(Some(crate::msgbox::lines_wrap_enc(&crate::panel::W0, &box_text(&info(UZI_TYPE, 1, 60), &inv), 194, true).0.len()) <= most);
+        }
+    }
+
+    /// Insert #16342 part 3: the AMMO row of every gun row names the boxes that a reload takes (guns::bases and weapon
+    /// byte 1, the rule of inventory.rs `the_box_sets_the_rounds`), in the words of the game's box names; the text of
+    /// each gun of ours says the same ammo, and so does its short line.
+    #[test]
+    fn ammo_rows() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((iso, exe)) = game() else { return };
+        for roles in [false, true] {
+            let inv = crate::invdraw::inv_data_for(&iso, &exe, roles).unwrap();
+            let name = |b: u8| -> String {
+                let at = 15 * b as usize;
+                let n: String = inv.item_names[at..at + 15].iter().take_while(|&&c| c != 0).map(|&c| c as char).collect();
+                let n = n.split(" Ammo").next().unwrap().to_uppercase();
+                if n == ".12G" { "12 GAUGE".into() } else { n }
+            };
+            let first = ja1logic::guns::UZI_TYPE;
+            let plain = ja1logic::guns::GUNS.len();
+            let own = ja1logic::guns::rows().enumerate().map(|(k, g)| (first + k as u8, Some(g)));
+            let mut n = 0;
+            for (t, g) in (1..=14u8).map(|t| (t, None)).chain(own) {
+                let mut bases: Vec<u8> = g.map_or(vec![t], |g| ja1logic::guns::GUNS.iter().filter(|x| x.id == g.id).map(|x| x.base).collect());
+                if let (true, Some(g)) = (bases.is_empty(), g) {
+                    bases.push(g.base);
+                }
+                let boxes: Vec<String> = (0x36..=0x3Du8).filter(|&b| bases.iter().any(|&x| inv.weapons[6 * x as usize + 1] == b)).map(name).collect();
+                assert!(!boxes.is_empty(), "item {t}: no box");
+                let rows: Vec<String> = band_rows(&inv, t, 60, &Stats::default()).iter().map(row_text).collect();
+                assert_eq!(rows.iter().filter(|r| r.starts_with("AMMO:")).collect::<Vec<_>>(), [&format!("AMMO: {}", boxes.join(" OR "))], "item {t}");
+                n += 1;
+                let Some(g) = g.filter(|_| t < first + plain as u8) else { continue };
+                let text: String = box_text(&info(t, 1, 60), &inv).iter().map(|&c| if c == b' ' { ' ' } else { c.wrapping_sub(1) as char }).collect::<String>().to_uppercase();
+                let line = short_line(t, roles).unwrap();
+                assert!(text.contains(&format!("IT TAKES {} AMMO", boxes[0])), "{}: {text}", g.name);
+                for b in &boxes {
+                    assert!(text.contains(&format!("{b} AMMO")) && line.contains(b.as_str()), "{} {b}: {text} / {line}", g.name);
+                }
+            }
+            assert_eq!(n, 14 + ja1logic::guns::rows().count());
+            let row = |t: u8| band_rows(&inv, t, 60, &Stats::default()).iter().map(row_text).find(|r| r.starts_with("AMMO:")).unwrap();
+            assert_eq!([2, 3, 8, 13, 14].map(row), ["AMMO: .45", "AMMO: 9MM", "AMMO: 12 GAUGE", "AMMO: M14", "AMMO: M16"]);
+            assert_eq!((row(first + 4), row(first + 5)), ("AMMO: .38 OR .357".into(), "AMMO: .38 OR .357".into()));
+        }
+    }
+
+    /// Insert #16340 part 2 (mod attachments): the card of each Modified gun: its own text and short line that say its
+    /// rules, its numbers, no STEEL; the preview of steel on the plain gun gives the rows of the Modified one and colours
+    /// what changes; the SILENCER and SCOPE cards name the guns that take them; the Mossberg 590 with a tight barrel.
+    #[test]
+    fn modified_gun_cards() {
+        use ja1logic::guns::{ATTACHMENTS, BURST, GUNS, GUN_ROLES, MODS, MORE_GUNS, MOD_COMBAT, SHOTGUN, STORE_MOD, UZI_TYPE};
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((iso, exe)) = game() else { return };
+        let mask = ja1logic::fanfix::extra_mask();
+        let plain_inv = crate::invdraw::inv_data_for(&iso, &exe, true).unwrap();
+        ja1logic::fanfix::extra_set([GUN_ROLES, BURST, MORE_GUNS, ATTACHMENTS].iter().fold(mask, |m, id| m | 1 << (id - 1)));
+        let (d, inv) = (crate::panel::panel_data(&iso, &exe).unwrap(), crate::invdraw::inv_data_for(&iso, &exe, true).unwrap());
+        let m = Merc { ap: 25, mrk: 99, agi: 99, dex: 99, hp: 99, energy: 50, mech: 60 };
+        let st = Stats { merc: Some(m), ..Default::default() };
+        let text = |inv: &InvData, t: u8| box_text(&info(t, 1, 60), inv).iter().map(|&c| if c == b' ' { c } else { c.wrapping_sub(1) } as char).collect::<String>().to_uppercase();
+        let words = |s: &str| s.split([' ', ',', ':', '-']).map(|w| w.trim_end_matches('.').to_string()).filter(|w| !w.is_empty()).collect::<Vec<_>>();
+        let wrap = |t: u8| crate::msgbox::lines_wrap_enc(&crate::panel::W0, &box_text(&info(t, 1, 60), &inv), 194, true).0.len();
+        let tall = (1..=14).map(wrap).max().unwrap();
+        let rows = |t: u8, steel: bool| band_rows(&inv, t, 60, &Stats { steel, ..st });
+        let mut seen = std::collections::HashSet::new();
+        for (k, g) in MODS.iter().enumerate() {
+            let t = UZI_TYPE + STORE_MOD + k as u8;
+            let from = if k < GUNS.len() { UZI_TYPE + k as u8 } else { SHOTGUN };
+            let (full, short) = (text(&inv, t), short_line(t, true).unwrap());
+            assert!(wrap(t) <= tall && short.len() <= 48 && words(short).iter().all(|w| words(&full).contains(w)), "{}: {short} / {full}", g.name);
+            let name: Vec<u8> = inv.quotes[270 * t as usize..270 * t as usize + 30].iter().take_while(|&&c| c != 0).map(|&c| if c > 0x20 { c - 1 } else { c }).collect();
+            let at = name_split(&d.fonts, true, t, &name);
+            assert!(at.map_or(vec![&name[..]], |p| vec![&name[..p], &name[p + 1..]]).iter().all(|n| crate::panel::text_width(&d.fonts, if at.is_some() { 0 } else { 1 }, n) <= 74), "{}: the name meets the round count", g.name);
+            let card = rows(t, false).iter().map(row_text).collect::<Vec<_>>().join("\n").replace(": ", ":");
+            for (end, lim) in band_edges(&d.fonts, &rows(t, false), true) {
+                assert!(end <= lim, "{}: x {end}, edge {lim}", g.name);
+            }
+            if k < GUNS.len() && *g == GUNS[k] {
+                assert_eq!((full, short), (text(&inv, from), short_line(from, true).unwrap()), "{}: no steel", g.name);
+                assert_eq!(merged(&inv, STEEL, from), 0);
+                continue;
+            }
+            assert_ne!(full, text(&inv, from), "{}", g.name);
+            seen.insert((full.clone(), g.id));
+            assert_eq!(merged(&inv, STEEL, from), t, "{}", g.name);
+            assert!(!card.contains("STEEL") && card.contains(&format!("RANGE:{} TILES", g.range)), "{card}");
+            assert_eq!(full.contains("NO RECOIL, SO ALL SHOTS OF A BURST ARE AS ACCURATE AS THE FIRST"), g.burst.is_some(), "{full}");
+            assert_eq!((card.contains("BURST:NO RECOIL"), full.contains("KEY B SETS IT TO BURSTS OF THREE")), (g.burst.is_some(), g.burst.is_some()), "{card}");
+            assert_eq!(full.contains("NEVER JAMS"), g.never_jams, "{full}");
+            assert_eq!(full.contains("FARTHER") || full.contains("SHOOTS AS FAR WITH"), g.burst.is_none(), "{full}");
+            // the preview: the rows of the Modified gun, the changed numbers blue
+            let (old, new, pre) = (rows(from, false), rows(t, false), rows(from, true));
+            let cells = |r: &[Row]| r.iter().flat_map(|r| [Some(r.0.clone()), r.1.clone()]).flatten().filter(|c| c.0 != "MODS:").collect::<Vec<_>>();
+            let (old, new, pre) = (cells(&old), cells(&new), cells(&pre));
+            assert_eq!((old.len(), new.len()), (pre.len(), pre.len()), "{}", g.name);
+            let mut blue = vec![];
+            for ((o, n), p) in old.iter().zip(&new).zip(&pre) {
+                assert_eq!(n.1.iter().map(|x| &x.0).collect::<Vec<_>>(), p.1.iter().map(|x| &x.0).collect::<Vec<_>>(), "{}", g.name);
+                for (o, q) in o.1.iter().zip(&p.1) {
+                    assert_eq!(q.1 == FIT, o.0 != q.0 && q.1 != LBL, "{} {}: {} -> {}", g.name, p.0, o.0, q.0);
+                }
+                if p.1[0].1 == FIT {
+                    blue.push(p.0);
+                }
+            }
+            let want: &[&str] = if g.burst.is_some() { &["BURST:"] } else if g.pellets.is_some() { &["SPREAD:", "RANGE:"] } else { &["DAMAGE:", "AT RANGE:", "RANGE:"] };
+            assert_eq!(blue, want, "{}", g.name);
+        }
+        assert_eq!(seen.len(), 11 - 1, "ten texts (the two rows of the Python share one)");
+        let hunting = UZI_TYPE + STORE_MOD + 9;
+        assert!((1..=14).chain(ja1logic::guns::rows().enumerate().map(|(k, _)| UZI_TYPE + k as u8)).filter(|&t| t != hunting)
+            .all(|t| inv.item_types[12 * t as usize + 11] < inv.item_types[12 * hunting as usize + 11] && inv.weapons[6 * t as usize + 5] < inv.weapons[6 * hunting as usize + 5]), "no other gun hits as hard or shoots as far");
+        let takes = |x: u8| own_fits(true, true, |t, b| own_takes(&inv, x, t, b)).join(" ");
+        assert_eq!(takes(SILENCER), "UZI, THOMPSON, MP5, STEYR AUG");
+        assert_eq!(takes(SCOPE), "UZI, FN FAL, SHARPS, WINCHESTER 66, PYTHON, REMINGTON 700, STEYR AUG");
+        for x in [SILENCER, SCOPE] {
+            let r = band_rows(&inv, x, 100, &Stats::default());
+            assert!(r.len() <= 6 && band_edges(&d.fonts, &r, true).iter().all(|e| e.0 <= e.1), "item {x:#x}: {} rows", r.len());
+        }
+        // the Mossberg 590: the retail merge, with the tight barrel
+        assert_eq!(merged(&inv, STEEL, 9), MOD_COMBAT);
+        let (a, b) = (text(&plain_inv, MOD_COMBAT), text(&inv, MOD_COMBAT));
+        assert!(!a.contains("TIGHT") && a.contains("SPREAD OUT") && b.contains("TIGHT BARREL") && b.contains("SHOOTS FARTHER") && !b.contains("SPREAD OUT"), "{a} / {b}");
+        assert!(wrap(MOD_COMBAT) <= tall && words(short_line(MOD_COMBAT, true).unwrap()).iter().all(|w| words(&b).contains(w)));
+        let pre = rows(9, true);
+        assert_eq!((pre[1].1.as_ref().unwrap().1[0].clone(), pre[2].0 .1[0].1), (("5".into(), FIT), FIT));
+        ja1logic::fanfix::extra_set(mask);
+        assert_eq!(merged(&inv, STEEL, UZI_TYPE), 0, "the switch off: no steel on an Uzi");
+    }
+
+    /// Insert #16297 part 3: the ammo, SILENCER and SCOPE cards name the guns of ours that take the item,
+    /// only with its switch on; every row fits the band.
+    #[test]
+    fn own_gun_fits() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner()); // the weapon mods stay off here
+        let Some((iso, exe)) = game() else { return };
+        let (d, inv) = (crate::panel::panel_data(&iso, &exe).unwrap(), crate::invdraw::inv_data_for(&iso, &exe, true).unwrap());
+        let ammo = |t: u8, u: bool, m: bool| own_fits(u, m, |_, b| inv.weapons[b as usize * 6 + 1] == t).join(" ");
+        let att = |x: u8, u: bool, m: bool| own_fits(u, m, |t, b| own_takes(&inv, x, t, b)).join(" ");
+        assert_eq!((0x36..=0x3D).map(|t| ammo(t, true, true)).collect::<Vec<_>>(),
+                   ["SHARPS, WINCHESTER 66, PYTHON", "THOMPSON", "UZI, MP5", "PYTHON", "", "SAWED-OFF", "FN FAL, REMINGTON 700", "STEYR AUG"]);
+        assert_eq!((ammo(0x38, true, false), ammo(0x38, false, true), ammo(0x38, false, false)), ("UZI".into(), "MP5".into(), String::new()));
+        // the cards with a name in two small lines: each part ends before the round count, and no other name is too wide
+        let cards = ja1logic::guns::rows().enumerate().map(|(k, g)| (ja1logic::guns::UZI_TYPE + k as u8, g.name.replace("Mod.W", "Mod. W")))
+            .chain(invdraw::ROLE_NAMES.iter().map(|n| (n.0, n.1.to_string())));
+        let mut split = vec![];
+        for (t, n) in cards {
+            let at = name_split(&d.fonts, true, t, n.as_bytes());
+            let parts = at.map_or(vec![n.as_str()], |k| vec![&n[..k], &n[k + 1..]]);
+            let font = if at.is_some() { 0 } else { 1 };
+            assert!(parts.iter().all(|p| crate::panel::text_width(&d.fonts, font, p.as_bytes()) <= 74), "{n}");
+            if at.is_some() {
+                split.push(parts.join("|"));
+            }
+        }
+        assert_eq!(split, ["Winchester|66", "Remington|700", "Mod.|Winchester", "Mod.|Thompson", "Mod.|Remington", "Mod.|Steyr AUG", "Mod.|Mossberg"]);
+        assert_eq!(name_split(&d.fonts, false, 9, b"A very wide retail name"), None, "gun_roles off: one line");
+        assert_eq!(att(SILENCER, true, true), "UZI, THOMPSON, MP5");
+        assert_eq!(att(SCOPE, true, true), "UZI, FN FAL, PYTHON, MP5, REMINGTON 700, STEYR AUG");
+        for t in (0x36..=0x3D).chain([SILENCER, SCOPE]) {
+            let own = own_fits(true, true, |r, b| if t < 0x40 { inv.weapons[b as usize * 6 + 1] == t } else { own_takes(&inv, t, r, b) });
+            let mut rows = band_rows(&inv, t, 100, &Stats::default());
+            let at = rows.iter().rposition(|r| r.0 .0 == "FITS:" || r.0 .0.is_empty()).unwrap() + 1;
+            rows.splice(at..at, own.into_iter().map(|s| (("", vec![(s, VAL)]), None)));
+            assert!(rows.len() <= if t == SCOPE { 6 } else { 5 }, "item {t:#x}: {} rows", rows.len());
+            for (end, lim) in band_edges(&d.fonts, &rows, is_t3(t)) {
+                assert!(end <= lim, "item {t:#x}: x {end}, edge {lim}");
+            }
+        }
+    }
+
+    /// #85: the banded box (Colt, 5 T3 rows: S = 55) is 135 rows at y 10..144; top 28 rows = the retail box 27 rows
     /// higher; the rest = the retail box S rows lower; the separator at row 28 + S - 3; the mouse rule follows it.
     #[test]
     fn band_box_place() {
@@ -1600,32 +2237,32 @@ mod tests {
         let colt = info(2, 6, 92);
         let banded = Info { stats: Some(Stats::default()), ..colt };
         let (retail, b) = (shot(colt), shot(banded));
-        assert_eq!(rect(&banded, &inv), (52, 15, 216, 125));
+        assert_eq!(rect(&banded, &inv), (52, 10, 216, 135));
         let at = |img: &[u8], x: i32, y: i32| img[(y * PW + x) as usize];
         for y in 0..200 {
             for x in 0..320 {
-                let inside = (52..268).contains(&x) && (15..140).contains(&y);
+                let inside = (52..268).contains(&x) && (10..145).contains(&y);
                 assert!(inside || at(&b, x, y) == 0, "pixel outside the banded box at {x},{y}");
-                if inside && y < 15 + 27 {
-                    assert_eq!(at(&b, x, y), at(&retail, x, y + 22), "top rows at {x},{y}");
+                if inside && y < 10 + 27 {
+                    assert_eq!(at(&b, x, y), at(&retail, x, y + 27), "top rows at {x},{y}");
                 }
-                if inside && y >= 15 + 28 + 45 {
-                    assert_eq!(at(&b, x, y), at(&retail, x, y - 23), "text and frame at {x},{y}");
+                if inside && y >= 10 + 28 + 55 {
+                    assert_eq!(at(&b, x, y), at(&retail, x, y - 28), "text and frame at {x},{y}");
                 }
             }
         }
         for x in 60..260 {
-            assert_eq!((at(&b, x, 15 + 28 + 42), at(&b, x, 15 + 28 + 43)), (0x07, 0x29), "separator at x {x}");
+            assert_eq!((at(&b, x, 10 + 28 + 52), at(&b, x, 10 + 28 + 53)), (0x07, 0x29), "separator at x {x}");
         }
         // values in white in the band rows
-        assert!((15 + 27..15 + 27 + 40).flat_map(|y| (62..260).map(move |x| (x, y))).filter(|&(x, y)| at(&b, x, y) == VAL).count() > 100);
+        assert!((10 + 27..10 + 27 + 50).flat_map(|y| (62..260).map(move |x| (x, y))).filter(|&(x, y)| at(&b, x, y) == VAL).count() > 100);
         assert_eq!(mouse_open_for(&banded, &inv, false, (100, 20)), None);
-        assert_eq!(mouse_open_for(&banded, &inv, false, (100, 10)), Some((237, 125)));
+        assert_eq!(mouse_open_for(&banded, &inv, false, (100, 5)), Some((237, 130)));
         // an item without a band keeps the retail box with the switch on
         assert_eq!(shot(Info { stats: Some(Stats::default()), ..info(111, 1, 100) }), shot(info(111, 1, 100)));
     }
 
-    /// #85 Insert #14588 items 1 + 5: the T3 cells of the Colt with a silencer (box y 15): raised label plates (light
+    /// #85 Insert #14588 items 1 + 5: the T3 cells of the Colt with a silencer (box y 10): raised label plates (light
     /// top / left 0x29), sunken value wells (dark top / left 0x07), the MODS chips from x 51 (SILENCER fitted =
     /// sunken, blue text; STEEL = raised); the cell inside goes through the darken / lighten table of the palette
     /// (tileset 0: darker / lighter colours); 0xA0 stays the blue on tileset 0, the map palette's blue is not 0xA0.
@@ -1644,15 +2281,15 @@ mod tests {
         };
         let st = Stats { merc: None, att: (SILENCER, 95), pal, steel: false };
         let (b, flat) = (shot(st), shot(Stats { pal: Pal::default(), ..st }));
-        let at = |img: &[u8], x: i32, y: i32| img[((15 + y) * PW + 52 + x) as usize];
+        let at = |img: &[u8], x: i32, y: i32| img[((10 + y) * PW + 52 + x) as usize];
         // row 0 (y 27..35): plate 8..48 raised, well 50..106 sunken; right cell plate 109..149, well 151..207
         assert_eq!((at(&b, 8, 27), at(&b, 48, 35), at(&b, 50, 27), at(&b, 106, 35)), (EDGE_L, EDGE_D, EDGE_D, EDGE_L));
         assert_eq!((at(&b, 109, 27), at(&b, 149, 27), at(&b, 151, 27), at(&b, 207, 35)), (EDGE_L, EDGE_D, EDGE_D, EDGE_L));
-        // MODS row (y 57..65): plate 8..48, SILENCER chip from 51 sunken, then STEEL raised 3 px after it
+        // MODS row (y 67..75): plate 8..48, SILENCER chip from 51 sunken, then STEEL raised 3 px after it
         let sil_w = crate::panel::text_width(&d.fonts, 0, b"SILENCER") + 6;
-        assert_eq!((at(&b, 8, 57), at(&b, 51, 57), at(&b, 51 + sil_w - 1, 65)), (EDGE_L, EDGE_D, EDGE_L));
-        assert_eq!((at(&b, 51 + sil_w + 3, 57), at(&b, 51 + sil_w + 4, 65)), (EDGE_L, EDGE_D));
-        assert!((57..66).any(|y| (51..51 + sil_w).any(|x| at(&b, x, y) == FIT)), "fitted chip text not blue");
+        assert_eq!((at(&b, 8, 67), at(&b, 51, 67), at(&b, 51 + sil_w - 1, 75)), (EDGE_L, EDGE_D, EDGE_L));
+        assert_eq!((at(&b, 51 + sil_w + 3, 67), at(&b, 51 + sil_w + 4, 75)), (EDGE_L, EDGE_D));
+        assert!((67..76).any(|y| (51..51 + sil_w).any(|x| at(&b, x, y) == FIT)), "fitted chip text not blue");
         // the shading: a sunken well is darker and a raised plate lighter than the flat render (sum of RGB)
         let rgb = |v: u8| -> i32 { (0..3).map(|k| pal.0[3 * v as usize + k] as i32).sum() };
         let (mut dark, mut light) = (0, 0);
@@ -1676,6 +2313,7 @@ mod tests {
     /// place for the hover rule.
     #[test]
     fn steel_preview_rows() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner()); // the weapon mods stay off here
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         let m = Merc { ap: 16, mrk: 69, agi: 79, dex: 76, hp: 60, energy: 100, mech: 40 };
@@ -1742,6 +2380,7 @@ mod tests {
     /// merged gun takes goes after STEEL in FIT; the chips stay inside x 207.
     #[test]
     fn steel_preview_keeps_places() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         let d = crate::panel::panel_data(&iso, &exe).unwrap();
@@ -1774,9 +2413,10 @@ mod tests {
 
     /// Mutants of 2026-11-28 (item box code): the exact STEEL line, preview chips, STEEL chip rectangle, T3 note rows
     /// and text edges of the Colt (t 2) with a silencer. Chance = mech - (100 - dex) / 2 = 40 - 12 = 28 (merge kind 1).
-    /// Chip y = box y 15 + 27 + T3_ROW * 3 (MODS = 4th row).
+    /// Chip y = box y 10 + 27 + T3_ROW * 4 (MODS = 5th row).
     #[test]
     fn item_box_exact_values() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner()); // the weapon mods stay off here
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         let d = crate::panel::panel_data(&iso, &exe).unwrap();
@@ -1789,7 +2429,7 @@ mod tests {
         let pre = band_rows(&inv, 2, 92, &Stats { steel: true, ..st });
         assert_eq!(pre.last().unwrap().0 .1, vec![s("SILENCER", FIT), s(" ", LBL), s("STEEL", HOVER), s(" ", LBL), s("SCOPE", FIT)]);
         let i = Info { stats: Some(st), ..info(2, 6, 92) };
-        assert_eq!(steel_chip(&d.fonts, &i, &inv), Some((144, 72, 170, 81)));
+        assert_eq!(steel_chip(&d.fonts, &i, &inv), Some((144, 77, 170, 86)));
         assert_eq!(steel_chip(&d.fonts, &Info { opt_info: false, ..i }, &inv), None);
         assert_eq!(steel_chip(&d.fonts, &Info { stats: Some(Stats::default()), ..info(1, 6, 92) }, &inv), None, "no STEEL merge");
         assert_eq!(steel_chip(&d.fonts, &Info { stats: Some(Stats::default()), ..info(66, 1, 100) }, &inv), None, "no gun");
@@ -1800,10 +2440,10 @@ mod tests {
         assert_eq!(free(66), vec![(50, 208, 53); 2], "FITS continuation rows");
         assert_eq!(free(17), vec![(8, 208, 11)], "note row");
         assert_eq!(band_edges(&d.fonts, &band_rows(&inv, 2, 92, &st), true), vec![(35, 48), (73, 106), (144, 149), (170, 207),
-            (31, 48), (85, 106), (148, 149), (174, 207), (31, 48), (81, 106), (148, 149), (182, 207), (27, 48), (117, 207)]);
+            (31, 48), (85, 106), (148, 149), (174, 207), (31, 48), (81, 106), (148, 149), (182, 207), (27, 48), (65, 207), (27, 48), (117, 207)]);
         let edges = |t: u8| band_edges(&d.fonts, &band_rows(&inv, t, 100, &Stats::default()), true);
         assert_eq!(edges(1), vec![(35, 48), (73, 106), (144, 149), (170, 207), (31, 48), (85, 207), (31, 48), (85, 106), (148, 149),
-            (182, 207), (27, 48), (72, 207)], "S&W .38: one-cell row, MODS NONE");
+            (182, 207), (27, 48), (65, 207), (27, 48), (72, 207)], "S&W .38: one-cell row, MODS NONE");
         assert_eq!(edges(17), vec![(27, 48), (89, 106), (120, 149), (162, 207), (35, 48), (73, 106), (132, 149), (182, 207), (115, 207)],
             "note row");
         assert_eq!(edges(66), vec![(27, 48), (185, 207), (193, 207), (81, 207)], "FITS continuation rows");
@@ -1815,6 +2455,7 @@ mod tests {
     fn mods_none_well() {
         let Some((iso, exe)) = game() else { return };
         let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner()); // the weapon mods stay off here
         let (c, d, inv) = (crate::common(&iso).unwrap(), crate::panel::panel_data(&iso, &exe).unwrap(), crate::invdraw::inv_data(&iso, &exe).unwrap());
         let pal = Pal(crate::palette(&iso, 0).unwrap());
         for t in [1u8, 8] {
@@ -1825,7 +2466,7 @@ mod tests {
             let mut table0 = c.remap[0];
             let mut p = Painter { d: &d, buf: &mut img, table0: &mut table0, table29: crate::panel::table29(&c) };
             assert_eq!(draw(&mut p, &inv, Info { stats: Some(st), ..info(t, 6, 92) }), Shown::Box);
-            let at = |x: i32, y: i32| img[((15 + y) * PW + 52 + x) as usize];
+            let at = |x: i32, y: i32| img[((rect(&Info { stats: Some(st), ..info(t, 6, 92) }, &inv).1 + y) * PW + 52 + x) as usize];
             let y = 27 + T3_ROW * (rows.len() as i32 - 1);
             assert_eq!((at(51, y), at(51, y + 8), at(106, y), at(106, y + 8)), (EDGE_D, EDGE_D, EDGE_L, EDGE_L), "{t}: well corners");
             let lbl = (y + 1..y + 8).flat_map(|yy| (52..106).map(move |x| (x, yy))).filter(|&(x, yy)| at(x, yy) == LBL).count();
@@ -1873,6 +2514,7 @@ mod tests {
     /// mean of AGI and DEX; 1 + (cdiv(200 AP, (k / 2 + 50) speed / 2) + 1) / 2, at most the merc's AP.
     #[test]
     fn shot_ap_numbers() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         let m = Merc { ap: 16, mrk: 20, agi: 79, dex: 76, hp: 60, energy: 100, mech: 0 };
@@ -1888,6 +2530,7 @@ mod tests {
     /// Mutant hardening: the gun loudness with and without a silencer, cdiv(105 - c, cdiv(100, v - 1)) + 1.
     #[test]
     fn noise_numbers() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         assert_eq!(noise(&inv, 2, None), 11);
@@ -1899,6 +2542,7 @@ mod tests {
     /// offsets).
     #[test]
     fn armour_numbers() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         let got: Vec<_> = (0x23..=0x2D).map(|t| armour(&inv, t)).collect();
@@ -1950,6 +2594,7 @@ mod tests {
     /// Mutant hardening: the short box (52, 52, 216, 50) tests x on its own width; the close step needs the flag.
     #[test]
     fn mouse_box_edges() {
+        let _fix = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let Some((iso, exe)) = game() else { return };
         let inv = crate::invdraw::inv_data(&iso, &exe).unwrap();
         let colt = Info { short: true, ..info(2, 6, 92) };
@@ -1959,5 +2604,46 @@ mod tests {
         assert_eq!(mouse_close(false, (100, 100), (100, 100)), None, "flag off: no move back");
         assert_eq!(mouse_close(true, (100, 100), (110, 100)), None, "10 pixels away: no move back");
         assert!(mouse_close(true, (100, 100), (109, 91)).is_some());
+    }
+
+    /// The words of the cards with the gun mods: the short names of the retail guns with a real name, the FITS rows of our own guns by
+    /// switch and by width, no steel result for a silencer, the note of a broken item, and the log line of a round.
+    #[test]
+    fn the_words_of_the_gun_mods() {
+        crate::sidesave::run_alone("iteminfo::tests::the_words_of_the_gun_mods", || {
+            use ja1logic::guns::{self, ATTACHMENTS, BURST, GUN_ROLES, MORE_GUNS, UZI_TYPE};
+            let on = |ids: &[u32]| ja1logic::fanfix::extra_set(ids.iter().fold(0, |m, k| m | 1 << (k - 1)));
+            on(&[]);
+            assert_eq!([9, 12, 8].map(gun_short), [".12G RIFLE", "MOD .12G", ".12G"]);
+            on(&[GUN_ROLES]);
+            assert_eq!([4, 7].map(gun_short), ["RUGER", "MOD RUGER"]);
+            assert_eq!([9, 12, 8].map(gun_short), ["MOSSBERG", "MOD MOSSBERG", "ITHACA"]);
+
+            assert_eq!(own_fits(true, true, |_, _| true),
+                       ["UZI, FN FAL, SHARPS,", "WINCHESTER 66, PYTHON, THOMPSON,", "MP5, SAWED-OFF, REMINGTON 700,", "STEYR AUG"]);
+            let rows = |t: u8| own_fit_rows(move |k, _| k == t).map(|r| row_text(&r)).collect::<Vec<_>>();
+            let (uzi, single) = (UZI_TYPE, UZI_TYPE + 2);
+            for (ids, want) in [(&[][..], [0, 0]), (&[GUN_ROLES, BURST], [1, 0]), (&[GUN_ROLES, MORE_GUNS], [0, 1]), (&[GUN_ROLES, BURST, MORE_GUNS], [1, 1])] {
+                on(ids);
+                assert_eq!([rows(uzi).len(), rows(single).len()], want, "{ids:?}");
+            }
+            assert_eq!([rows(uzi), rows(single)], [["UZI"], ["SHARPS"]]);
+
+            on(&[GUN_ROLES, BURST, MORE_GUNS, ATTACHMENTS]);
+            if let Some((iso, exe)) = game() {
+                let inv = crate::invdraw::inv_data_for(&iso, &exe, true).unwrap();
+                assert_eq!((guns::row_fit(SILENCER, uzi), merged(&inv, SILENCER, uzi)), (Some(1), 0));
+                assert!(merged(&inv, STEEL, uzi) > uzi);
+            }
+
+            let last = |c: i32| effect_notes_with(0x28, c, true, false).pop().unwrap();
+            assert_eq!([last(9), last(10)].map(|n| (n.0 == "UNDER 10% COND: NO EFFECT", n.1)), [(true, true), (true, false)]);
+
+            on(&[ammo::AMMO_TYPES]);
+            let loaded = |k: u8| Info { entry: [3, 9, 92, 0, 0, 0, 0, 0, 0, ammo::IN_GUN + k, 0, 0], ..info(3, 9, 92) };
+            assert_eq!(round_log(&loaded(ammo::AP)).unwrap(), "item card 92% LOADED: ARMOR PIERCING / EFFECT: 10% LESS DAMAGE, ARMOR STOPS HALF");
+            assert_eq!(round_log(&info(0x5D, 1, 100)), None, "a rock has no round");
+            assert_eq!([0x36, 0x39].map(plain_line), [Some("A SIX PACK OF .38-CALIBER AMMO"), Some("TEN BULLETS FOR A .357 MAGNUM")]);
+        });
     }
 }

@@ -110,7 +110,20 @@ impl Item {
             Item::Copy(c) => if (0..ITEM as i64).contains(&i) { c[i as usize] } else { 0 },
         }
     }
+    /// Clear the first `n` bytes, and the mark of an Uzi (a later Beretta in this place must not become one).
     fn clear(&mut self, w: *mut Ja1World, n: usize) {
+        if crate::guns::stale_mark(self.get(w, 8)) {
+            match self {
+                Item::At(b) => put8(sol(w), SOLDIERS_LEN, *b + 8, 0),
+                Item::Copy(c) => c[8] = 0,
+            }
+        }
+        if let Some(x) = crate::ammo::cleared([9, 10, 11].map(|i| self.get(w, i))) {
+            match self {
+                Item::At(b) => (0..3).for_each(|i| put8(sol(w), SOLDIERS_LEN, *b + 9 + i, x[i as usize])),
+                Item::Copy(c) => c[9..].copy_from_slice(&x),
+            }
+        }
         match self {
             Item::At(b) => (0..n as i64).for_each(|i| put8(sol(w), SOLDIERS_LEN, *b + i, 0)),
             Item::Copy(c) => c[..n].iter_mut().for_each(|x| *x = 0),
@@ -180,8 +193,10 @@ fn stash_item(w: *mut Ja1World, h: *const Ja1Host, e: &mut Item) -> bool {
         return false;
     }
     let mut recs: Vec<[u8; 3]> = Vec::new();
+    let own = crate::guns::store_type(t, e.get(w, 8));
     if c < 2 {
-        recs.push([t, e.get(w, 1), e.get(w, 2)]);
+        // Insert #16297 part 5: a gun of ours has a type of its own in the store (guns.rs `store_type`).
+        recs.push([own, e.get(w, 1), e.get(w, 2)]);
         if e.get(w, 3) != 0 {
             recs.push([e.get(w, 3), e.get(w, 4), e.get(w, 5)]);
         }
@@ -191,12 +206,16 @@ fn stash_item(w: *mut Ja1World, h: *const Ja1Host, e: &mut Item) -> bool {
         }
     }
     let mut r = 0u8;
-    for rec in recs {
+    for (n, rec) in recs.into_iter().enumerate() {
         r = hcall(w, h, op::STASH_PUT, &[rec[0] as i32, rec[1] as i32, rec[2] as i32]) as u8;
         if r != 0 {
+            if n == 0 && (1..=14).contains(&t) {
+                crate::ammo::put_away(rec, [9, 10, 11].map(|i| e.get(w, i))); // mod ammo_types: the rounds of this gun
+            }
             let sc = unsafe { (*w).stash_counts };
-            let n = get8(sc, STASH_LEN, rec[0] as i64);
-            put8(sc, STASH_LEN, rec[0] as i64, n.wrapping_add(1));
+            // Only the gun itself can have a type of ours: a type of 139 or more from the entry's own bytes stays.
+            let base = if rec[0] == own { t } else { rec[0] } as i64;
+            put8(sc, STASH_LEN, base, get8(sc, STASH_LEN, base).wrapping_add(1));
         }
     }
     if r != 0 {
@@ -230,6 +249,7 @@ pub(super) fn merc_leaves(w: *mut Ja1World, h: *const Ja1Host, slot: i32, status
     for (s, p) in STATS {
         pp(w, p, sb(w, slot, s));
     }
+    let mut left = [(0u8, 0u8); 10];
     for i in 0..12usize {
         let b = place(slot, i);
         let t = get8(sol(w), SOLDIERS_LEN, b);
@@ -247,8 +267,13 @@ pub(super) fn merc_leaves(w: *mut Ja1World, h: *const Ja1Host, slot: i32, status
         };
         if i < 10 {
             pp(w, P_KIT + i, kit);
+            let at = |o: i64| get8(sol(w), SOLDIERS_LEN, b + o);
+            left[i] = (kit, at(crate::ammo::left_byte(kit) as i64));
+            let ammo = if (1..=14).contains(&kit) { get8(unsafe { (*w).weapons }, 6 * 16, 6 * kit as i64 + 1) } else { 0 };
+            crate::ammo::gun_left(sb(w, slot, PROFILE_ID), i as u8, ammo, at(1), if ammo != 0 { [at(9), at(10), at(11)] } else { [0; 3] });
         }
     }
+    crate::guns::merc_left(sb(w, slot, PROFILE_ID), &left); // Insert #16326 part 12: the kit has no place for our marks
     let b3c = pg(w, P_B3C);
     if b3c != 99 && b3c == pg(w, P_B3A) {
         pp(w, P_B3A, 99);
@@ -406,6 +431,60 @@ mod tests {
         t.w.item_types = t.it.as_ptr();
         t.w.listed = t.listed.as_ptr();
         t
+    }
+
+    /// Insert #16297 part 5: the store takes every gun of ours, also the Modified one and one that is set to burst, under
+    /// a type of its own; the count of the base type goes up and the place keeps no mark. With the switches off it is the
+    /// base gun and byte +8 stays as in 1.13b. A silencer on the gun goes in as its own record.
+    #[test]
+    fn store_takes_our_guns() {
+        use crate::guns::{from_store, mark_of, store_shown, store_type, BURST, GUNS, GUN_ROLES, MORE_GUNS, STORE_MOD, UZI_MARK, UZI_TYPE};
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe extern "C" fn yes(c: *mut std::ffi::c_void, o: i32, a: *const i32, _: i32, _: *mut u8, _: i32) -> u32 {
+            assert_eq!(o, op::STASH_PUT);
+            (*(c as *mut Vec<[i32; 3]>)).push(*(a as *const [i32; 3]));
+            1
+        }
+        let mut put: Vec<[i32; 3]> = vec![];
+        let h = Ja1Host { ctx: &mut put as *mut _ as *mut std::ffi::c_void, random: None, call: Some(yes), host_ops: !0 };
+        let old = crate::fanfix::extra_mask();
+        let all = [GUN_ROLES, BURST, MORE_GUNS, crate::ammo::AMMO_TYPES].iter().fold(0u64, |m, &x| m | 1 << (x - 1));
+        for on in [true, false] {
+            crate::fanfix::extra_set(if on { all } else { 0 });
+            for (k, g) in GUNS.iter().enumerate() {
+                let row = UZI_TYPE + k as u8;
+                for (mark, t, back) in [(0, g.base, 0), (55, g.base, 0), (mark_of(g.id, false), row, mark_of(g.id, false)), (mark_of(g.id, true), row + STORE_MOD, mark_of(g.id, true)),
+                                        (mark_of(g.id, false) + g.burst.is_some() as u8, row, mark_of(g.id, false))] {
+                    let (t, back) = if on { (t, back) } else { (g.base, 0) };
+                    put.clear();
+                    let mut w = world();
+                    w.sol[..9].copy_from_slice(&[g.base, 6, 90, 0x5B, 1, 70, 0, 0, mark]);
+                    w.sol[9] = crate::ammo::IN_GUN + crate::ammo::HP;
+                    ja1_stash_item(&mut *w.w, &h, 0, 0);
+                    assert_eq!(put, [[t as i32, 6, 90], [0x5B, 1, 70]], "{} mark {mark} on {on}", g.name);
+                    let own = t != g.base;
+                    assert_eq!((w.stash[g.base as usize], w.stash[0x5B], w.stash.iter().map(|&n| n as i32).sum::<i32>()), (1, 1, 2));
+                    assert_eq!((w.sol[0], w.sol[3], w.sol[8]), (0, 0, if own { 0 } else { mark }));
+                    assert_eq!(w.sol[9], if on { 0 } else { 212 }, "the type of the rounds in the gun");
+                    let rounds = crate::ammo::take_back([t, 6, 90]);
+                    assert_eq!(rounds, on.then_some([212, 0, 0]), "the store keeps it");
+                    assert_eq!((from_store(t), store_shown(t), store_type(g.base, back)), ((g.base, back), if own { row } else { g.base }, t));
+                }
+            }
+        }
+        crate::fanfix::extra_set(1 << (BURST - 1));
+        let mut t = world();
+        (t.sol[0], t.sol[1], t.sol[2], t.sol[8], t.stash[3]) = (3, 15, 90, UZI_MARK, 99);
+        ja1_stash_item(&mut *t.w, &h, 0, 0);
+        assert_eq!((t.sol[0], t.sol[8], t.stash[3]), (3, UZI_MARK, 99), "a full store: the gun stays an Uzi");
+        for (on, after) in [(true, 0), (false, crate::guns::UZI_MARK)] {
+            crate::fanfix::extra_set(if on { 1 << (crate::guns::BURST - 1) } else { 0 });
+            let mut t = world();
+            (t.sol[0], t.sol[8]) = (3, crate::guns::UZI_MARK);
+            Item::At(0).clear(&mut *t.w, 6);
+            assert_eq!((t.sol[0], t.sol[8]), (0, after), "clear, on {on}");
+        }
+        crate::fanfix::extra_set(old);
     }
 
     /// Insert #15515 part 6: Jimmy's Honest Criminal. Greed 3, salary 800: with 1600 cash he runs off with the mod on

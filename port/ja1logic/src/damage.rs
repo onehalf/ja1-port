@@ -64,8 +64,15 @@ impl Ai {
         self.take_damage_x(height, damage, k, a, tile, 1)
     }
 
-    /// `take_damage` with step 5's breath cut `breath` times (1 = the original; Insert #14744 Wink's rock = 2).
+    /// `take_damage` with step 5's breath cut `breath` times (1 = the original), or a
+    /// fixed cut of -`breath` fatigue points when it is negative (Wink's pitch, perks::PITCH_BREATH).
     pub(super) fn take_damage_x(&self, height: i32, damage: i32, k: u8, a: u8, tile: u16, breath: i32) {
+        self.take_damage_r(height, damage, k, a, tile, breath, 0)
+    }
+
+    /// `take_damage_x` with a bullet of type `round` (mod ammo_types; 0 = normal).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn take_damage_r(&self, height: i32, damage: i32, k: u8, a: u8, tile: u16, breath: i32, round: u8) {
         let mut k = k;
         let slot = self.slot();
         let mut d = damage;
@@ -113,10 +120,17 @@ impl Ai {
         // 5.
         if k == 1 || k == 4 {
             let v = 10000 - s16(self.rd16(0x10C) as i32);
-            let r = 50i32.wrapping_mul(d).wrapping_mul(v).wrapping_div(10000).wrapping_mul(breath);
+            let r = if breath < 0 {
+                -breath
+            } else {
+                50i32.wrapping_mul(d).wrapping_mul(v).wrapping_div(10000).wrapping_mul(breath)
+            };
             self.rest(s16(r).wrapping_neg(), 1);
             if height != 0x1356 {
-                d = self.call(op::HIT_LOCATION, &[slot, height, d]) as i32;
+                d = match round {
+                    0 => self.call(op::HIT_LOCATION, &[slot, height, d]),
+                    r => self.call(op::HIT_LOCATION, &[slot, height, d, r as i32]),
+                } as i32;
             }
         }
         // Mod merc_perks (Insert #14316 slice 6): Biff's hit (Pacifist) stops at the target's death line (12-04: an
@@ -530,7 +544,10 @@ impl Ai {
         }
         // 2.
         let it = unsafe { (*self.w).item_types };
-        let r = s16(get8(it, crate::perks::item_types_len(), 12 * g + 0x0B) as i32 * 15);
+        // Mod burst (Insert #16242 part 3): a bullet of a gun of ours has its own range and damage.
+        let own = crate::guns::shot_gun(self.s).filter(|x| x.base as i64 == g);
+        let range = own.map_or_else(|| get8(it, crate::perks::item_types_len(), 12 * g + 0x0B), |x| x.range);
+        let r = s16(range as i32 * 15);
         if r == 0 {
             return 0;
         }
@@ -540,9 +557,14 @@ impl Ai {
         let m = (self.rd8(0x1FC) / 2) as i8 as i32;
         // 4.
         let wp = unsafe { (*self.w).weapons };
-        let b = get8(wp, WEAPONS_LEN, 6 * g + 5) as i32;
-        let d = s16(b.wrapping_mul(100 - fall + roll + m).wrapping_div(100));
-        let f = 100 - fall + roll + m;
+        let b = own.map_or_else(|| get8(wp, WEAPONS_LEN, 6 * g + 5), |x| x.damage) as i32;
+        let mut f = 100 - fall + roll + m;
+        // Mod ammo_types (Insert #16361 part 2)
+        match crate::guns::round(self.s) {
+            0 => {}
+            k => f = f * crate::ammo::damage_percent(k) / 100,
+        }
+        let d = s16(b.wrapping_mul(f).wrapping_div(100));
         crate::trace::roll(crate::trace::Roll::Dmg { by: self.slot() as u8, base: b, factor: f, dmg: d.max(1) });
         d.max(1)
     }
@@ -553,7 +575,7 @@ impl Ai {
         !crate::fanfix::on(43) || self.rd8(at + 2) as i8 >= 9
     }
     /// Armour piece: entry e, absorb byte offsets a_off / w_off; the amount absorbed (d is reduced).
-    fn armour_piece(&self, e: usize, helmet: bool, r: i32, d: &mut i32) -> i32 {
+    fn armour_piece(&self, e: usize, helmet: bool, r: i32, d: &mut i32, round: u8) -> i32 {
         let t = self.rd8(12 * e) as i64;
         let ab = unsafe { (*self.w).absorb };
         let (ao, wo) = if helmet { (0x1E + 2 * t, 2 + 2 * t) } else { (2 * t, 2 * t - 10) };
@@ -570,7 +592,7 @@ impl Ai {
             let full = self.rd8(0x18) != 0 && self.worn_ok(0x18) && self.rd8(0x3C) != 0 && self.worn_ok(0x3C);
             a = crate::perks::dug_armour(a, self.s, self.rd8(0x179), self.rd8(0x192), full);
         }
-        a = a.min(*d);
+        a = crate::ammo::absorbed(round, a).min(*d);
         if a != 0 {
             let wear = get16(ab, ABSORB_LEN, wo) as i16 as i32;
             let loss = wear.wrapping_mul((a.wrapping_mul(50)).wrapping_div(100)).wrapping_div(100);
@@ -600,7 +622,7 @@ impl Ai {
             self.call(op::LOSS_MSG, &[self.slot(), amount as u8 as i32, part]);
         }
     }
-    pub(super) fn hit_location(&self, height: i32, damage: i32) -> i32 {
+    pub(super) fn hit_location(&self, height: i32, damage: i32, round: u8) -> i32 {
         let mut d = damage;
         let mut height = height;
         // 1.
@@ -627,7 +649,7 @@ impl Ai {
             // 0x8ADF0 / 0x8AE29): helmet, item 0x31 and body armour stop a hit only at condition >= 9 (signed).
             let mut a = 0;
             if self.rd8(0x18) != 0 && self.worn_ok(0x18) {
-                a = self.armour_piece(2, true, r, &mut d);
+                a = self.armour_piece(2, true, r, &mut d, round);
             }
             took = a;
             if a == 0 {
@@ -649,10 +671,10 @@ impl Ai {
             part = 2;
             let mut total = 0;
             if self.rd8(0x48) == 0x31 && self.worn_ok(0x48) {
-                total += self.armour_piece(6, false, r, &mut d);
+                total += self.armour_piece(6, false, r, &mut d, round);
             }
             if self.rd8(0x3C) != 0 && self.worn_ok(0x3C) {
-                total += self.armour_piece(5, false, r, &mut d);
+                total += self.armour_piece(5, false, r, &mut d, round);
             }
             took = total;
             if total == 0 {
@@ -963,6 +985,7 @@ impl Ai {
             }
         }
         // 5.
+        self.no_burst_in_interrupt(); // mod burst
         self.contest_grant();
         self.contest_push(self.rd8(0x17A));
         unsafe { (*self.w).turn_moves = 1 };
@@ -1006,7 +1029,7 @@ pub extern "C" fn ja1_bullet_damage(w: *mut Ja1World, h: *const Ja1Host, slot: i
 }
 #[no_mangle]
 pub extern "C" fn ja1_hit_location(w: *mut Ja1World, h: *const Ja1Host, slot: i32, height: i32, damage: i32) -> i32 {
-    run(w, h, slot, 0, |a| a.hit_location(height, damage))
+    run(w, h, slot, 0, |a| a.hit_location(height, damage, 0))
 }
 #[no_mangle]
 pub extern "C" fn ja1_shot_alert(w: *mut Ja1World, h: *const Ja1Host, slot: i32, flag: i32) {
@@ -1092,6 +1115,10 @@ mod pitch_breath_tests {
         assert_eq!((fatigue(2000, 5, 1, 1), fatigue(2000, 5, 1, 2)), (2200, 2400));
         assert_eq!((fatigue(9900, 5, 1, 1), fatigue(9900, 5, 1, 2)), (9902, 9904), "the cut shrinks near 10000");
         assert_eq!((fatigue(0, 5, 2, 1), fatigue(0, 5, 2, 2)), (0, 0));
+        // a negative breath = a fixed cut: no damage or fatigue factor, stops at 10000, kind 1 and 4 only
+        assert_eq!((fatigue(0, 5, 1, -3000), fatigue(0, 20, 1, -3000)), (3000, 3000));
+        assert_eq!((fatigue(6000, 5, 1, -3000), fatigue(9000, 5, 1, -3000)), (9000, 10000));
+        assert_eq!(fatigue(0, 5, 2, -3000), 0);
     }
 
     /// Insert #15515 part 3: a hit on Sam takes the 1.13b breath (Out of breath is for his steps and actions only).
@@ -1211,8 +1238,44 @@ mod concussion_hit_tests {
         let h = Ja1Host { ctx: &mut log as *mut Log as *mut c_void, random: Some(rnd), call: Some(ops), host_ops: !0 };
         let wp: *mut Ja1World = &mut *w;
         crate::perks::concussion_set(&[]);
-        let d = Ai { w: wp, h: &h, s }.hit_location(5500, 10);
+        let d = Ai { w: wp, h: &h, s }.hit_location(5500, 10, 0);
         (log.rolls, d, crate::perks::concussed(40, 3))
+    }
+
+    /// Mod ammo_types (Insert #16361 part 2): (damage that passes, condition of the armour after) for a hit of 40 on a
+    /// helmet that stops 11 (height 5500), a vest that stops 10 (3000), no armour (head and torso) and the legs.
+    #[test]
+    fn armour_and_the_type_of_a_round() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let hit = |height: i32, worn: bool, damage: i32, round: u8| {
+            let mut sol = vec![0u8; 48 * 0x200];
+            let mut ab = vec![0u8; ABSORB_LEN];
+            let mut put = |o: usize, v: i16| ab[o..o + 2].copy_from_slice(&v.to_le_bytes());
+            (put(0x1E + 2 * 0x2D, 11), put(2 + 2 * 0x2D, 100)); // helmet 0x2D: stops 11
+            (put(2 * 0x33, 10), put(2 * 0x33 - 10, 100)); // vest 0x33: stops 10
+            let r = &mut sol[0x28 * 0x200..];
+            if worn {
+                (r[0x18], r[0x1A], r[0x3C], r[0x3E]) = (0x2D, 100, 0x33, 100);
+            }
+            (r[0x183], r[0x18B], r[0x18C], r[0x18D], r[0x17A]) = (90, 50, 50, 50, 0x28);
+            let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+            (w.soldiers, w.absorb) = (sol.as_mut_ptr(), ab.as_ptr());
+            let mut log = Log { rolls: vec![], ret: 0 };
+            let h = Ja1Host { ctx: &mut log as *mut Log as *mut c_void, random: Some(rnd), call: Some(ops), host_ops: !0 };
+            let d = Ai { w: &mut *w, h: &h, s: 0x28 }.hit_location(height, damage, round);
+            (d, sol[0x28 * 0x200 + 0x1A], sol[0x28 * 0x200 + 0x3E], log.rolls)
+        };
+        let [n, ap, hp] = [0, crate::ammo::AP, crate::ammo::HP];
+        let got = |h, worn, r| { let x = hit(h, worn, 40, r); (x.0, x.1, x.2) };
+        assert_eq!([n, ap, hp].map(|r| got(5500, true, r)), [(29, 95, 100), (34, 97, 100), (18, 89, 100)], "helmet");
+        assert_eq!([n, ap, hp].map(|r| got(3000, true, r)), [(30, 100, 95), (35, 100, 98), (20, 100, 90)], "vest");
+        for h in [5500, 3000, 1000] {
+            assert_eq!(hit(h, false, 40, ap), hit(h, false, 40, n), "height {h}, no armour");
+            assert_eq!(hit(h, false, 40, hp), hit(h, false, 40, n), "height {h}, no armour");
+        }
+        assert_eq!(hit(3000, true, 15, hp).0, 0, "armour never stops more than the damage");
+        // take_damage hands the type on (op HIT_LOCATION is a library call here, see `search.rs`)
+        assert_eq!(hit(3000, true, 40, 0).3, hit(3000, true, 40, ap).3, "the same random draws");
     }
 
     /// Insert #14780: mod off = the retail random() stream (the r roll, the wisdom roll); mod on adds one roll of

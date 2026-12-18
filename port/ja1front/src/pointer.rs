@@ -269,7 +269,14 @@ pub fn turn_refresh(op: i32) -> bool {
     op == 157 && ja1logic::fanfix::port_on(19)
 }
 
-/// The picture id of held item type `item` (SetMouseShape? 0x674B0 reads the type table's byte +4).
+/// The picture id of the held item entry `held` (SetMouseShape? 0x674B0 reads the type table's byte +4; an Uzi has its
+/// own picture).
+pub fn held_entry_picture(inv: &InvData, item_types: &[u8], held: &[u8]) -> u8 {
+    let (t, b8) = (held.first().copied().unwrap_or(0), held.get(8).copied().unwrap_or(0));
+    if ja1logic::guns::of(t, b8).is_some() { inv.pic(t, b8) } else { held_picture(item_types, t as usize) }
+}
+
+/// The picture id of item type `item` alone.
 pub fn held_picture(item_types: &[u8], item: usize) -> u8 {
     item_types.get(12 * item + 4).copied().unwrap_or(0)
 }
@@ -324,7 +331,7 @@ pub fn held_on_screen(iso: &str, exe: &str, w: &crate::world::World, buf: &mut [
         return Ok(false);
     }
     let (c, d, inv) = (crate::common(iso)?, crate::panel::panel_data(iso, exe)?, crate::invdraw::inv_data(iso, exe)?);
-    let pic = held_picture(&w.item_types, w.held[0] as usize);
+    let pic = held_entry_picture(&inv, &w.item_types, &w.held[..]);
     let mut table0 = c.remap[0];
     let mut p = Painter { d: &d, buf, table0: &mut table0, table29: crate::panel::table29(&c) };
     held_item(&mut p, &inv, pic, mx, my);
@@ -401,6 +408,27 @@ mod tests {
         assert_eq!(window_index(202, 0), 2);
         assert_eq!(window_index(202, 1), 3);
         assert_eq!(window_index(201, 1), 4);
+    }
+
+    /// Insert #16242 part 3: a held Uzi (Beretta + mark in byte +8) has the picture of row 139; a plain Beretta and an
+    /// entry with the mod off have the picture of the world's item table.
+    #[test]
+    fn a_held_uzi_has_its_own_picture() {
+        let _lock = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        use ja1logic::guns::{BERETTA, BURST, UZI_MARK, UZI_TYPE};
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let Ok(d) = crate::invdraw::inv_data(&format!("{root}/rom/JA1.gog"), &format!("{root}/build/game113b/JA.EXE")) else { return };
+        let mut inv = (*d).clone();
+        inv.item_types[12 * UZI_TYPE as usize + 4] = UZI_TYPE;
+        let own = d.ib(BERETTA, 4);
+        let mask = ja1logic::fanfix::extra_mask();
+        for (on, mark, want) in [(true, UZI_MARK, UZI_TYPE), (true, 0, own), (false, UZI_MARK, own)] {
+            ja1logic::fanfix::extra_set(if on { mask | 1 << (BURST - 1) } else { mask & !(1 << (BURST - 1)) });
+            let mut held = [0u8; 12];
+            (held[0], held[8]) = (BERETTA, mark);
+            assert_eq!(held_entry_picture(&inv, &d.item_types, &held), want, "on {on} mark {mark}");
+        }
+        ja1logic::fanfix::extra_set(mask);
     }
 
     /// Ledger row c2aea50:ja1front:12568 (the question box's item picture): item type records are 12 bytes, the

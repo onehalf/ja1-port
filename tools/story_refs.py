@@ -46,10 +46,11 @@ RESOLVED = {
     ("guide.rs", "s8(w, 5 + k)"): [("R", [5, 6, 7, 8, 9])],                                 # tip k = 0..4
     ("guide.rs", "s_put(w, 5 + k, 1)"): [("W", [5, 6, 7, 8, 9])],
     ("main.rs", "w.story.get(0x27)"): [("R", [0x27])],                                      # #103 map desk price trend
+    ("sweep.rs", "put8(unsafe { (*w).story }, STORY_LEN, flag, 1)"): [("W", [0x1A, 0x1B, 0x1C, 0x1D])],  # STORY_PICKUPS
 }
 # Lines that name the story block but do not access a byte (declarations, copies, pointers, comments).
 IGNORE = re.compile(r"^\s*(//|///|//!|\*)|story_finder|story_scene|story_day|story_find|story_step|story_hit|storyday|"
-                    r"storyfind|story_sector|STORY_PICKUPS|STORY_LEN|fn (?:s|s8|s_put|s_add|story|story_put|"
+                    r"storyfind|story_sector|story_to_merc|take_ground_story|sweep_story|STORY_PICKUPS|STORY_LEN|fn (?:s|s8|s_put|s_add|story|story_put|"
                     r"m_story|sh_story)\(|story: \*mut u8|story: Vec<u8>|story: vec!|story: self\.story|"
                     r"story: w\.story|w\.story\.as_mut_ptr|copy\(&mut self\.story|&self\.story|bf!\(w\.story\)|"
                     r"put\(&mut o, 20844|let st = unsafe|let story = |\(\*w\)\.story \}, STORY_LEN, i|"

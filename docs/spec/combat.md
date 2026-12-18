@@ -640,6 +640,19 @@ c2 (x) = v" writes byte 2. mark (x, v): t4 (x) = (t4 (x) & 0x80) | v. The 9 cell
 difficulty at +6): (0x15B, 0), (0x192, 0), (0x1C8, 0), (0x1C6, 0), (0x1FC, 0), (0x194, 1), (0x202, 2), (0x274, 0),
 (0x203, 2), (0x2AA, 1), (0x15D, 0), (0x159, 0) (the original's table, read only).
 
+**Folder EXPLODE.DAT (new map tiles, Insert #16131 part 2; tools/foldertables.py).** The file opens as every OpenCDFile
+file: the game folder first, then the CD (`ja1front::explode_dat`). A game folder with the fence, drum or sandbag tiles
+has its own table, made for the tileset of its map (the file has no tileset, so it holds for every sector of the folder):
+- a fence run 0x4F leaves the hole 0x4D and a run 0x51 the hole 0x70; the corners (0x54, 0x55, 0x6C, NE 0xEE / 0xFF) and
+  the drum (0xEF / 0xE7) leave 6. Only the centre cell, byte 2 one row up unchanged. Runs and corners up to 0x82 are
+  Object class 7 / 8, so only a big explosion breaks them, as a retail wall; NE and the drum break in each blast.
+- the rows 0xBE, 0xBF, 0xB3, 0xBA, 0xD6 wrote 0xEE, 0xEF or 0xE7 on a neighbour: that cell gets the row's centre rubble.
+- a sandbag row: each cell that the retail row writes gets 6 (which cells break stays as in the retail row).
+- a map with a flying saucer (Insert #16162): the row 0xE1 (the sandbag cross, the object under the 6 saucer tiles) is all
+  0xFF, so no blast changes a saucer tile. Such a map holds no real sandbag cross (foldertables.saucer() refuses it).
+
+Sight, walk and ground bytes of these tiles that the original has in JA.EXE come from DAT\NEWTILES.DAT (port only).
+
 *Object class* (o): 0 if o = 0; 6 if o is 0x27..0x36; 7 if o is 1..0x55, 0x7F or 0x80; 8 if o is 0x56..0x7E, 0x81 or
 0x82; 9 above 0x82.
 

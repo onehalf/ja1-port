@@ -1365,6 +1365,7 @@ impl Ai {
         let step = unsafe { (*w).tick_step } as u32;
         self.wr32(0xB0, self.rd32(0xB0).wrapping_sub(step));
         self.wr32(0xCC, self.rd32(0xCC).wrapping_sub(step));
+        crate::guns::queue_tick(self.s, step as i32); // mod burst: the time to the next bullet
         if self.s8(0x183) >= 15 && unsafe { (*w).screen_drawn } != 0 {
             self.wr32(0xA8, self.rd32(0xA8).wrapping_sub(10));
         }
@@ -2413,11 +2414,15 @@ fn frame(w: *mut Ja1World, h: *const Ja1Host) -> i32 {
     // 2.
     for i in 0..SLOTS {
         let Some(a) = Ai::new(w, h, i as i32) else { continue };
+        a.burst_next(); // mod burst (Insert #16242 part 4)
         if a.rd8(0x182) != 0 && a.rd8(0x138) != 0 && a.rd8(0x188) == 0 {
             a.frame_record();
         }
-        sum = sum.wrapping_add(a.frame_hand_over());
+        if !super::barrels::waiting() {
+            sum = sum.wrapping_add(a.frame_hand_over());
+        }
     }
+    super::barrels::frame(w, h); // Insert #16389
     // 3.
     let sig = unsafe { (*w).anim_signal };
     if sig >= 0 {
@@ -2427,6 +2432,7 @@ fn frame(w: *mut Ja1World, h: *const Ja1Host) -> i32 {
             unsafe { (*w).anim_signal = -1 };
         }
     }
+    super::barrels::turn_after(w, h);
     // 4.
     let (act, fl, sig) = unsafe { ((*w).active_slot, (*w).in_flight, (*w).anim_signal) };
     if act < 0x40 && fl == 0 && sig == -1 {
@@ -2493,6 +2499,8 @@ fn tick(w: *mut Ja1World, h: *const Ja1Host) {
             }
         }
     }
+    super::barrels::tick(10);
+    crate::guns::flash_tick(10); // mods gun_roles and burst: the light at the muzzle (drawing only)
     // 2.
     for i in 0..SLOTS {
         let Some(a) = Ai::new(w, h, i as i32) else { continue };
@@ -2702,7 +2710,7 @@ fn loop_head(w: *mut Ja1World, h: *const Ja1Host) -> i32 {
             new_turn(&mut sum);
         }
     } else if unsafe { (*w).turn_clock } == 0 {
-        if unsafe { (*w).busy } < 1 {
+        if unsafe { (*w).busy } < 1 && !super::barrels::waiting() {
             unsafe { (*w).busy = 0 };
             new_turn(&mut sum);
         }

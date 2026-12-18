@@ -604,7 +604,7 @@ impl MapUi {
                 Self::draw_face_question(&self.iso, &self.exe, &mut self.img, &text, face, nick, self.ask_down)?;
             } else if self.discard_ask.is_some() {
                 // panel.md "Question box" step 2: the cursor item's picture at (26, 18) of the box, colour 0
-                let pic = crate::pointer::held_picture(&w.item_types, w.held[0] as usize);
+                let pic = crate::pointer::held_entry_picture(&*crate::invdraw::inv_data(&self.iso, &self.exe)?, &w.item_types, &w.held[..]);
                 let item = (w.held[0] != 0).then_some((pic, 26, 18, 0));
                 Self::draw_question(&self.iso, &self.exe, &mut self.img, DISCARD_ASK, Some("GARBAGE.PCC"), self.ask_down,
                                     item)?;
@@ -614,7 +614,7 @@ impl MapUi {
                 // box (ShowMessage? 0x27BBE: HidePointer?) takes it away until the box ends.
                 let (c, d, inv) = (crate::common(&self.iso)?, panel::panel_data(&self.iso, &self.exe)?,
                                    crate::invdraw::inv_data(&self.iso, &self.exe)?);
-                let pic = crate::pointer::held_picture(&w.item_types, w.held[0] as usize);
+                let pic = crate::pointer::held_entry_picture(&inv, &w.item_types, &w.held[..]);
                 let mut table0 = c.remap[0];
                 let mut p = Painter { d: &d, buf: &mut self.img, table0: &mut table0, table29: panel::table29(&c) };
                 crate::pointer::held_item(&mut p, &inv, pic, self.mouse.0, self.mouse.1);

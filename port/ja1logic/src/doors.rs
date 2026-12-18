@@ -16,21 +16,21 @@ const POCKETS: [usize; 7] = [0, 7, 8, 9, 10, 11, 1];
 const ENTRY: usize = 12;
 
 // SPEC GAP: a tile outside 0..3135 (or a null tile table) reads as 0 and is not written.
-fn tile_get(w: *mut Ja1World, t: i32, i: usize) -> u8 {
+pub(super) fn tile_get(w: *mut Ja1World, t: i32, i: usize) -> u8 {
     let p = unsafe { (*w).tiles };
     if p.is_null() || !(0..TILES as i32).contains(&t) {
         return 0;
     }
     unsafe { p.add(t as usize * 8 + i).read() }
 }
-fn tile_put(w: *mut Ja1World, t: i32, i: usize, v: u8) {
+pub(super) fn tile_put(w: *mut Ja1World, t: i32, i: usize, v: u8) {
     let p = unsafe { (*w).tiles };
     if p.is_null() || !(0..TILES as i32).contains(&t) {
         return;
     }
     unsafe { p.add(t as usize * 8 + i).write(v) }
 }
-fn move_put(w: *mut Ja1World, t: i32, v: u16) {
+pub(super) fn move_put(w: *mut Ja1World, t: i32, v: u16) {
     let p = unsafe { (*w).move_codes };
     if p.is_null() || !(0..TILES as i32).contains(&t) {
         return;
@@ -66,7 +66,7 @@ pub(super) fn door_lookup(w: *mut Ja1World, tile: i32) -> i32 {
     0
 }
 
-fn sound(w: *mut Ja1World, h: *const Ja1Host, snd: i32) {
+pub(super) fn sound(w: *mut Ja1World, h: *const Ja1Host, snd: i32) {
     if snd as u8 != 0 {
         if let Some(a) = Ai::new(w, h, 0) {
             a.call(op::SFX, &[0x18, 0x2B11, 0x32, 1]);
@@ -317,35 +317,63 @@ fn table(p: *const u8, len: usize, i: usize) -> u8 {
 }
 
 impl Ai {
-    /// Reload (library op 190): 0 = the gun in hand was reloaded, 1 = no clip.
+    /// Reload (library op 190): 0 = the gun in hand was reloaded, 1 = no clip. A Python with no box of the kind it
+    /// held last takes one of its other kind (guns.rs `bases`); a retail gun has one kind.
     pub(super) fn reload(&self) -> i32 {
-        let t = self.rd8(0);
-        let a = table(unsafe { (*self.w).weapons }, WEAPONS_LEN, 6 * t as usize + 1);
-        let Some((p, idx)) = POCKETS.iter().enumerate().find(|&(_, &idx)| self.rd8(ENTRY * idx) == a) else {
-            return 1;
+        let found = crate::guns::bases(self.rd8(0), self.rd8(8)).find_map(|t| {
+            let a = table(unsafe { (*self.w).weapons }, WEAPONS_LEN, 6 * t as usize + 1);
+            POCKETS.iter().enumerate().find(|&(_, &idx)| self.rd8(ENTRY * idx) == a).map(|(p, &idx)| (t, p, idx))
+        });
+        // Mod ammo_types: no box left = the rounds that are stored with the gun.
+        let box_of = |t: u8| table(unsafe { (*self.w).weapons }, WEAPONS_LEN, 6 * t as usize + 1);
+        let mut b = [9, 10, 11].map(|o| self.rd8(o));
+        let (t, pocket, kind) = match found {
+            // the gun takes the type of the last box
+            Some((t, p, idx)) => (t, Some((p, ENTRY * idx)), crate::ammo::next(&std::array::from_fn(|k| self.rd8(ENTRY * idx + k)))),
+            None => {
+                let left = crate::guns::bases(self.rd8(0), self.rd8(8)).find_map(|t| Some((t, crate::ammo::stored(b, box_of(t))?)));
+                let Some((t, kind)) = left else { return 1 };
+                (t, None, kind)
+            }
         };
+        if t != self.rd8(0) {
+            self.wr8(0, t);
+        }
         let clip = table(unsafe { (*self.w).item_types }, crate::perks::item_types_len(), 12 * t as usize + 5);
-        self.wr8(1, self.rd8(1).wrapping_add(clip));
+        let stored = crate::ammo::load(&mut b, 0, box_of(t), kind);
+        self.wr8(1, self.rd8(1).wrapping_add(stored.unwrap_or(clip)));
         if self.s8(0x1D5) > 0 {
             self.call(op::STAT_PRACTICE, &[self.slot(), 3, 1, 0]);
         }
         self.call(op::SFX, &[if t < 8 { 0x0F } else { 0x0E }, 0x2B11, 0x32, 1]);
-        let e = ENTRY * idx;
-        let c = self.s8(e + 1);
-        // Original 0x56090 clears the last round's sidecar byte before decrementing the clip stack.
-        if c > 1 {
-            self.wr8(e + (c + 6) as usize, 0);
+        if crate::ammo::ammo_types_on() {
+            (0..3).for_each(|k| self.wr8(9 + k, b[k]));
         }
-        let n = self.rd8(e + 1).wrapping_sub(1);
-        self.wr8(e + 1, n);
-        if n == 0 {
-            for k in 0..ENTRY {
-                self.wr8(e + k, 0);
+        // The box stays when stored rounds went in.
+        if let Some((_, e)) = pocket.filter(|_| stored.is_none()) {
+            let c = self.s8(e + 1);
+            // Original 0x56090 clears the last round's sidecar byte before decrementing the clip stack.
+            if c > 1 {
+                self.wr8(e + (c + 6) as usize, 0);
+            }
+            let n = self.rd8(e + 1).wrapping_sub(1);
+            self.wr8(e + 1, n);
+            if n == 0 {
+                for k in 0..ENTRY {
+                    self.wr8(e + k, 0);
+                }
+            } else if crate::ammo::ammo_types_on() {
+                // The mark stays on that type while the stack has a box of it.
+                let mut stack: [u8; 12] = std::array::from_fn(|k| self.rd8(e + k));
+                crate::ammo::mark(&mut stack, kind);
+                stack.iter().enumerate().for_each(|(k, &b)| self.wr8(e + k, b));
             }
         }
         if unsafe { (*self.w).selected } as i32 == self.slot() {
             self.call(op::ITEM_COND, &[0, self.slot(), 0, 1]);
-            self.call(op::ITEM_COND, &[p as i32, self.slot(), 0, 1]);
+            if let Some((p, _)) = pocket {
+                self.call(op::ITEM_COND, &[p as i32, self.slot(), 0, 1]);
+            }
         }
         if unsafe { (*self.w).opt_step_text } != 0 {
             self.call(op::MERC_TEXT, &[self.slot(), 2, 800]);

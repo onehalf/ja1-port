@@ -2,6 +2,10 @@
 //! Slice 2b: `ai::search` (the search procedures, library ops of port_api.md).
 pub mod ai;
 pub mod fanfix;
+pub mod ammo;
+pub mod guns;
+pub mod micky;
+pub use ai::sweep;
 pub mod perks;
 pub mod sector;
 pub mod trace;
@@ -47,6 +51,11 @@ pub fn dg_merc_id(p: i32) -> bool {
 pub fn dg_mercs_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("JA1_DG_MERCS").ok().as_deref() == Some("1"))
+}
+
+/// The item row of the gun that the newest merge question asks about (inventory.rs MERGE_PREVIEW_GUN).
+pub fn merge_preview_gun() -> u8 {
+    ai::inventory::MERGE_PREVIEW_GUN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The merge kind 1 chance (inventory.md merge kind 1): mechanical - (100 - dexterity) / 2, raw (#85 STEEL preview).

@@ -59,6 +59,15 @@ pub fn bitmap_number(f: u16, frame: u16) -> u16 {
     f.wrapping_mul(182).wrapping_add(frame)
 }
 
+/// Steps 3 and 4 of the frame choice: the mercs see the soldier of `slot` (an enemy: also the sight viewer sees him).
+pub fn in_sight(rec: &[u8], slot: usize, env: &SoldierEnv) -> bool {
+    if (rec[0x9C] as i8) <= 0 && !env.show_all {
+        return false;
+    }
+    // SPEC GAP: a sight table byte outside the given table counts as not seen.
+    slot < 0x28 || env.viewer >= 0x40 || env.seen.get(env.viewer as usize * 512 + slot).copied().unwrap_or(0) == 1
+}
+
 pub fn draw_soldier(
     buf: &mut [u8],
     env: &SoldierEnv,
@@ -77,18 +86,10 @@ pub fn draw_soldier(
     // 2.
     let f = (rec[0x1A1] as i8 as i16).wrapping_sub(1) as u16;
     let mut frame = script_word;
-    // 3.
-    if (rec[0x9C] as i8) <= 0 && !env.show_all {
-        return None;
-    }
-    // 4.
+    // 3. and 4.
     let slot = rec[0x17A];
-    if slot >= 0x28 && env.viewer < 0x40 {
-        // SPEC GAP: a sight table byte outside the given table counts as not seen.
-        let s = env.seen.get(env.viewer as usize * 512 + slot as usize).copied().unwrap_or(0);
-        if s != 1 {
-            return None;
-        }
+    if !in_sight(rec, slot as usize, env) {
+        return None;
     }
     // 5.
     let over = u16_at(rec, 0x136);
@@ -223,6 +224,24 @@ pub fn blade_mask(bm: &[u8]) -> Vec<bool> {
 mod tests {
     use super::*;
     use crate::render::{HEIGHT, PITCH};
+
+    /// A merc shows while +0x9C is above 0; an enemy also needs the sight byte of the viewer, when there is one.
+    #[test]
+    fn in_sight_of_the_viewer() {
+        let mut seen = vec![0u8; 8 * 512];
+        seen[3 * 512 + 41] = 1;
+        let bank = SoldierBank { bank: vec![], offsets: vec![] };
+        let mut env = SoldierEnv { bank: &bank, remap: &[], seen: &seen, show_all: false, viewer: 3, selected: 0xFF, shade: 2 };
+        let mut rec = [0u8; REC];
+        assert!(!in_sight(&rec, 0, &env) && !in_sight(&rec, 41, &env));
+        rec[0x9C] = 1;
+        assert_eq!([0, 41, 42].map(|s| in_sight(&rec, s, &env)), [true, true, false]);
+        env.viewer = 0xFF;
+        assert!(in_sight(&rec, 42, &env));
+        rec[0x9C] = 0;
+        env.show_all = true;
+        assert!(in_sight(&rec, 42, &env));
+    }
 
     #[test]
     fn blade_mask_takes_the_blade_and_keeps_lone_pixels() {

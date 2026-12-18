@@ -578,8 +578,8 @@ impl X {
 /// Op 336 explode_art for `Ai::dispatch`.
 pub(super) fn explode_dat(w: *mut Ja1World, h: *const Ja1Host, tile: i32, big: i32) {
     // SPEC GAP: a null world or host does nothing.
-    if let Some(a) = Ai::new(w, h, 0) {
-        X { w, a }.explode_dat(tile, big);
+    if let Some(a) = Ai::new(w, h, 0).filter(|_| !super::barrels::keeps_tile(w, tile)) {
+        super::gates::after_blast(w, || X { w, a }.explode_dat(tile, big)); // Insert #16204: a hit gate falls
     }
 }
 

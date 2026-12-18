@@ -255,8 +255,7 @@ pub fn after_write(path: &Path, save: &[u8]) {
     if !side_on() {
         return;
     }
-    let chunks: Vec<(u8, Vec<u8>)> = CHUNKS.iter().map(|c| (c.0, (c.1)())).collect();
-    crate::savewrite::write_side(&side_path(path), &tagged_bytes(save, &chunks));
+    crate::savewrite::write_side(&side_path(path), &tagged_bytes(save, &chunks()));
 }
 
 /// After the save bytes `save` from `path` went into the world: with `merc_perks` on, OR its side file's FOUND bits
@@ -267,17 +266,34 @@ pub fn after_load(path: &Path, save: &[u8]) {
     if !side_on() {
         return;
     }
-    let chunks = std::fs::read(side_path(path)).ok().and_then(|b| side_chunks(save, &b)).unwrap_or_default();
-    let of = |t: u8, size: usize| chunks.iter().find(|c| c.0 == t && c.1.len() == size).map_or(&[][..], |c| &c.1[..]);
+    let chunks = std::fs::read(crate::iso::any_case(&side_path(path))).ok().and_then(|b| side_chunks(save, &b)).unwrap_or_default();
     if !ja1logic::perks::merc_perks_on() {
         // perk_display discover with New traits off: only the FOUND bits (Insert #15947 part 2)
-        ja1logic::perks::found_merge(of(1, COUNT));
+        ja1logic::perks::found_merge(chunks.iter().find(|c| c.0 == 1 && c.1.len() == COUNT).map_or(&[][..], |c| &c.1[..]));
         return;
     }
+    put(&chunks);
+}
+
+/// The mod states of this run, as a side file holds them (sidesave::State).
+pub fn chunks() -> Vec<(u8, Vec<u8>)> {
+    CHUNKS.iter().map(|c| (c.0, (c.1)())).collect()
+}
+
+/// The states of `chunks` go into this run; a state that is not there gets its default. FOUND is an OR: a trait that the
+/// player saw stays seen.
+fn put(chunks: &[(u8, Vec<u8>)]) {
     for c in CHUNKS.iter() {
-        (c.2)(of(c.0, c.3));
+        (c.2)(chunks.iter().find(|x| x.0 == c.0 && x.1.len() == c.3).map_or(&[][..], |x| &x.1[..]));
     }
     ja1logic::perks::mentor_clear(); // Insert #15515 part 3: Mentor half points are not saved
+}
+
+/// The same for a copy in memory (sidesave::State): with `merc_perks` off the states stay, as in after_load.
+pub fn put_back(chunks: &[(u8, Vec<u8>)]) {
+    if ja1logic::perks::merc_perks_on() {
+        put(chunks);
+    }
 }
 
 #[cfg(test)]
@@ -392,8 +408,11 @@ mod tests {
     /// file, no side file and an old save give the defaults; mod off writes and reads no side file.
     #[test]
     fn quick_restore_side_state() {
+        crate::sidesave::run_alone("perksave::tests::quick_restore_side_state", side_state_case);
+    }
+
+    fn side_state_case() {
         use ja1logic::perks as pk;
-        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = std::env::temp_dir().join(format!("ja1-perksave-quick-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

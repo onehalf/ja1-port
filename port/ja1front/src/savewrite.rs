@@ -38,8 +38,10 @@ fn tmp_path(path: &Path) -> PathBuf {
 }
 
 /// Writes `bytes` to `NAME.tmp` in the folder of `path`, flushes it to the disk, then renames it over `path`. An
-/// error leaves the old file as it was and deletes the `.tmp`.
+/// error leaves the old file as it was and deletes the `.tmp`. An old file with the same name in another case is the
+/// file that is written over (Insert #16326 part 8: never two sets of one save); a new file gets the name of `path`.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let path = &*crate::iso::any_case(path);
     let tmp = tmp_path(path);
     let r = (|| {
         let mut f = std::fs::File::create(&tmp)?;
@@ -54,14 +56,60 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     r
 }
 
+/// Writes all of `files` (path, bytes) or none: first each new file and a copy of each old one go beside their places, so
+/// a full disk stops here; then the new files are renamed over the old ones. An error puts the old files back.
+/// `fail_at` (tests): the rename of this file fails.
+pub fn write_all(files: &[(PathBuf, Vec<u8>)], fail_at: Option<usize>) -> std::io::Result<()> {
+    let with = |p: &Path, ext: &str| {
+        let mut n = p.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        n.push(ext);
+        p.with_file_name(n)
+    };
+    let mut done = 0;
+    let r = (|| {
+        for (p, b) in files {
+            let mut f = std::fs::File::create(with(p, ".tmp"))?;
+            f.write_all(b)?;
+            f.sync_all()?;
+            if p.exists() {
+                std::fs::copy(p, with(p, ".old"))?;
+            }
+        }
+        for (k, (p, _)) in files.iter().enumerate() {
+            if fail_at == Some(k) {
+                return Err(std::io::Error::other("test"));
+            }
+            std::fs::rename(with(p, ".tmp"), p)?;
+            done = k + 1;
+        }
+        Ok(())
+    })();
+    if r.is_err() {
+        for (p, _) in &files[..done] {
+            let old = with(p, ".old");
+            let back = if old.exists() { std::fs::rename(&old, p) } else { std::fs::remove_file(p) };
+            if let Err(e) = back {
+                // the copy of the old file stays beside it
+                crate::elog!("save: {}: {}", old.display(), e);
+                return r;
+            }
+        }
+    }
+    for (p, _) in files {
+        let _ = std::fs::remove_file(with(p, ".tmp"));
+        let _ = std::fs::remove_file(with(p, ".old"));
+    }
+    r
+}
+
 /// A save file and then its side files (dg_mercs `.DGM`, merc_perks `.STS`/`.FND`). An error: `report`, and no side
 /// file is written or deleted. Returns whether the save is on the disk.
-pub fn write_save(path: &Path, save: &[u8], profiles: &[u8]) -> bool {
+pub fn write_save(path: &Path, save: &[u8], profiles: &[u8], stash: &[[u8; 3]]) -> bool {
     if let Err(e) = write_atomic(path, save) {
         report(path, &e);
         return false;
     }
-    crate::sidesave::after_write(path, save, profiles);
+    crate::sidesave::after_write(path, save, profiles, stash);
     true
 }
 
@@ -120,7 +168,7 @@ mod tests {
         let seen = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
         let s2 = seen.clone();
         set_fail_hook(Some(Box::new(move |t| s2.lock().unwrap().push(t.to_string()))));
-        let ok = write_save(&p, &[0u8; 64], &[]);
+        let ok = write_save(&p, &[0u8; 64], &[], &[]);
         set_fail_hook(None);
         assert!(!ok);
         // Count only this save's line: the hook is global, and other tests run at the same time.

@@ -19,6 +19,8 @@ When loading, the game also sets each tile's occupant to "none", its ground item
   A port can translate each entry once at load time into a run list (row, column, bytes) by interpreting these three
   instructions (or by executing it in an emulator, which is how the reference renderer checks itself).
   Pixels never written are transparent; there is no transparent colour.
+  New art of ours (no retail sprite) may start with `sub edi, ebx` (29 DF, a row up), only before the first pixel: a
+  sprite taller than its tile. The original runs it as it is (DrawCompiledSprite 0x52DC8 restores EDI).
 - Entries 1293..1326 are **raw 16 × 14 bitmaps** (224 bytes, row-major): shadow masks.
 - Groups: 0..156 ground (t0), 157 + t1 objects, 413 + v overlays and roofs (v = t2 or t3), 1293 + k shadows.
   The bank also holds ~450 4 × 3 pixel tiles and UI icons (not used by the map drawing below).
@@ -130,6 +132,100 @@ update pass"): in pass 1, after the path marks of byte 7, a window tile with 1 �
 if its count (s8) is above 0, sprite 413 + frames[count] (the animation's frame table, indexed by the count) at the
 tile corner; else nothing is drawn and the tile's t3 becomes 0. *Evidence (2026-10-25): DrawGroundPass 0x16BAF..0x16BF4
 (tile animations 0x229E24, 11 bytes each: s8 count, +7 frame table).*
+
+**Picture records** (port only, new map content; Insert #16151; tools/newpics.py, ja1front newpics.rs). A game folder
+can hold DAT\NEWPICS.DAT: "JAPC", u16 pictures, u16 records; per picture u16 + u16 code lengths, then the tile sprite and
+the mini sprite (compiled, the forms of TILES*n*.DAT and `sub edi, ebx` = 29 DF); per record u8 sector (1..60), u16 map
+index, u8 base t1, u16 picture. Where pass 3 draws a t1 of class 9 and the tile has a record with that t1 as its base,
+the picture is drawn at the tile corner (x, y) in place of sprite 157 + t1, without the (−2, −1) shift. A ground item on
+the tile stays at its place. The overview draws the mini in place of mini 826 + t1. When the tile holds another t1 (a blast
+changed it) the record does nothing. Game rules, saves and the original game see only the base t1. No file = no change; a
+damaged file is an error at load.
+
+**Props** (Insert #16204 part 1) are version 2 of the same file, magic "JAP2"; version 1 files still load. A prop is a
+*loop* (its frames run round and round) or a *gate* (a post and 1 or more lane tiles in one direction; frame 0 = closed,
+last frame = open). u16 sprites, u16 props, u16 records. Per sprite u16 length + code. Per prop u8 kind (0 loop, 1 gate),
+u8 direction (0 N, 1 E, 2 S, 3 W), u8 lane tiles, u8 frames; per frame u16 milliseconds, u8 slices; per slice u16 sprite,
+i16 x, i16 y (pixels from the anchor's tile corner), i8 column, i8 row (the **sort tile** from the anchor); then u16 mini
+sprites (loop 1; gate: closed post, each closed lane tile, open post). Per record u8 sector, u16 anchor tile, u8 base t1,
+u8 open t1 (loop 0), u16 prop, u16 phase in milliseconds (gate 0). The base t1 is the object of the anchor, and of each
+lane tile of a closed gate. The load refuses: a pixel more than 64 from its sort tile's corner, a frame of 0 ms, a gate of
+one frame, a sort tile or lane tile off the map, two props on one tile, a phase of a whole round or more. A version 1
+picture = a loop of one frame with one slice at (0, 0).
+Kind 2 = a *turn* (Insert #16222 part 3): one half of a cow. Its direction byte says where the other half is, its third byte
+counts the frames of the first loop (the cow stands, the tile holds the base t1); the other frames are the second loop (it
+lies, the tile holds the open t1). 2 minis, one per state. The phase counts in both loops. The load refuses a turn without a
+frame for a state, and a half without the other half (same sector, t1 pair and phase, opposite direction).
+Kind 3 = a *red drum* (Insert #16389): direction 0, third byte 0, one frame of 1 ms with one slice at (0, 0) on the anchor, 1
+mini. Its records have open t1 0, phase 0 and the drum object as base t1: 0xEF (tileset 0) or 0xE7 (tileset 1). The load refuses
+anything else. It is drawn as a loop of one frame. Its own kind is for the rules: the port makes it explode.
+
+Draw rule (part 2, render.rs, overview.rs). A prop shows while its anchor holds the base t1 (a loop, a closed gate) or the
+open t1 (an open gate), class 9 in both cases. The bank sprite is left out on the anchor, and on each lane tile of a closed
+gate that holds the base t1. Pass 3 draws the slices in the row order of their sort tiles. A slice on the anchor takes the
+place of the anchor's object, so an item on the tile lies over it. Each other slice comes after the soldier, the object
+and the item of its sort tile. Slices of tiles outside the range of pass 3 are drawn too, in the same order, and no
+pixel leaves the buffer at a side. A roof over the sort tile hides the slice, as it hides a tall object. Pass 4 (high
+overlays and roofs) still paints over all slices. The overview draws the minis. 
+
+Draw clock (part 3, newpics.rs `PropClock`). It counts 10 ms in each step of the tile animation timers, so it stands still
+when they do (a round lock). It starts at 0 at each sector entry and quick restore. It is in no save and uses no random
+number. A loop shows the frame at clock + phase. A gate swings when its post changed since the last draw: opening shows the
+frames after the first one, each for its time, then the last frame; closing shows the same frames back. The times of the
+first and the last frame are not used. A swing that turns back goes on from the place of the arm. A gate that is drawn for
+the first time after an entry, a load or a restore stands at its end. mapgen maps (`newpics.map_file`, Insert #16222 part 1):
+cows and saucers are loops from `tools/newtiles/frames.json` (a list of [milliseconds, PNG] per tile). A cow that stands
+also grazes (round 16620 ms) and flicks its tail, a lying cow flicks its tail (11680 ms). Both halves have one phase and no
+two cows of one pose have the same. Saucer tiles all have phase 0: their lights and the smoke have a round of 3600 ms, the
+dome of the landed one (tile N) 7200 ms. No prop art uses the colours 0xA5..0xB2, because the game rotates them. The gate is
+drawn for the directions E and S only.
+
+Gate rules (part 4, ja1logic gates.rs; port only, 1.13b has no such gate). The front-end gives the gates of the file to the
+rules when it reads the game folder. A gate is known by its record (sector and tiles), so a sandbag that is no gate keeps
+every 1.13b rule. Closed: the post and each lane tile hold the base t1. Open: the post holds the open t1 and the lane tiles
+hold 0. The state is only in the tiles: the saves keep it, and each written tile gets the move code that a sector start
+would give it.
+1. Click: a merc (slot 0..7) who uses an empty hand on the post (op 74, the 5 AP of 1.13b) opens or closes the gate at once,
+   with the door sound (op 60, 0x18). No random number. A close does nothing while a lane tile holds an object or a soldier
+   with health above 0. A dead soldier keeps byte 5 of his tile until his fall ends (animation step 0x1F2, op 82), so his
+   health is tested. Items on the ground stay. A lane tile of a closed gate (it holds the base t1) works as the post does;
+   an open gate closes by its post only.
+   Pointer: in walk mode (cursor mode 1) the X 0xB5 is drawn as the hand 0x94 on each tile where such a click moves the gate,
+   and no soldier stands there. Only the picture changes: the cursor value stays 0xB5, so the click steps are as in 1.13b.
+2. Bullet (hit test, between step 4 and step 5): on a tile of a closed gate it stops when 2500 ≤ height < 5000 and it is at
+   most 2 pixels from the line of the arm and it has flown 30 pixels or more. Else it goes on. No step after 4 runs. The
+   line is the pixel row (gate to the east or west) or pixel column (north or south) of the tile centre, as wide as the
+   tile. Line of fire uses the same test, so the hit estimate and the enemies see the arm.
+3. Blast (after op 336): when a tile of a closed gate changed, or the post of an open one, the gate is destroyed: the post
+   gets t1 6, each other tile that still holds the base t1 gets 0.
+
+Red drum rules (Insert #16389 part 2, ja1logic barrels.rs; port only, 1.13b has no red drum). A red drum is a tile with a red
+drum record (kind 3) whose t1 is still the drum object of the record. Moves, sight and cover are those of the brown drum.
+1. Bullet (hit test, between step 4 and step 5): it stops when height < 3000 and it is at most 5 px from the tile centre in
+   x and y. A thrown item in flight keeps the 2 px test of 1.13b.
+2. A bullet, pellet or burst round that stops there (Projectile impact step 4) makes the drum wait. It goes off in the first
+   frame in which no soldier has a bullet in flight and no burst round waits in a gun.
+3. An explosion of kind 2 or 3 makes each red drum wait whose tile it visits (Blast tile). The object block of a drum is 0
+   (objects 0x83 and up, except 0xE2 and 0xE3), so a ray does not stop at a drum; a wall stops it. Kinds 4..9 do nothing.
+4. The waiting drums go off one by one, 250 ms apart, for one blast the nearest to its centre first: Explode kind 2 with the
+   soldier who started it. The tile changes to 6 at that moment. No blast changes the tile of a drum that still waits.
+5. While a drum waits: Fire now does not end the attack, no soldier hands over the turn, the enemies do not think, End turn
+   does nothing, and a Next turn comes after the last drum.
+6. The queue is in no save. A sector start or a load forgets it, and the drum stays whole.
+Prefab fuelyard (map gen_free0_fuel) has 3: a pair that chains, and one alone. Game test: `validate/mapgen_port.py --check --reds`.
+
+Gate on a map (part 5, tools). A picture key "gate E3" (newpics.py) = the arm to the east over 3 lane tiles (1..3). The tool
+draws the post and the arm in 7 steps of 15 degrees, 80 ms each. The sort tile of an arm pixel is the tile of the ground
+point under it. mapgen and prefab make and check a map with the arm up; the written folder holds it closed. Closed =
+sandbag piece S (8F on tileset 0, 93 on 1), open post = piece VN (A5, 9F). The lane needs ground of class 1..7, and no roof
+or high overlay (t2 > 0x3F) lies where the arm swings. Prefab armgate (row, column) = a fenced yard with the gate as the only
+way in; maps gen_free0_gate (row) and gen_free1_gate (column, tileset 1); the game test of both is `validate/mapgen_port.py --check --gate`.
+
+Cow rule (Insert #16222 part 3, ja1logic gates.rs `Cow`; port only). A merc who uses an empty hand on either tile of a cow
+(op 74, 5 AP) turns both tiles at once: standing = sandbag piece S (93), lying = piece VN (9F) on tileset 1. No sound, no
+random number. Both tiles must hold the same of the two objects: half a cow does not turn, and it stays after a blast. Both
+objects have class 9, so moves, cover, shots and blasts do not change. The pointer is the hand as on a gate. A map may start a
+cow in either state; saves keep it, because the state is only in the tiles. Game test: `validate/mapgen_port.py --check --cows`.
 
 Not covered yet (drawn by the game but not specified): soldier names and floating numbers (text),
 tile flag marks, projectiles, cursors and banners.

@@ -20,6 +20,21 @@ use std::sync::Mutex;
 /// The port commit, from .git at build time (build.rs); "unknown" outside a git tree.
 pub const COMMIT: &str = env!("JA1_COMMIT");
 
+/// Insert #16426 part 3: `ev session <unix seconds> port <commit> mods <hex> extras <hex> portfix <hex>`, the first
+/// line each time the game opens events.log. mods = `fanfix::mask()` (bit n-1 = fix Fnn), extras =
+/// `fanfix::extra_mask()` (bit n-1 = Xnn, keys `fanfix::EXTRA_KEYS`), portfix = `fanfix::port_mask()` (the port
+/// fixes of `fixes = all`). It goes to the file only: the clock would break the stderr compare of record_diff.
+/// The switches are set once at the program start (main.rs), so no `ev mods` line exists.
+pub fn session_line() -> String {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    session_text(t)
+}
+
+fn session_text(t: u64) -> String {
+    use ja1logic::fanfix;
+    format!("ev session {t} port {COMMIT} mods {:x} extras {:x} portfix {:x}", fanfix::mask(), fanfix::extra_mask(), fanfix::port_mask())
+}
+
 struct Rec {
     dir: PathBuf,
     events: Option<std::fs::File>,
@@ -39,7 +54,12 @@ fn with<R>(f: impl FnOnce(&mut Rec) -> R) -> Option<R> {
             }
             let p = dir.join("events.log");
             let events = match std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-                Ok(f) => Some(f),
+                Ok(mut f) => {
+                    if let Err(e) = writeln!(f, "{}", session_line()) {
+                        crate::elog!("record: {}: {}", p.display(), e);
+                    }
+                    Some(f)
+                }
                 Err(e) => {
                     crate::elog!("record: {}: {}", p.display(), e);
                     None
@@ -92,7 +112,15 @@ impl GameLog {
         if self.file.is_none() {
             let p = self.dir.join("events.log");
             match std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-                Ok(f) => self.file = Some(f),
+                Ok(mut f) => {
+                    // Insert #16426 part 3: the first line each time the game opens the file (file only, not stderr).
+                    if let Err(e) = writeln!(f, "{}", session_line()) {
+                        crate::elog!("record: {}: {}", p.display(), e);
+                        self.failed = true;
+                        return;
+                    }
+                    self.file = Some(f)
+                }
                 Err(e) => {
                     crate::elog!("record: {}: {}", p.display(), e);
                     self.failed = true;
@@ -253,6 +281,23 @@ mod tests {
 
     /// Insert #15332 part 2: the game folder's events.log only gets lines appended (an old file keeps its lines); a
     /// missing folder gives one error and no more tries.
+    /// Insert #16426 part 3: the session line names the clock, the commit and the three switch masks in hex.
+    #[test]
+    fn session_line_names_the_switches() {
+        let _lock = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        use ja1logic::fanfix;
+        let (f, x, p) = (fanfix::mask(), fanfix::extra_mask(), fanfix::port_mask());
+        fanfix::set(1 << 6 | 1 << 69);
+        fanfix::extra_set(1 << 19);
+        fanfix::port_set(0b101);
+        let t = session_text(1_800_000_000);
+        fanfix::set(f);
+        fanfix::extra_set(x);
+        fanfix::port_set(p);
+        assert_eq!(t, format!("ev session 1800000000 port {COMMIT} mods 200000000000000040 extras 80000 portfix 5"));
+        assert!(session_line().split(' ').nth(2).unwrap().parse::<u64>().unwrap() > 1_700_000_000);
+    }
+
     #[test]
     fn game_log_appends_and_keeps_old_lines() {
         let d = std::env::temp_dir().join(format!("ja1reclog_{}", std::process::id()));
@@ -264,7 +309,13 @@ mod tests {
         drop(l);
         let mut l = GameLog { dir: d.clone(), file: None, failed: false };
         l.write("ev load day day 2");
-        assert_eq!(std::fs::read_to_string(d.join("events.log")).unwrap(), "ev day 1\nev load quick day 1\nev day 2\nev load day day 2\n");
+        let text = std::fs::read_to_string(d.join("events.log")).unwrap();
+        // Insert #16426 part 3: each open writes one `ev session` line first (left out of the compare).
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.iter().filter(|x| x.starts_with("ev session ")).count(), 2, "{text}");
+        assert!(lines[1].starts_with("ev session ") && lines[4].starts_with("ev session "), "{text}");
+        let kept: Vec<&str> = lines.into_iter().filter(|x| !x.starts_with("ev session ")).collect();
+        assert_eq!(kept, ["ev day 1", "ev load quick day 1", "ev day 2", "ev load day day 2"]);
         let mut bad = GameLog { dir: d.join("no_such_folder"), file: None, failed: false };
         bad.write("ev day 3");
         assert!(bad.failed && bad.file.is_none());

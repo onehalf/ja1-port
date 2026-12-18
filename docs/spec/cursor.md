@@ -14,7 +14,7 @@ window starts at (32, 28).
 | name | meaning |
 |---|---|
 | over_map | 1 while the mouse is over the map (the hover step sets it); 0 = no tile cursor |
-| tactical_on | 1 while the tactical screen is up; 0 = nothing of this page is drawn |
+| tactical_on | 1 while the tactical screen is up; 0 = nothing of this page is drawn. The same byte as the world field `screen_drawn` (0x92DCC): End turn sets it to 0, so the opponents' turn has no cursor |
 | overlay_up | 1 while a full-screen overlay hides the map; 1 = nothing of this page is drawn |
 | value | the cursor value (byte), see "Values" |
 | mode | the cursor mode (byte): 0 none, 1 walk, 2 weapon, 3 hand |

@@ -210,6 +210,7 @@ impl Ai {
         self.wr8(0x1B0, 0);
         let sel = unsafe { (*self.w).selected };
         crate::trace::grant(slot as u8, sel);
+        self.no_burst_in_interrupt(); // mod burst
         if sel >= 8 {
             self.itq_push(sel);
         } else {

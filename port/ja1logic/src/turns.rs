@@ -217,6 +217,7 @@ impl T {
             put(self.w().bled, BLED_LEN, i, 0);
         }
         self.w().interrupt_turn = 1;
+        crate::guns::burst_done_clear(); // mod burst: each enemy has one burst again
         // 2.
         for k in 0x28..0x30 {
             if self.g8(k, 0x182) != 0 && self.g8(k, 0x183) != 0 {
@@ -1425,6 +1426,9 @@ pub(super) fn first_merc(w: *mut Ja1World, h: *const Ja1Host) -> i32 {
 }
 /// Op 114 next_turn for `Ai::dispatch`.
 pub(super) fn next_turn(w: *mut Ja1World, h: *const Ja1Host, mode: i32) {
+    if super::barrels::hold_turn(mode) {
+        return; // Insert #16389: it comes after the last red drum
+    }
     if let Some(t) = T::new(w, h) {
         t.next_turn(mode as u8);
     }
@@ -1450,6 +1454,9 @@ pub(super) fn enemies_turn(w: *mut Ja1World, h: *const Ja1Host) {
 
 #[no_mangle]
 pub extern "C" fn ja1_end_turn(w: *mut Ja1World, h: *const Ja1Host) {
+    if super::barrels::waiting() {
+        return; // Insert #16389: the attack goes on
+    }
     with(w, h, (), |t| t.end_turn())
 }
 #[no_mangle]

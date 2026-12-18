@@ -284,6 +284,7 @@ pub fn render_world_cursor(iso_path: &str, exe_path: &str, w: &mut World, tilese
     let (items, filter) = (w.ground_items.clone(), w.overview_filter & 1 != 0);
     let soldier_copy = if overview { w.soldiers.clone() } else { Vec::new() };
     let sector = view_sector(w.cur_sector);
+    w.props.see(&e.pics, sector, |k| tiles.get(k * 8 + 1).copied().unwrap_or(0));
     let shadows = crate::ctlpanel::get(w, 4) != 0;
     let dmg_text = w.dmg_text.clone();
     let (lit, named) = LABEL_SLOTS.with(|l| l.get());
@@ -322,7 +323,7 @@ pub fn render_world_cursor(iso_path: &str, exe_path: &str, w: &mut World, tilese
                 .collect(),
             None => Vec::new(),
         },
-        fx: Some(crate::render::SceneFx { sheets: &sheets, entries: &fx_entries, tile_frames: w.tile_frames }),
+        fx: Some(crate::render::SceneFx { sheets: &sheets, entries: &fx_entries, tile_frames: w.tile_frames, props: &w.props }),
         // Time compression darkens the view after the "sees enemies" line, before the other view texts.
         dark: if time_compress { Some((line as usize, &t.table28)) } else { None },
         portraits: match &pd {
@@ -345,7 +346,7 @@ pub fn render_world_cursor(iso_path: &str, exe_path: &str, w: &mut World, tilese
     // follow_all, cursor.md "Debug keys (level 4)").
     let img = match (&pd, overview) {
         (Some(pd), true) => {
-            let ov = crate::overview::OverviewIn { tiles: &tiles, items: &items, soldiers: &soldier_copy, fx: &fx_entries,
+            let ov = crate::overview::OverviewIn { sector, tiles: &tiles, items: &items, soldiers: &soldier_copy, fx: &fx_entries,
                 sees_slot: sees, filter, roofs: crate::debugkeys::roofs() != 0, show_all: w.update.follow_all != 0 };
             scene.overview_window(&pd.sheet, &ov, &pd.fonts[0], ov_cursor.as_ref())
         }

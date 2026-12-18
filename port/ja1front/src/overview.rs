@@ -13,6 +13,8 @@ pub const OV_H: i32 = 168;
 
 /// The world values the picture reads.
 pub struct OverviewIn<'a> {
+    /// The 1-based sector of `tiles` (picture records, newpics.rs); 0 = none.
+    pub sector: usize,
     /// 3136 tiles of 8 bytes.
     pub tiles: &'a [u8],
     /// 200 ground item records of 12 bytes.
@@ -118,10 +120,11 @@ impl Bb<'_> {
         if off >= 0 && (off as usize) < self.0.len() { self.0[off as usize] } else { 0 }
     }
     fn sprite(&mut self, ts: &Tileset, n: usize, x: i32, y: i32) {
-        let px: &[Px] = match ts.sprites.get(n) {
-            Some(p) => p,
-            None => return,
-        };
+        if let Some(px) = ts.sprites.get(n) {
+            self.pixels(px, x, y);
+        }
+    }
+    fn pixels(&mut self, px: &[Px], x: i32, y: i32) {
         for p in px {
             self.put(x + p.col, y + p.row, p.val);
         }
@@ -157,6 +160,8 @@ fn s16(b: &[u8], o: usize) -> i16 {
 /// Draws the overview picture into the back buffer `bb` (pitch 384); `sheet` = the 320-wide panel sheet.
 pub fn draw(bb: &mut [u8], ts: &Tileset, exe: &ExeTables, common: &Common, sheet: &[u8], fxs: &FxSheets, w: &OverviewIn) {
     let mut b = Bb(bb);
+    let props = exe.pics.show(w.sector, |k| Some(w.tiles[k * 8 + 1])
+        .filter(|&t1| common.t1class[t1 as usize] == crate::newpics::CLASS).unwrap_or(0), &Default::default()); // the minis only
     // 1. Tiles, and the marks of the tile two rows up.
     for i in 0..3248usize {
         let (x, y) = (32 + 4 * (i % 56) as i32, 28 + 3 * (i / 56) as i32);
@@ -171,7 +176,11 @@ pub fn draw(bb: &mut [u8], ts: &Tileset, exe: &ExeTables, common: &Common, sheet
                     b.sprite(ts, MINI_GROUND + t0 as usize, x, y);
                 }
                 if o != 0 {
-                    b.sprite(ts, MINI_OBJECT + o as usize, x, y);
+                    // A prop's mini in place of the bank's (tactical_map.md "Props").
+                    match props.minis.get(&i) {
+                        Some(mini) => b.pixels(mini, x, y),
+                        None => b.sprite(ts, MINI_OBJECT + o as usize, x, y),
+                    }
                     if common.t1class[o as usize] == 6 {
                         // SPEC GAP: t1 below 0x27 with class 6 has no composite entry; none is drawn.
                         if let Some(&[al, ab, le]) = (o as usize).checked_sub(0x27).and_then(|k| exe.composite.get(k)) {

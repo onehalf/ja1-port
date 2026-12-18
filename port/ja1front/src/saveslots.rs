@@ -490,7 +490,10 @@ pub fn finish(w: &mut crate::world::World, sl: &SlotList, out: Outcome, dir: Opt
     if sl.mode == SAVE {
         // Insert #14698 part A: an error keeps the old file and its side files and says so.
         let s = w.save_bytes();
-        let ok = crate::savewrite::write_save(&path, &s, &w.profiles);
+        let ok = crate::savewrite::write_save(&path, &s, &w.profiles, &w.stash_records);
+        if ok {
+            crate::events::saved("day", w.day);
+        }
         return format!("slots {} {}", if ok { "saved" } else { "failed" }, n);
     }
     match crate::world::World::load(iso, exe, &path.to_string_lossy()) {
@@ -545,6 +548,88 @@ mod tests {
         assert_eq!(&w.base[2..28], &saved.base[2..28]);
         assert_ne!(&saved.base[2..11], b"KEPT NAME");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Insert #16326 part 8: a set with names in lower case (a copy from DOS or Windows) loads with its side files, and
+    /// a save over it, a quick save and the office delete leave one set.
+    #[test]
+    fn a_set_in_lower_case_is_one_set() {
+        crate::sidesave::run_alone("saveslots::tests::a_set_in_lower_case_is_one_set", lower_case_case);
+    }
+
+    fn lower_case_case() {
+        use ja1logic::{guns, perks as pk};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        std::env::set_var("JA1_UI_REVAMP", "1");
+        std::env::set_var("JA1_DG_MERCS", "1");
+        pk::merc_perks_set(true);
+        ja1logic::fanfix::extra_set(1 << (guns::GUN_ROLES - 1) | 1 << (guns::BURST - 1) | 1 << (guns::MORE_GUNS - 1));
+        const DG: usize = 70 * 0x5A + 9;
+        let mut w = crate::world::World::new_game(iso, exe, 0, 0).unwrap();
+        // state k: one value for each of the 4 side files
+        let set = |w: &mut crate::world::World, k: u8| {
+            w.profiles[DG] = k;
+            pk::murder_set(&[k, pk::IVAN]);
+            crate::daylog::clear();
+            (0..k).for_each(|i| crate::daylog::log(i as i32 + 1, 600, "LINE"));
+            guns::campaign_set(1000 + k as u32);
+            guns::left_set(vec![(k, [0x7A; 10])]);
+        };
+        let state = |w: &crate::world::World| (w.profiles[DG], pk::murder_bytes()[0], crate::daylog::get().lines.len(), guns::campaign(), guns::left());
+        let want = |k: u8| (k, k, k as usize, 1000 + k as u32, vec![(k, [0x7A; 10])]);
+        let d = std::env::temp_dir().join(format!("ja1-slots-lower-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let names = || {
+            let mut v: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.path().is_file())
+                .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        };
+        let lower = || names().iter().for_each(|n| std::fs::rename(d.join(n), d.join(n.to_ascii_lowercase())).unwrap());
+        let slots = |w: &mut crate::world::World, mode: i32| finish(w, &SlotList::new(mode, Headers::default(), [0; 26], 1), Outcome::Slot(0), Some(&d), iso, exe);
+
+        set(&mut w, 1);
+        assert_eq!(slots(&mut w, SAVE), "slots saved 0");
+        assert_eq!(names(), ["GAME0.DGM", "GAME0.DLG", "GAME0.FND", "GAME0.GUN", "GAME0.SAV"]);
+        lower();
+        let set0 = ["game0.dgm", "game0.dlg", "game0.fnd", "game0.gun", "game0.sav"];
+        for k in [2u8, 3] {
+            set(&mut w, 9);
+            let line = slots(&mut w, RESTORE);
+            assert!(line.starts_with("slots restored 0"), "{line}");
+            assert_eq!(state(&w), want(k - 1), "the side files of the set in lower case");
+            set(&mut w, k);
+            assert_eq!(slots(&mut w, SAVE), "slots saved 0");
+            assert_eq!(names(), set0, "a save over it: one set");
+        }
+
+        // the day files: a quick save over a set in lower case, then the office save deletes the 3 old sets
+        set0.iter().for_each(|n| std::fs::remove_file(d.join(n)).unwrap());
+        w.cur_sector = 0;
+        let mut p = crate::play::Play::new(1);
+        p.files = Some((iso.into(), exe.into()));
+        p.day.save_dir = Some(d.clone());
+        p.day.write_save("OFFICE.SAV", &w, true);
+        p.day.write_save("DAY.SAV", &w, false);
+        p.quick_save(&mut w).unwrap();
+        lower();
+        let set3 = names();
+        assert_eq!(set3.len(), 16, "{set3:?}");
+        set(&mut w, 4);
+        p.quick_save(&mut w).unwrap();
+        assert_eq!(names(), set3, "a quick save over it: one set");
+        set(&mut w, 9);
+        p.quick_restore(&mut w).unwrap();
+        assert_eq!(state(&w), want(4), "quick restore");
+        p.day.write_save("OFFICE.SAV", &w, true);
+        assert_eq!(names(), ["OFFICE.DGM", "OFFICE.DLG", "OFFICE.FND", "OFFICE.GUN", "OFFICE.SAV"], "the office deletes the old sets");
+        std::fs::remove_dir_all(&d).ok();
     }
 
     /// strategic.md "The name input" (SaveSlotList? raw key 0x4D, Right): p = p + 1 when p < 24 and p + 1 < the

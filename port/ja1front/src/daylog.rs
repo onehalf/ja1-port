@@ -433,11 +433,20 @@ pub fn after_load(path: &Path, save: &[u8], soldiers: &[u8]) {
     *TEAM.lock().unwrap_or_else(|e| e.into_inner()) = Some(team_of(soldiers));
 }
 
+/// Insert #16326 part 5: the log `l` of a copy of the world (sidesave::State) is the log again, with its squad `soldiers`.
+pub fn put_back(l: &Log, soldiers: &[u8]) {
+    if crate::uirevamp::on() {
+        with(|g| *g = l.clone());
+        watch_reset();
+    }
+    *TEAM.lock().unwrap_or_else(|e| e.into_inner()) = Some(team_of(soldiers));
+}
+
 fn after_load_rule(path: &Path, save: &[u8], on: bool) {
     if !on {
         return;
     }
-    let l = std::fs::read(side_path(path)).ok().and_then(|b| Log::parse(save, &b)).unwrap_or_default();
+    let l = std::fs::read(crate::iso::any_case(&side_path(path))).ok().and_then(|b| Log::parse(save, &b)).unwrap_or_default();
     with(|g| *g = l);
     watch_reset();
 }
@@ -607,6 +616,10 @@ mod tests {
 
     #[test]
     fn missing_side_file_loads_an_empty_log() {
+        crate::sidesave::run_alone("daylog::tests::missing_side_file_loads_an_empty_log", empty_log_case);
+    }
+
+    fn empty_log_case() {
         let dir = std::env::temp_dir().join(format!("ja1_daylog_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("DAY.SAV");

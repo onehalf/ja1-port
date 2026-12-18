@@ -20,6 +20,10 @@ Files it writes (ids 0..66 keep their bytes; the port reads the game folder firs
   DAT/MAIN.DAT      + members "67".."76" (DG big faces "60".."69"); FACES.PCX 203 rows with DG cells 60..69 at 67..76
   DAT/MF2.DAT       + MORF67..76.PCC (DG MORF60..69.PCC, the death morphs)
   DAT/DGEYES.DAT    10 eye rows of faces 67..76 (panel.rs PanelData::eye_row), derived by EYE RULE below
+  DAT/DGGUNS.DAT    the Uzi (Insert #16242 part 3, mod `burst`): UZI.PIC (42 x 16), UZI.SPR (ground sprite), UZI.8 (shot),
+                    SNAKE.PIC (the long revolver, 42 x 16), UZIMOD.PIC (the Modified Uzi, 42 x 16)
+  DAT/DGMICK.DAT    the gun dealer Micky (Insert #16340 part 4, mod `micky`): MICK.PCC, MICKBOX.PCC, 96 (face strip),
+                    MICKY.EDT (211 lines of 200 B), MIC<n>.8 (the voices of MICK_LINES), each byte as in Deadly Games
   DAT/DGGREED.DAT   10 greed bytes of 67..76 (g_greed 0x955ED holds 64; PayMercs? 0x44740 reads it per profile:
                     a merc whose carried cash is >= greed x salary runs off in the morning; past the table the
                     port reads 0 = he always runs): the greed of the template merc (nearest salary, see below)
@@ -201,9 +205,36 @@ def cased(base, rel):
     return p
 
 
+def bank_entry(b, n):
+    """Entry n of an offset bank (INV.DAT, SINV.DAT): count, offsets from the end of the table, data."""
+    count = struct.unpack_from("<I", b)[0]
+    off = list(struct.unpack_from(f"<{count}I", b, 4)) + [len(b) - 4 - 4 * count]
+    return b[4 + 4 * count:][off[n]:off[n + 1]]
+
+
 def names(path, at, size, n):
     img = le.LEImage(path)
     return [img.read(at + size * i, size).split(b"\0")[0].decode("latin-1").strip() for i in range(n)]
+
+
+def guns_file(dg_cd):
+    """DAT/DGGUNS.DAT from the files of the Deadly Games CD: the Uzi's picture, ground sprite and shot sound,
+    the picture of the long revolver (item 9; port/ja1front/src/gunart.rs makes the Python from it)."""
+    shot = {n.upper(): b for n, b in arc_read(cased(dg_cd, "FX/OVER"))[0]}["UZI.8"]
+    return arc_write(b"dgguns", [
+        ("UZI.PIC", bank_entry(rd(cased(dg_cd, "DAT/INV.DAT")), UZI_PIC)),
+        ("UZI.SPR", bank_entry(rd(cased(dg_cd, "DAT/SINV.DAT")), UZI_PIC)), ("UZI.8", shot),
+        ("SNAKE.PIC", bank_entry(rd(cased(dg_cd, "DAT/INV.DAT")), SNAKE_PIC)),
+        ("UZIMOD.PIC", bank_entry(rd(cased(dg_cd, "DAT/INV.DAT")), UZIMOD_PIC))], cap=5)
+
+
+def mick_file(dg_cd):
+    """DAT/DGMICK.DAT from the files of the Deadly Games CD: Micky's pictures, all his text, the voices of MICK_LINES."""
+    main = dict(arc_read(cased(dg_cd, "DAT/MAIN.DAT"))[0])
+    voice = {n.upper(): b for a in MICK_VOICES for n, b in arc_read(cased(dg_cd, a))[0]}
+    items = [(m, main[m]) for m, _, _ in MICK_PICS] + [("MICKY.EDT", rd(cased(dg_cd, "EDT/MICKY.EDT")))]
+    items += [(f"MIC{n}.8", voice[f"MIC{n}.8"]) for n in sorted(sum(MICK_LINES.values(), ()))]
+    return arc_write(b"dgmick", items, cap=len(items) + 2)   # one empty entry: the readers take members + 1 entries
 
 
 def eye_row(px, w, n):
@@ -445,6 +476,8 @@ class Conv:
         files["DAT/MF2.DAT"] = arc_write(name16.split(b"\0")[0], items, cap=struct.unpack_from("<I", rd(mf_p), 16)[0])
         self.eyes = [eye_row(self.sheet, 320, n) if n != EMPTY else (0,) for n in NEW]
         files["DAT/DGEYES.DAT"] = bytes(e[0] for e in self.eyes)
+        files["DAT/DGGUNS.DAT"] = guns_file(self.dg_cd)
+        files["DAT/DGMICK.DAT"] = mick_file(self.dg_cd)
         if out is None:                             # --install: the caller writes the files into the game folder
             self.files = files
             return files
@@ -481,7 +514,23 @@ class Conv:
 
 
 # ---- player install (Insert #13992): python3 dgconvert.py --install / --remove, no RE tool needed -------------------
-VERSION = 2                                 # port/ja1front/src/dgconvert.rs VERSION (FILES.TXT `version` row)
+VERSION = 5                                 # port/ja1front/src/dgconvert.rs VERSION (FILES.TXT `version` row)
+UZI, UZI_PIC = 11, 25                       # DG item id of the 9mm Uzi SMG, its picture in INV.DAT and SINV.DAT
+UZIMOD_PIC = 26                             # DG picture of the Uzi with a piece at the muzzle (our Modified Uzi)
+SNAKE_PIC = 23                              # DG picture of item 9, the long revolver (INV.DAT)
+MICK_PICS = (("MICK.PCC", 216, 120), ("MICKBOX.PCC", 140, 81), ("96", 148, 69))   # his panel, box and face strip
+MICK_VOICES = ("MIC/96A", "MIC/96B", "MIC/96C")   # whole lines (96M1, 96M2 = the numbers of his offers: not used)
+MICK_LINES = {                              # line numbers of MICKY.EDT by moment (dgconvert.rs MICK_LINES)
+    "first": (0, 1, 2, 3, 4),           # the first visit
+    "again": (8, 9, 19, 20, 25),        # a later visit, the player bought before
+    "looker": (5, 6, 21, 22),           # a later visit, the player did not buy
+    "sell": (105, 106, 107, 108),       # the SELL side opens
+    "bought": (152, 153, 155, 156),     # the player buys a thing
+    "sold": (157, 158, 159, 160),       # the player sells a thing
+    "refuse": (116, 173, 175),          # a thing that he does not take
+    "leave": (74, 76, 77),              # the player leaves without a deal
+    "bye": (162, 163, 164),             # the player leaves after a deal
+}
 BACKUP = "DGMOD-BACKUP"                     # in the JA1 game folder: the replaced originals + FILES.TXT
 GOG_JA, GOG_DG = "Jagged Alliance", "Jagged Alliance - Deadly Games"   # GOG folder names (goggame-1207658689 / -90)
 
@@ -762,6 +811,28 @@ def check():
     need(all(eye_row(c.face_sheet, 320, d)[0] == ja[d] for d in FACE_SMALL), "dg_faces: an eye row differs from JAGGED.DAT")
     need([e[0] for e in c.eyes] == DG_EYES, f"DG eye rows {[e[0] for e in c.eyes]}")
     need(all(e[1] >= 3 * e[2] for e in c.eyes if len(e) == 3), f"DG eye rows not clear: {c.eyes}")
+    # the Uzi: DG item 11 by name, picture 25 and shot sound 0x35 by the tables of DG.EXE (item types 16 B from
+    # 0x108F18, picture at +4; shot sounds (id, volume) from 0x108EF0)
+    guns = dict(arc_read_bytes(files["DAT/DGGUNS.DAT"]))
+    img = le.LEImage(cased(c.dg_hd, "DG.EXE"))
+    need(names(cased(c.dg_hd, "DG.EXE"), 0x10BD27, 17, 126)[UZI] == "9mm Uzi SMG" and img.read(0x108F18 + 16 * UZI + 4, 1)[0] == UZI_PIC, "DG item 11 is not the Uzi")
+    need(img.read(0x108EF0 + 2 * UZI, 1)[0] == 0x35, "DG shot sound of the Uzi")
+    need(img.read(0x108F18 + 16 * 9 + 4, 1)[0] == SNAKE_PIC, "DG picture of item 9")
+    need(list(guns) == ["UZI.PIC", "UZI.SPR", "UZI.8", "SNAKE.PIC", "UZIMOD.PIC"]
+         and len(guns["UZI.PIC"]) == len(guns["SNAKE.PIC"]) == len(guns["UZIMOD.PIC"]) == 42 * 16
+         and guns["UZI.SPR"][-6:-4] == b"\xc3\x90" and len(guns["UZI.8"]) == 5880, "DGGUNS.DAT members")
+    # Micky: pictures of the right size, each line number once, with text, a voice of 1 to 14 s and no amount in the text
+    mick = dict(arc_read_bytes(files["DAT/DGMICK.DAT"]))
+    ln = sorted(sum(MICK_LINES.values(), ()))
+    need(list(mick) == [m for m, _, _ in MICK_PICS] + ["MICKY.EDT"] + [f"MIC{n}.8" for n in ln], "DGMICK.DAT members")
+    need(len(set(ln)) == len(ln) == 35, f"MICK_LINES: {len(ln)} lines")
+    need(all(pcx_decode(mick[m])[:2] == (w, h) for m, w, h in MICK_PICS), "DGMICK.DAT picture sizes")
+    mt = mick["MICKY.EDT"]
+    need(len(mt) == 211 * 200, f"MICKY.EDT {len(mt)} bytes")
+    for k in ln:
+        t = mt[200 * k:200 * k + 200].split(b"\0")[0]
+        need(len(t) > 20 and edt_encode("$") not in t, f"Micky line {k}: no text, or an amount in it")
+        need(22050 <= len(mick[f"MIC{k}.8"]) <= 14 * 22050, f"Micky line {k}: voice of {len(mick[f'MIC{k}.8'])} bytes")
     # the port reads them: face 67 = the DG cell, eye row from DGEYES.DAT (mod on); mod off refuses face 67
     errs += port_faces(out, c)
     errs += port_dgfaces(out, c)

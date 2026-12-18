@@ -15,6 +15,7 @@
 // `attach_console` joins the console of the shell that started the program, when there is one.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use ja1front::mapui::BoxInput;
+use ja1front::{eprint, print, println}; // a failed write is ignored (lib.rs)
 use ja1front::strips::StripAction;
 use ja1front::{palette, render_view, sector_tileset};
 use ja1front::uirevamp::GamePx;
@@ -212,6 +213,8 @@ fn no_game(msg: String) -> ! {
 /// Insert #14698 B1: an unknown JA.EXE stops the start with a box that names the file; GOG 1.13 starts with one stderr
 /// line (Insert #14729: the 1.13b data fix applies as the files are read, the setup screen shows no note).
 fn version_gate(exe: &str) {
+    // OpenCDFile 0x38304: the game folder of this JA.EXE comes before the CD for TERRAIN.DAT / JAGGED.DAT too.
+    ja1front::set_game_exe(exe);
     match ja1front::version::check(std::path::Path::new(exe)) {
         ja1front::version::Version::Unknown(t) => no_game(t),
         ja1front::version::Version::Gog113 => ja1front::elog!("version 1.13: 1.13b data fix applied"),
@@ -609,7 +612,7 @@ fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, out: &str, se
     play.host.sunrise = Some(ja1front::sunrise::Sunrise::new(iso, exe, t0));
     // The day loop (section 9): `start` enters the new day's sector from these files.
     play.files = Some((iso.to_string(), exe.to_string()));
-    play.host.explode = ja1front::iso::Iso::open(iso).ok().and_then(|mut i| i.read("DAT\\EXPLODE.DAT").ok());
+    play.host.explode = ja1front::explode_dat(iso, exe);
     play.set_exe(exe).unwrap_or_else(|c| fail("JA.EXE", c));
     play.day.tileset = e.tileset;
     // Before the first day start of the run, "Restart this day" goes back to the world as loaded.
@@ -1107,6 +1110,16 @@ fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, out: &str, se
             if (k < 16 || k >= 40) && r[0x1C7] != 0 {
                 ja1front::elog!("screen projectile {} sprite {} at {} {}", k, r[0x1C5], i16::from_le_bytes([r[0xF6], r[0xF7]]), i16::from_le_bytes([r[0x9E], r[0x9F]]));
             }
+            // Mod gun_roles: the other pellets of a shotgun shot.
+            if (k < 16 || k >= 40) && r[0x1BF] == 3 {
+                for (sprite, x, y) in ja1logic::guns::air_sprites(k) {
+                    ja1front::elog!("screen pellet {} sprite {} at {} {}", k, sprite, x, y);
+                }
+            }
+        }
+        // Mods gun_roles and burst: the light and the smoke at the muzzle (shotpic.rs).
+        for x in ja1logic::guns::flashes() {
+            ja1front::elog!("screen flash {} at {} {} age {} smoke {}", x.slot, x.at.0, x.at.1, x.age, x.smoke as u8);
         }
         // The effect records in use: count, kind (0 = a bullet puff / splash, its look's frame) and look.
         for k in 1..16usize {
@@ -1310,6 +1323,14 @@ fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, out: &str, se
         }
         write_png_wh(&png, &b.img, &map.pal, SW, SH).unwrap_or_else(|m| die(format!("{}: {}", png, m)));
     }
+    // JA1_MICKY_PNG: the gun dealer's panel over the island map as the script's last `micky` line left it.
+    if let (Ok(png), Some(s)) = (std::env::var("JA1_MICKY_PNG"), play.micky_last.as_ref()) {
+        let mut map = ja1front::mapui::MapUi::new(iso, exe, e.seed);
+        map.redraw(&e.world).unwrap_or_else(|c| fail("map", c));
+        let art = ja1front::mickyui::Art::load(iso, exe).unwrap_or_else(|| die("no DAT/DGMICK.DAT".into()));
+        let img = art.draw(&map.img, &map.pal, &e.world, s, 0, 0, None);
+        write_png_wh(&png, &img, &map.pal, SW, SH).unwrap_or_else(|m| die(format!("{}: {}", png, m)));
+    }
     // Debug picture of the end state: JA1_SCRIPT_PNG=OUT [JA1_VIEW="COL ROW COLS ROWS"] (default: the whole map).
     if let Ok(png) = std::env::var("JA1_SCRIPT_PNG") {
         let v: Vec<i32> = std::env::var("JA1_VIEW").unwrap_or("0 0 56 56".into()).split_whitespace()
@@ -1351,11 +1372,11 @@ fn crash_hook() {
     std::panic::set_hook(Box::new(move |info| {
         default(info);
         let bt = std::backtrace::Backtrace::force_capture().to_string();
-        let out = ja1front::crashlog::panic_record(&info.to_string(), &bt).unwrap_or_else(|| out.clone());
+        let out = ja1front::crashlog::panic_record(&info.to_string(), &bt);
         #[cfg(feature = "gui")]
         if WINDOW_OPEN.load(std::sync::atomic::Ordering::Relaxed) && std::env::var("JA1_CRASH_BOX").as_deref() != Ok("0") {
             use sdl2::messagebox::{show_simple_message_box, MessageBoxFlag};
-            let msg = format!("The game crashed. Details are in {}.", out.display());
+            let msg = ja1front::crashlog::box_text(out.as_deref());
             let _ = show_simple_message_box(MessageBoxFlag::ERROR, "JA1 port", &msg, None);
         }
     }));
@@ -1596,10 +1617,12 @@ fn main() {
         setup(p[0], p[1]);
     }
     ja1front::config::load_into_env();
+    ja1front::config::guns_into_env(); // before the Deadly Games test below, which turns off the parts without files
     // #43 dg_mercs / dg_voices / dg_faces: each mod reads its files from the game folder (beside JA.EXE, made by
     // `./t dgconvert`); without them it stays off, before anything reads the switch (ja1logic::dg_mercs_on reads it
     // once). Insert #14013: config::dg_missing is the one rule (the setup page dims the same rows).
-    for (key, env) in [("dg_mercs", "JA1_DG_MERCS"), ("dg_voices", "JA1_DG_VOICES"), ("dg_faces", "JA1_DG_FACES")] {
+    for (key, env) in [("dg_mercs", "JA1_DG_MERCS"), ("dg_voices", "JA1_DG_VOICES"), ("dg_faces", "JA1_DG_FACES"),
+                       ("burst", "JA1_BURST"), ("micky", "JA1_MICKY")] {
         if std::env::var(env).is_ok_and(|v| v == "1") {
             let dir = argv.get(1).and_then(|e| std::path::Path::new(e).parent().map(|d| d.to_path_buf()));
             let miss = match &dir {
@@ -2515,6 +2538,90 @@ fn raise_loop(cv: &mut Frame, tx: &mut sdl2::render::Texture,
     }
 }
 
+/// Mod `micky` (#123): the gun dealer's panel over the morning's island map, until CANCEL and the end of his last line (a
+/// press or a key ends that at once). The island map under it follows each trade. false = the window closes.
+#[cfg(feature = "gui")]
+fn micky_loop(cv: &mut Frame, tx: &mut sdl2::render::Texture, ev: &mut sdl2::EventPump, map: &mut ja1front::mapui::MapUi,
+              w: &mut ja1front::world::World, art: &ja1front::mickyui::Art, shop: &mut ja1front::mickyui::Shop) -> bool {
+    use ja1front::mickyui::{button_at, key_named, Key};
+    use sdl2::event::Event;
+    use sdl2::mouse::MouseButton;
+    pointer_top(false);
+    pointer_left(false);
+    pointer_visible(true);
+    let mut said = usize::MAX;
+    let mut talk = art.talk(shop.line, false, 0);
+    let mut began = ja1front::dostime::Instant::now();
+    let (mut down, mut hold): (Option<Key>, _) = (None, None);
+    let mut last = None;
+    let mut leaves = false;
+    let open = loop {
+        if said != shop.said {
+            said = shop.said;
+            ja1front::sound::screen(|s| s.speech_raw("micky", ja1front::sound::RATE as i32, 100, &art.voice(shop.line)));
+            talk = art.talk(shop.line, ja1front::sound::screen(|s| s.speaking()), w.day as u32 * 64 + said as u32);
+            began = ja1front::dostime::Instant::now();
+            ja1front::elog!("micky speaks {} ms {} pages {}", shop.line, talk.ms, art.pages(shop.line).len());
+        }
+        let ms = began.elapsed().as_millis() as u64;
+        if leaves && talk.over(ms) {
+            break true;
+        }
+        let now = (said, talk.page(ms), talk.mouth(ms), down, shop.sell, shop.sel);
+        if last != Some(now) {
+            if last.is_some_and(|l| l.0 == now.0 && l.1 != now.1) {
+                ja1front::elog!("micky page {}", now.1);
+            }
+            last = Some(now);
+            // Over the morning's island map: the floating window (plan D part 1).
+            blit(tx, &art.draw(&map.img, &map.pal, w, shop, now.1, now.2, down), &map.pal, SW, SH);
+            cv.copy(tx, None, None).expect("copy");
+            cv.present();
+        }
+        let mut press = None;
+        let (mut quit, mut skip) = (false, false);
+        let ok = shop.ok(w);
+        let live = |k: &Key| *k != Key::Ok || ok; // a dim OK is no button
+        let evs: Vec<Event> = ev.poll_iter().collect();
+        for e in evs {
+            match e {
+                Event::Quit { .. } => quit = true,
+                Event::KeyDown { repeat: false, .. } | Event::MouseButtonDown { .. } if leaves => skip = true,
+                Event::KeyDown { keycode: Some(k), repeat: false, .. } if down.is_none() && press.is_none() => press = key_named(&k.name()).filter(live),
+                Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } if down.is_none() && press.is_none() => {
+                    let (sx, sy) = screen_pixel(cv, x, y);
+                    down = button_at(sx, sy).filter(live);
+                    if down.is_some() {
+                        hold = Some(ja1front::pointer::ButtonHold::press((sx, sy)));
+                        ja1front::sound::screen_button_loaded(0);
+                    }
+                }
+                Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } if down.is_some() => {
+                    hold_end(cv, hold);
+                    press = down.take();
+                }
+                _ => {}
+            }
+        }
+        if quit || skip {
+            break !quit;
+        }
+        if let Some(k) = press {
+            ja1front::sound::screen_button_loaded(1);
+            let deals = shop.deals;
+            leaves = shop.press(w, art.item_types(), k);
+            ja1front::elog!("window micky press {:?} sell {} sel {} deals {}", k, shop.sell as u8, shop.sel, shop.deals);
+            if deals != shop.deals {
+                map.redraw(w).unwrap_or_else(|c| fail("map", c));
+            }
+        }
+        ja1front::dostime::pause(std::time::Duration::from_millis(10));
+    };
+    ja1front::sound::screen(|s| s.speech_stop());
+    ja1front::elog!("window micky closed deals {}", shop.deals);
+    open
+}
+
 /// ConfirmDialog 0x275E4 in the window: `ja1front::confirm::run` with SDL events, the mouse and the sounds.
 #[cfg(feature = "gui")]
 struct WinConfirm<'a, 'b> {
@@ -3169,7 +3276,7 @@ struct Gfx {
 fn muted() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| ja1front::config::read::mute_when_away(std::env::var("JA1_MUTE_UNFOCUSED").ok().as_deref()))
-        && unsafe { sdl2::sys::SDL_GetKeyboardFocus() }.is_null()
+        && !frame::has_focus()
 }
 
 /// music.md "Output": the window renders the music from the audio callback.
@@ -4552,7 +4659,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
     // The island map (key M): the picture and its 8-bit palette while it shows.
     let mut map = ja1front::mapui::MapUi::new(iso, exe, e.seed);
     play.files = Some((iso.to_string(), exe.to_string()));
-    play.host.explode = ja1front::iso::Iso::open(iso).ok().and_then(|mut i| i.read("DAT\\EXPLODE.DAT").ok());
+    play.host.explode = ja1front::explode_dat(iso, exe);
     play.set_exe(exe).unwrap_or_else(|c| fail("JA.EXE", c));
     play.day.tileset = e.tileset;
     // Before the first day start of the run, "Restart this day" goes back to the world as loaded.
@@ -4853,7 +4960,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                                 Some(Sid::ActButton(k)) if ja1front::uirevamp::ACT_BUTTONS.get(k as usize) == Some(&ja1front::uirevamp::ActButton::Swap) => {
                                     if !play.left && play.wait.is_none() && e.world.selected < 8 {
                                         ja1front::elog!("ui act SWAP strip x {}", ja1front::uirevamp::SWAP_X);
-                                        inputs.push(Input::Strip { x: ja1front::uirevamp::SWAP_X, right: true, ctrl: false });
+                                        inputs.push(Input::Strip { x: ja1front::uirevamp::SWAP_X, y: 190, right: true, ctrl: false });
                                     }
                                 }
                                 // DRINK / CAMO = the inventory screen's mouth / body click with the merc's first canteen /
@@ -5419,6 +5526,12 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                 }
                 // world_load.md section 8 "Click": while an aim or a confirm is open, other keys do nothing.
                 Event::KeyDown { keycode, .. } if key_way(keycode == Some(Keycode::Escape), play.left, play.wait.is_some()) == KeyWay::Escape => inputs.push(Input::Escape),
+                // Mod burst (Insert #16342 part 1): key B changes the mode of the gun while the aim is open.
+                Event::KeyDown { keycode: Some(Keycode::B), keymod, .. } if !play.left && ja1logic::guns::bursts_on()
+                    && matches!(play.wait, Some(ja1front::cursor::ClickWait::Aim { .. }))
+                    && !keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD | Mod::LSHIFTMOD | Mod::RSHIFTMOD) => {
+                    inputs.push(Input::Burst);
+                }
                 Event::KeyDown { keycode, .. } if key_way(keycode == Some(Keycode::Escape), play.left, play.wait.is_some()) == KeyWay::Swallow => {}
                 // TacticalKeyHandler 0x13490: the rules are in tactkeys::route (keyhandler_diff).
                 Event::KeyDown { keycode: Some(k), keymod, .. } if key_way(k == Keycode::Escape, play.left, play.wait.is_some()) == KeyWay::Tactical => {
@@ -5440,6 +5553,12 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         ja1front::strips::clear_lost_shade();
                     }
                     match route {
+                        // #123 mod burst (Insert #16242 part 4): plain B with an Uzi in the hand = single or burst; else the
+                        // marks key below (Input::Burst does both).
+                        Route::None if k == Keycode::B && ja1logic::guns::bursts_on()
+                            && !keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD | Mod::LSHIFTMOD | Mod::RSHIFTMOD) => {
+                            inputs.push(Input::Burst);
+                        }
                         // #79 merc marks (mod on): B = the next place, Shift+B = show / hide (1.13b: no action, #79
                         // c14249; Ctrl+B stays the debug toggle).
                         Route::None if k == Keycode::B && ja1front::panel::spotted_eye_on()
@@ -5704,7 +5823,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                     // panel.md "Clicks on the bottom strip": mouse y 182..198 is the strip of the selected merc.
                     if at == Spot::None && (182..=198).contains(&py) {
                         let ctrl = sdl.keyboard().mod_state().intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
-                        inputs.push(Input::Strip { x: px, right: false, ctrl });
+                        inputs.push(Input::Strip { x: px, y: py, right: false, ctrl });
                         continue;
                     }
                     // 0x141EC: in the enemies' turn no press reaches SlotMouse.
@@ -5772,7 +5891,7 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
                         continue;
                     }
                     if at == Spot::None && (182..=198).contains(&py) && !left_held {
-                        inputs.push(Input::Strip { x: px, right: true, ctrl: false });
+                        inputs.push(Input::Strip { x: px, y: py, right: true, ctrl: false });
                     }
                     if let (Spot::View(vx, vy), false) = (at, left_held) {
                         let tile = map_tile(&e.world, c0, r0, vx, vy);
@@ -7102,6 +7221,15 @@ fn play_window(iso: &str, exe: &str, title: &str, e: &mut ja1front::enter::Enter
             let at = screen_pixel(&canvas, ms.x(), ms.y());
             map.show(&mut e.world, at).unwrap_or_else(|c| fail("island map", c));
             if map.day {
+                // Mod `micky`: the gun dealer comes first, once per morning (a game without his files never gets here).
+                if ja1logic::micky::comes(e.world.day as i32) {
+                    let shop = ja1front::mickyui::Art::load(iso, exe).and_then(|a| Some((a, ja1front::mickyui::Shop::open(&e.world)?)));
+                    if let Some((art, mut shop)) = shop {
+                        if !micky_loop(&mut canvas, &mut tex, &mut events, &mut map, &mut e.world, &art, &mut shop) {
+                            break 'outer;
+                        }
+                    }
+                }
                 // Section 9: the last "... seems to have disappeared!" of the strategic screen opening.
                 if let Some(t) = play.day.gone_text.take() {
                     map.set_text(&e.world, t).unwrap_or_else(|c| fail("island map", c));
@@ -10835,6 +10963,7 @@ mod show_tests {
         // Top item (fn or impl at column 0) -> count of plain `blit(` calls, with the reason.
         let want: &[(&str, usize)] = &[
             ("fn raise_loop", 1),                                   // salary box over the morning's island map
+            ("fn micky_loop", 1),                                   // the gun dealer over the morning's island map
             ("impl ja1front::confirm::Host for WinConfirm", 1),     // confirm box over the island map
             ("fn blit_on", 1),                 // the dispatcher: after `frame::wide_blit` for Show::Canvas
             ("fn menu_loop", 2),               // main menu (no tactical screen)

@@ -398,7 +398,8 @@ impl<'a> InvScreen<'a> {
             let c = common(&self.iso)?;
             let d = panel::panel_data(&self.iso, &self.exe)?;
             let id = invdraw::inv_data(&self.iso, &self.exe)?;
-            let pic = std::slice::from_raw_parts(w.item_types, ja1logic::perks::item_types_len()).get(12 * typ as usize + 4).copied().unwrap_or(0);
+            let types = std::slice::from_raw_parts(w.item_types, ja1logic::perks::item_types_len());
+            let pic = crate::pointer::held_entry_picture(&id, types, std::slice::from_raw_parts(w.held, 12));
             let mut p = Painter { d: &d, buf: &mut self.frame, table0: self.table0, table29: panel::table29(&c) };
             crate::pointer::held_item(&mut p, &id, pic, self.mouse.0, self.mouse.1);
         }
@@ -539,6 +540,7 @@ impl<'a> InvScreen<'a> {
         let mut i = crate::iteminfo::Info {
             profile: arg(0) as u8, t: arg(1) as u8, count: arg(2) as i8, value: arg(3) as i16, numbers: arg(4) == 1,
             opt_info: self.opt_info && !quiet, opt_sub: self.opt_sub, short: crate::iteminfo::short_text_on(),
+            entry: ja1logic::ammo::card(),
             stats: crate::iteminfo::item_stats_on().then(|| crate::iteminfo::Stats {
                 pal: tileset_data(&self.iso, self.tileset).map_or_else(|_| Default::default(), |t| crate::iteminfo::Pal(t.palette)),
                 ..band_stats(w, h, self.shown, arg(1) as u8, self.mouse, arg(6))
@@ -546,6 +548,9 @@ impl<'a> InvScreen<'a> {
         };
         let mut p = Painter { d: &d, buf: &mut self.frame, table0: self.table0, table29: panel::table29(&c) };
         let shown = crate::iteminfo::draw(&mut p, &id, i);
+        if let Some(l) = crate::iteminfo::round_log(&i) {
+            crate::elog!("{l}");
+        }
         if i.t == 0 {
             return Ok(0);
         }
@@ -720,8 +725,8 @@ impl<'a> InvScreen<'a> {
             }
             251 => {
                 // MergeItemsPrompt 0x4AA26 from UseInventoryItem?: QuestionBox? over the picture; no window = no.
-                let types = std::slice::from_raw_parts((*w).item_types, ja1logic::perks::item_types_len());
-                let items = crate::question::merge_items(types, arg(0) as u8, arg(1) as u8);
+                let Ok(id) = invdraw::inv_data(&self.iso, &self.exe) else { return Some(0) };
+                let items = crate::question::merge_items(&id.item_types, arg(0) as u8, ja1logic::merge_preview_gun());
                 self.input.pointer(true);
                 crate::question::merge_wait(&self.picture, items, false).unwrap_or(false) as u32
             }
@@ -1027,11 +1032,11 @@ unsafe fn band_stats(w: *mut Ja1World, h: *const Ja1Host, rec: usize, t: u8, mou
 fn band_att(t: u8, mouse: (i32, i32), info: i32, so: &[u8], held: Option<&[u8]>) -> (u8, u8) {
     if info == 0 {
         return match held {
-            Some(c) if c[0] == t => (c[3], c[5]),
+            Some(c) if ja1logic::guns::shown(c[0], c[8]) == t => (c[3], c[5]),
             _ => (0, 0),
         };
     }
-    let on_hand = (59..=100).contains(&mouse.0) && (108..=123).contains(&mouse.1) && so[0] == t;
+    let on_hand = (59..=100).contains(&mouse.0) && (108..=123).contains(&mouse.1) && ja1logic::guns::shown(so[0], so[8]) == t;
     if on_hand { (so[3], so[5]) } else { (0, 0) }
 }
 

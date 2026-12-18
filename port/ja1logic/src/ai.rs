@@ -30,6 +30,8 @@ mod update;
 pub(crate) mod turns;
 #[path = "shoot.rs"]
 pub(crate) mod shoot;
+#[path = "pellets.rs"]
+mod pellets;
 #[path = "damage.rs"]
 pub(crate) mod damage;
 #[path = "death.rs"]
@@ -58,6 +60,8 @@ pub use inventory::{merge_chance, merge_cond, merge_cond_base, ja1_merge_preview
 pub(crate) mod ledger;
 #[path = "pay.rs"]
 pub(crate) mod pay;
+#[path = "sweep.rs"]
+pub mod sweep;
 #[path = "payday.rs"]
 pub(crate) mod payday;
 #[path = "duties.rs"]
@@ -122,6 +126,10 @@ pub(crate) mod usetile;
 pub use usetile::{disarm_chance, ja1_disarm_chance};
 #[path = "explode.rs"]
 pub(crate) mod explode;
+#[path = "barrels.rs"]
+pub mod barrels;
+#[path = "gates.rs"]
+pub mod gates;
 #[cfg(test)]
 #[path = "null_rules.rs"]
 mod null_rules;
@@ -2080,7 +2088,7 @@ impl Ai {
             return;
         }
         // 2.
-        if self.w_turn_based() == 0 && (self.w_busy() > 0 || self.w_active_slot() < NO_SLOT) {
+        if self.w_turn_based() == 0 && (self.w_busy() > 0 || self.w_active_slot() < NO_SLOT) || barrels::waiting() {
             return;
         }
         // 3. Type 2; type 4 (Santino).
@@ -5271,7 +5279,7 @@ mod tests {
     }
 
     /// Mod merc_perks (Insert #15906 part 1): Wink's pitch AP. Slot 0 as Wink (start level 1) with dexterity 68 and a
-    /// rock 0x5D (kind 0x95): from Rank II (level 2) the throw AP is the 1.13b price x 3 / 4 rounded up; Rank I, a
+    /// rock 0x5D (kind 0x95): the throw AP is the 1.13b price x 3 / 4, 2 / 3, 1 / 2 at level 1 / 2 / 3, rounded up; a
     /// grenade 0x18, another profile and the mod off pay the 1.13b price.
     #[test]
     fn pitcher_pitch_ap() {
@@ -5294,13 +5302,13 @@ mod tests {
         crate::perks::merc_perks_set(false);
         let off = ap(&mut e, 0x5D, 2);
         crate::perks::merc_perks_set(true);
-        let got = (ap(&mut e, 0x5D, 2), ap(&mut e, 0x5D, 1), ap(&mut e, 0x18, 2));
+        let got = ([1, 2, 3].map(|l| ap(&mut e, 0x5D, l)), ap(&mut e, 0x18, 3));
         e.set(0, 0x179, crate::perks::WINK + 1);
         let other = ap(&mut e, 0x5D, 2);
         crate::perks::merc_perks_set(false);
         crate::perks::start_levels_set(&[]);
         assert!(off >= 4, "1.13b throw AP {off}");
-        assert_eq!(got, ((off * 3 + 3) / 4, off, off));
+        assert_eq!(got, ([(off * 3 + 3) / 4, (off * 2 + 2) / 3, (off + 1) / 2], off));
         assert_eq!(other, off);
     }
 

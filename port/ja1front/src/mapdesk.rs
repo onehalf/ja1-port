@@ -1008,7 +1008,7 @@ pub fn sector_overview(iso: &str, exe: &str, s: i32, items: Option<&[u8]>) -> Re
     let none = vec![0u8; 2400];
     let items = items.filter(|i| i.len() >= 2400).unwrap_or(&none);
     let (soldiers, fx) = (vec![0u8; 48 * 512], vec![0u8; 16 * 18]);
-    let w = crate::overview::OverviewIn { tiles: &tiles, items, soldiers: &soldiers, fx: &fx, sees_slot: 0, filter: false,
+    let w = crate::overview::OverviewIn { sector: s as usize + 1, tiles: &tiles, items, soldiers: &soldiers, fx: &fx, sees_slot: 0, filter: false,
                                           roofs: true, show_all: false };
     let mut bb = vec![0u8; (PITCH * HEIGHT) as usize];
     crate::overview::draw(&mut bb, &ts, &e, &c, &pd.sheet, &fxs, &w);

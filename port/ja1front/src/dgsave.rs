@@ -80,7 +80,7 @@ fn after_load_rule(path: &Path, save: &[u8], soldiers: &[u8], profiles: &mut [u8
     if profiles.len() < end {
         return Ok(());
     }
-    if let Some(r) = std::fs::read(side_path(path)).ok().as_deref().and_then(|b| side_records(save, b).map(<[u8]>::to_vec)) {
+    if let Some(r) = std::fs::read(crate::iso::any_case(&side_path(path))).ok().as_deref().and_then(|b| side_records(save, b).map(<[u8]>::to_vec)) {
         profiles[FIRST * REC..end].copy_from_slice(&r);
     }
     Ok(())

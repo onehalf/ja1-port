@@ -228,6 +228,16 @@ pub fn middle_centre_only() -> bool {
 /// field: the cursor state is a C layout that QUICK.SAV and the test interface carry.
 static AIM_LABEL: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
 
+/// #123 mod burst (Insert #16242 part 4): the chances of the three bullets for the label of AIM_LABEL, 8 bits each; 0 = the
+/// label is that of one shot (a chance is never below 1).
+static BURST_LABEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The three chances of BURST_LABEL (bit 24 = a burst, also when all three are 0), None = one shot.
+pub fn burst_label() -> Option<[i32; 3]> {
+    let v = BURST_LABEL.load(std::sync::atomic::Ordering::Relaxed);
+    (v != 0).then(|| [0, 8, 16].map(|k| (v >> k & 0xFF) as i32))
+}
+
 /// The `aim_chance` setting (JA1_AIM_CHANCE = 1), read once.
 pub fn aim_chance_on() -> bool {
     crate::config::live::get("aim_chance", || crate::config::read::aim_chance(std::env::var("JA1_AIM_CHANCE").ok().as_deref()))
@@ -321,15 +331,18 @@ const LABEL_RED: u8 = 0xC2;
 
 /// The label text and colour of a ja1_aim_preview result: shown = roll x path / 100, rounded to the nearest (the #74
 /// mock: 71 x 32 shows 23); None = no preview.
-pub fn aim_label_text(r: i32) -> Option<(Vec<u8>, u8, bool)> {
+/// `burst` = the chances of a burst in place of `roll`: one number per bullet.
+pub fn aim_label_text(r: i32, burst: Option<[i32; 3]>) -> Option<(Vec<u8>, u8, bool)> {
     if r < 0 {
         return None;
     }
     let (roll, path) = (r >> 8, r & 0xFF);
+    let one = |roll: i32| ((roll * path + 50) / 100).to_string();
+    let text = burst.map_or_else(|| one(roll), |b| b.map(one).join(" ")).into_bytes();
     Some(match path {
         0 => (b"--".to_vec(), LABEL_RED, false),
-        100 => (roll.to_string().into_bytes(), LABEL_WHITE, true),
-        _ => (((roll * path + 50) / 100).to_string().into_bytes(), LABEL_YELLOW, true),
+        100 => (text, LABEL_WHITE, true),
+        _ => (text, LABEL_YELLOW, true),
     })
 }
 
@@ -345,7 +358,7 @@ fn aim_label(buf: &mut [u8], env: &mut CursorEnv, st: &CursorState, sx: i32, sy:
     if v < 0 || (v >> 32) as i32 != st.tile {
         return;
     }
-    let Some((s, fg, pct)) = aim_label_text(v as i32) else { return };
+    let Some((s, fg, pct)) = aim_label_text(v as i32, burst_label()) else { return };
     let (px, x) = label_pixels(env.font0, &s, pct);
     // Centred on the AP number (x sx + 9 - mode); the font's top row 14 rows below the sprite place (font 0 text
     // draws one row above its y: the AP number's y is sy + 4, its top row sy + 3).
@@ -1818,6 +1831,57 @@ impl<'a> Hover<'a> {
             }
         }
     }
+    /// TargetApNumber? 0x1D690: ActionApCost, then +4 when aiming is possible (0x16A) and below the AP left; the result
+    /// is the AP number of the cursor. Answer: the cost, the AP left, a burst (mod) instead of one shot.
+    fn aim_cost(&mut self, t: i32) -> (i32, i32, bool) {
+        let s = self.sel();
+        // SAFETY: valid world and host.
+        let cost = unsafe { ja1_action_ap(self.w, self.h, s as i32, t, 1) } as i8 as i32;
+        let left = self.rs(s, 0x1A5);
+        self.st.ap = cost;
+        // Mod burst (Insert #16242 part 4): a burst has no aim clicks.
+        let burst = ja1logic::guns::burst_armed(self.rb(s, 0), self.rb(s, 1), self.rb(s, 8));
+        if self.rb(s, 0x16A) != 0 && cost < left && !burst {
+            self.st.ap = if cost + 4 <= left { cost + 4 } else { left };
+        }
+        (cost, left, burst)
+    }
+
+    /// The aim opens on tile `t` with the numbers of `aim_cost` (left step 2.3.6); the colours 0xC2 / 0xFF.
+    fn aim_open(&mut self, t: i32, cost: i32, left: i32, burst: bool) -> ClickWait {
+        let s = self.sel();
+        self.st.value = 0x9C;
+        self.st.tile = t;
+        self.st.wobble = 0;
+        self.st.no_blink = 1;
+        self.st.ap_shadow = 0xFE;
+        self.st.ap_fg = if left == self.st.ap || cost < self.st.ap { 0xC2 } else { 0xFF };
+        let m = (cost + if burst { 0 } else { 4 }) as i8 as i32;
+        self.wb(s, 0x1FD, 0);
+        self.aim_label_update(cost);
+        ClickWait::Aim { cost, max: if left < m { left } else { m } }
+    }
+
+    /// Mod burst (Insert #16342 part 1): the gun in the hand takes mode byte `b8` while the aim `wait` is open. The aim
+    /// starts again on its target with the numbers of the new mode. Too few AP: the old mode and the old aim stay, and
+    /// the status line says it.
+    pub fn aim_mode(&mut self, wait: ClickWait, b8: u8) -> ClickOut {
+        let (s, t, ap) = (self.sel(), self.st.tile, self.st.ap);
+        let old = self.rb(s, 8);
+        self.wb(s, 8, b8);
+        let (cost, left, burst) = self.aim_cost(t);
+        let status = self.not_enough_ap(self.st.ap);
+        let wait = if status.is_some() {
+            self.wb(s, 8, old);
+            self.aim_cost(t);
+            self.st.ap = ap;
+            wait
+        } else {
+            self.aim_open(t, cost, left, burst)
+        };
+        ClickOut { wait: Some(wait), status, ..ClickOut::default() }
+    }
+
     /// "Fire".
     /// #74: work out the hit chance label for the aim step (aim = shown AP - shot cost); nothing with the setting off.
     fn aim_label_update(&mut self, cost: i32) {
@@ -1828,6 +1892,17 @@ impl<'a> Hover<'a> {
         let r = unsafe { ja1_aim_preview(self.w, self.h, s, t, (self.st.ap - cost).max(0)) };
         let v = if r < 0 { -1 } else { ((t as i64) << 32) | r as i64 };
         AIM_LABEL.store(v, std::sync::atomic::Ordering::Relaxed);
+        // Mod burst: the numbers of Fire gun's burst branch (pellets.rs burst_chances) from the same normal chance.
+        let k = s as usize;
+        let armed = r >= 0 && ja1logic::guns::burst_armed(self.rb(k, 0), self.rb(k, 1), self.rb(k, 8));
+        let gun = ja1logic::guns::of(self.rb(k, 0), self.rb(k, 8)).filter(|_| armed);
+        let burst = if let Some(b) = gun.and_then(|g| g.burst.as_ref()) {
+            let tiles = ja1logic::ai::tile_distance(t, self.r16(k, 0x114));
+            ja1logic::guns::burst_chances(b, r >> 8, self.r16(k, 0xD0) == t, tiles).iter().rev().fold(1, |v, &c| v << 8 | c as u32)
+        } else {
+            0
+        };
+        BURST_LABEL.store(burst, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn fire(&mut self, t: i32, out: &mut ClickOut) {
@@ -2102,15 +2177,7 @@ impl<'a> Hover<'a> {
                         return out;
                     }
                 }
-                // SAFETY: valid world and host.
-                // TargetApNumber? 0x1D690: ActionApCost, then +4 when aiming is possible (0x16A) and
-                // below the AP left; the colours 0xC2 / 0xFF follow.
-                let cost = unsafe { ja1_action_ap(self.w, self.h, s as i32, t, 1) } as i8 as i32;
-                let left = self.rs(s, 0x1A5);
-                self.st.ap = cost;
-                if self.rb(s, 0x16A) != 0 && cost < left {
-                    self.st.ap = if cost + 4 <= left { cost + 4 } else { left };
-                }
+                let (cost, left, burst) = self.aim_cost(t);
                 if self.r16(s, 0x114) == t {
                     self.st.ap = 0;
                     return out;
@@ -2132,16 +2199,7 @@ impl<'a> Hover<'a> {
                     self.fire(t, &mut out);
                     return out;
                 }
-                self.st.value = 0x9C;
-                self.st.tile = t;
-                self.st.wobble = 0;
-                self.st.no_blink = 1;
-                self.st.ap_shadow = 0xFE;
-                self.st.ap_fg = if left == self.st.ap || cost < self.st.ap { 0xC2 } else { 0xFF };
-                let m = (cost + 4) as i8 as i32;
-                self.wb(s, 0x1FD, 0);
-                self.aim_label_update(cost);
-                out.wait = Some(ClickWait::Aim { cost, max: if left < m { left } else { m } });
+                out.wait = Some(self.aim_open(t, cost, left, burst));
             }
             _ => {
                 self.hide_marks_force();
@@ -2581,6 +2639,18 @@ mod tests {
         assert_eq!(c, d);
     }
 
+    /// Insert #16242 part 4: the label of a burst has one number per bullet, each times the path; one shot keeps one.
+    #[test]
+    fn aim_label_of_a_burst() {
+        let t = |r: i32, b| aim_label_text(r, b).map(|(s, c, pct)| (String::from_utf8(s).unwrap(), c, pct));
+        let b = Some([75, 69, 63]);
+        assert_eq!(t(80 << 8 | 100, b), Some(("75 69 63".into(), LABEL_WHITE, true)));
+        assert_eq!(t(80 << 8 | 50, b), Some(("38 35 32".into(), LABEL_YELLOW, true)));
+        assert_eq!(t(80 << 8, b), Some(("--".into(), LABEL_RED, false)));
+        assert_eq!(t(80 << 8 | 100, None), Some(("80".into(), LABEL_WHITE, true)));
+        assert_eq!(t(-1, b), None);
+    }
+
     /// Insert #14408: in each view mode a label for a reticule on the last view row (and at both side edges) lies
     /// inside the view with its outline; a reticule in the middle keeps the old place (sy + 14, centred).
     #[test]
@@ -2891,6 +2961,7 @@ mod tests {
     /// reaches -1000 and the door picture (wobble > 0) starts again; with P24 it shows once.
     #[test]
     fn the_door_picture_does_not_come_back_with_p24() {
+        let _lock = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
         let shows = |mask: u64| {
             ja1logic::fanfix::port_set(mask);
             let (mut w, mut starts) = (-1000, 0);

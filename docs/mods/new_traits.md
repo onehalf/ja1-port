@@ -112,14 +112,16 @@ Kaboom shrugs off explosions.
 Wink is the team's throwing arm.
 
 - His throws go 3 squares farther and get + 10 to hit.
+- A rock or ball throw costs 3/4 of the AP (rounded up), so he can throw twice a turn. A grenade costs the normal AP.
 - A thrown item that does not explode hits for 1 to 4 + dexterity / 10.
-- A rock that he throws comes back to his empty hand. His rock aims for the head and knocks the wind out of the
-  target (2 x breath loss).
+- A rock that he throws comes back to his empty hand. His rocks and balls aim for the head and knock the wind out of
+  the target: each hit takes 30 % of full breath. A helmet does not lower the breath loss.
 - He starts with a **baseball**: + 4 damage when he throws it. Any merc can throw a baseball like a rock, and it
   lands as a baseball.
-- **Rank II:** throws go 4 squares farther. A rock or ball throw costs 3/4 of the AP (rounded up), so he can throw
-  twice a turn. A grenade costs the normal AP. His baseballs become **worn baseballs** (+ 4 damage).
-- **Rank III:** throws go 5 squares farther. His baseballs become **spiked baseballs** (+ 12 damage).
+- **Rank II:** throws go 4 squares farther. A rock or ball throw costs 2/3 of the AP. His baseballs become
+  **worn baseballs** (+ 4 damage).
+- **Rank III:** throws go 5 squares farther. A rock or ball throw costs 1/2 of the AP, so he can throw 3 times a
+  turn. His baseballs become **spiked baseballs** (+ 12 damage).
 
 The balls change at the morning when his rank goes up, but only the balls in his hands and vest pockets. A ball on
 the ground or with another merc stays as it is.
@@ -187,7 +189,7 @@ The Roachburn brothers try to beat each other. This trait has no ranks.
 
 - With Gary and Larry in the same sector, the brother with fewer kills this contract gets + 10 to hit. A tie
   gives no bonus.
-- When a kill puts one brother ahead, he says "I'm gonna make this guy sorry he ever messed with me!"
+- When a kill puts one brother ahead, he says that his enemy will regret this fight.
 - The 1.13b hate rules between the two are off: they do not refuse to join, give ultimatums, fight at night or
   leave because of each other.
 - Gary always shows this trait. Larry shows it only while Gary is on the team.

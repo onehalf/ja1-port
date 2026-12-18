@@ -48,13 +48,14 @@ const ENGLISH: [(&str, usize, &str, &str); 5] = [
     ("INT", 53, "jounals", "journals"),
 ];
 
+/// The Russian letters of font 2 that are no Latin look-alikes: 8 in the cells of ASCII signs, 13 from 0x7F up.
+const LOW: [(char, u8); 8] = [('Б', b'@'), ('Г', b'*'), ('Д', b'['), ('Ё', b']'), ('Ж', b'{'), ('З', b'|'), ('И', b'}'), ('Й', b'~')];
+const HIGH: &str = "ЛПФЦЧШЩЬЫЪЭЮЯ";
+
 /// Font 2 (`JA_BIG.FNT`) byte of a letter, before the +1 store: Latin look-alikes, then 0x40.. and 0x7F..0x8B.
 fn glyph(c: char) -> Option<u8> {
     const LATIN: [(char, u8); 12] = [('А', b'A'), ('В', b'B'), ('Е', b'E'), ('К', b'K'), ('М', b'M'), ('Н', b'H'),
         ('О', b'O'), ('Р', b'P'), ('С', b'C'), ('Т', b'T'), ('У', b'Y'), ('Х', b'X')];
-    const LOW: [(char, u8); 8] = [('Б', b'@'), ('Г', b'*'), ('Д', b'['), ('Ё', b']'), ('Ж', b'{'), ('З', b'|'), ('И', b'}'),
-        ('Й', b'~')];
-    const HIGH: &str = "ЛПФЦЧШЩЬЫЪЭЮЯ";
     if c.is_ascii() {
         return Some(c as u8);
     }
@@ -65,6 +66,13 @@ fn glyph(c: char) -> Option<u8> {
 /// The decoded game bytes of `text` (None when a letter has no glyph).
 pub fn encode(text: &str) -> Option<Vec<u8>> {
     text.chars().map(glyph).collect()
+}
+
+/// The game bytes of a Russian quote as text (the inverse of [`encode`]; the Latin look-alikes stay Latin): font 0 has no
+/// cells for these letters, so the event log draws them from glyphs.rs.
+pub fn letters(text: &[u8]) -> String {
+    text.iter().map(|&b| LOW.iter().find(|(_, x)| *x == b).map(|e| e.0)
+        .or_else(|| HIGH.chars().nth((b as usize).checked_sub(0x7F)?)).unwrap_or(b as char)).collect()
 }
 
 /// The +1 store of the EDT files (a space stays a space).

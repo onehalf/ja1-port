@@ -11,7 +11,7 @@ const WEAPONS_LEN: usize = 256 * 6;
 const SILENCER_LEN: usize = 17;
 const SHOT_SOUND_LEN: usize = 34;
 const IMPACT_NOISE_LEN: usize = 33;
-const SHOT_RANGE_LEN: usize = 9;
+pub(super) const SHOT_RANGE_LEN: usize = 9;
 const CLASS_LEN: usize = 256;
 const SILENCER: u8 = 0x5B;
 const SFX_CHANNEL: i32 = 0x2B11;
@@ -19,7 +19,7 @@ const SFX_CHANNEL: i32 = 0x2B11;
 /// Byte i of a world table of `len` bytes; null or out of range reads as 0.
 // SPEC GAP: an index outside a table (e.g. shot_range[s8 facing] with a facing above 8 or below 0, an item above
 // the table) reads 0.
-fn tbl(p: *const u8, len: usize, i: i64) -> u8 {
+pub(super) fn tbl(p: *const u8, len: usize, i: i64) -> u8 {
     if p.is_null() || i < 0 || i as u64 >= len as u64 {
         return 0;
     }
@@ -95,66 +95,21 @@ impl Ai {
         self.rd8(3) == SILENCER && (!crate::fanfix::on(43) || self.s8(5) >= 10)
     }
 
-    pub(super) fn launch(&self) {
-        let slot = self.slot();
-        // 1.
-        if self.s8(1) < 0 {
-            return;
-        }
-        // 2.
-        self.wr16(0xE4, (s16(self.rd16(0x116) as i32) + 2) as u16);
-        self.wr16(0xE6, (s16(self.rd16(0x118) as i32) + 4) as u16);
+    fn slope(&self, d: i32, n: i32) -> i32 {
+        self.cdiv((if d < 0 { -1 } else { 1 }) + self.cdiv(2 * d, n), 2)
+    }
+    /// Launch step 4 for a gun: the start height and the height step of a bullet that flies `dist` pixels to its end.
+    pub(super) fn bullet_height(&self, dist: i32) {
+        self.wr16(0xCA, 0);
+        self.wr32(0xCC, 15);
+        let h = self.random(1001) + 4500;
+        self.wr16(0xF2, h as u16);
         let g = |o: usize| s16(self.rd16(o) as i32);
-        let dist = (g(0xE4) - g(0xDE)).abs().max((g(0xE6) - g(0xE0)).abs());
-        self.wr16(0xC8, 0);
-        if dist < 2 {
-            return;
-        }
-        // 3.
-        self.wr8(0x1BF, 3);
-        self.wr8(0x1F5, self.rd8(0));
-        self.wr16(0x1E6, self.rd16(0xDC));
-        self.wr8(0x1C6, self.rd8(0x1A1));
-        self.wr8(0x1BE, 0);
-        if self.rd8(0x1C2) == 0xFE {
-            self.wr8(0x1C2, 0x40);
-        }
-        if self.rd8(0x1C3) != 0 {
-            self.wr8(0x1C3, 0);
-            self.wr8(0x1C2, 0x40);
-        }
-        // 4.
-        let slope = |d: i32, n: i32| self.cdiv((if d < 0 { -1 } else { 1 }) + self.cdiv(2 * d, n), 2);
-        let it = self.rd8(0x1F5);
-        if self.sh_item_type(it, 2) == KIND_THROW {
-            self.wr16(0xF2, 8500);
-            self.wr16(0xCA, if self.rd8(0x1B3) == 3 { 9000 } else { 22000 });
-            let half = self.cdiv(dist, 2);
-            let e8 = slope(g(0xCA) - g(0xF2), half);
-            self.wr16(0xE8, e8 as u16);
-            let ea = slope(g(0xE2) - g(0xCA), half);
-            self.wr16(0xEA, ea as u16);
-            self.wr8(0x1CB, 2);
-            if slot < 8 {
-                self.call(op::STAT_PRACTICE, &[slot, 3, 2, 0]);
-                // Mod merc_perks (Insert #14915): a thrown rock or ball trains dexterity (3), not explosives (6).
-                // Mod off and every other thrown item (grenades) = retail stat 6.
-                let second = if crate::perks::merc_perks_on() && crate::perks::is_rock(it) { 3 } else { 6 };
-                self.call(op::STAT_PRACTICE, &[slot, second, 2, 0]);
-            }
-        } else {
-            self.wr16(0xCA, 0);
-            self.wr32(0xCC, 15);
-            let h = self.random(1001) + 4500;
-            self.wr16(0xF2, h as u16);
-            let e8 = slope(g(0xE2) - g(0xF2), dist);
-            self.wr16(0xE8, e8 as u16);
-            self.wr8(0x1CB, self.sh_weapon(self.rd8(0), 4));
-            if slot < 8 {
-                self.call(op::STAT_PRACTICE, &[slot, 8, 1, 0]);
-            }
-        }
-        // 5.
+        let e8 = self.slope(g(0xE2) - g(0xF2), dist);
+        self.wr16(0xE8, e8 as u16);
+    }
+    /// Launch step 5: the pixel line from (+0xE4, +0xE6) to (+0xDE, +0xE0).
+    pub(super) fn line_start(&self) {
         let mut dx = self.rd16(0xDE).wrapping_sub(self.rd16(0xE4));
         let mut dy = self.rd16(0xE0).wrapping_sub(self.rd16(0xE6));
         self.wr8(0x1FB, 1);
@@ -181,17 +136,104 @@ impl Ai {
         self.wr16(0x104, minor.wrapping_mul(2));
         self.wr16(0xF8, minor.wrapping_mul(2).wrapping_sub(major));
         self.wr16(0x102, minor.wrapping_mul(2).wrapping_sub(major.wrapping_mul(2)));
+    }
+
+    pub(super) fn launch(&self) {
+        let slot = self.slot();
+        // Mod gun_roles (Insert #16242 part 2): the other pellets of this shot (none = one retail bullet).
+        let (burst, pellets) = crate::guns::volley_take(slot as usize, self.rd8(0));
+        // 1.
+        if self.s8(1) < 0 {
+            return;
+        }
+        // 2.
+        self.wr16(0xE4, (s16(self.rd16(0x116) as i32) + 2) as u16);
+        self.wr16(0xE6, (s16(self.rd16(0x118) as i32) + 4) as u16);
+        let g = |o: usize| s16(self.rd16(o) as i32);
+        let dist = (g(0xE4) - g(0xDE)).abs().max((g(0xE6) - g(0xE0)).abs());
+        self.wr16(0xC8, 0);
+        if dist < 2 {
+            return;
+        }
+        // 3.
+        self.wr8(0x1BF, 3);
+        self.wr8(0x1F5, self.rd8(0));
+        crate::guns::shot_set(self.s, self.hand_row(self.s));
+        // Mod ammo_types (Insert #16361 part 2): every pellet and every bullet of a burst has the type in the gun.
+        crate::guns::round_set(self.s, crate::ammo::in_gun(self.rd8(0), self.rd8(9)));
+        self.wr16(0x1E6, self.rd16(0xDC));
+        if self.sh_item_type(self.rd8(0), 2) == KIND_THROW {
+            crate::trace::roll(crate::trace::Roll::Throw { by: slot as u8, item: self.rd8(0), tile: s16(self.rd16(0xDC) as i32) });
+        }
+        self.wr8(0x1C6, self.rd8(0x1A1));
+        self.wr8(0x1BE, 0);
+        if self.rd8(0x1C2) == 0xFE {
+            self.wr8(0x1C2, 0x40);
+        }
+        if self.rd8(0x1C3) != 0 {
+            self.wr8(0x1C3, 0);
+            self.wr8(0x1C2, 0x40);
+        }
+        // 4.
+        let slope = |d: i32, n: i32| self.slope(d, n);
+        let it = self.rd8(0x1F5);
+        if self.sh_item_type(it, 2) == KIND_THROW {
+            self.wr16(0xF2, 8500);
+            self.wr16(0xCA, if self.rd8(0x1B3) == 3 { 9000 } else { 22000 });
+            let half = self.cdiv(dist, 2);
+            let e8 = slope(g(0xCA) - g(0xF2), half);
+            self.wr16(0xE8, e8 as u16);
+            let ea = slope(g(0xE2) - g(0xCA), half);
+            self.wr16(0xEA, ea as u16);
+            self.wr8(0x1CB, 2);
+            if slot < 8 {
+                self.call(op::STAT_PRACTICE, &[slot, 3, 2, 0]);
+                // Mod merc_perks (Insert #14915): a thrown rock or ball trains dexterity (3), not explosives (6).
+                // Mod off and every other thrown item (grenades) = retail stat 6.
+                let second = if crate::perks::merc_perks_on() && crate::perks::is_rock(it) { 3 } else { 6 };
+                self.call(op::STAT_PRACTICE, &[slot, second, 2, 0]);
+            }
+        } else {
+            self.bullet_height(dist);
+            self.wr8(0x1CB, self.sh_weapon(self.rd8(0), 4));
+            if slot < 8 {
+                self.call(op::STAT_PRACTICE, &[slot, 8, 1, 0]);
+            }
+        }
+        // 5.
+        self.line_start();
+        if !pellets.is_empty() {
+            self.launch_pellets(&pellets, burst);
+            self.muzzle_light(!burst);
+        }
         // 6.
         unsafe {
             (*self.w).busy = (*self.w).busy.wrapping_add(1);
             (*self.w).busy_timer = 5000;
         }
-        // 7.
+        // 7., 8.
+        self.shot_sound(it);
+        self.spend_round();
+        // 9.
+        if crate::guns::is_volley(slot as usize) {
+            self.volley_run(|a| {
+                let g = |o: usize| s16(a.rd16(o) as i32);
+                a.near_impact((g(0xE4) - g(0xDE)).abs().max((g(0xE6) - g(0xE0)).abs()));
+            });
+        } else {
+            self.near_impact(dist);
+        }
+    }
+
+    /// Launch step 7: the sound of a shot with item `it`.
+    pub(super) fn shot_sound(&self, it: u8) {
         if it < 17 {
             if self.silencer_on() {
                 let q = self.cdiv(100, self.sh_silencer(it) as i32 - 1);
                 let v = ((self.cdiv(100 - self.s8(5), q) + 1) as u8).wrapping_mul(10).wrapping_add(20);
                 self.call(op::SFX, &[0x17, SFX_CHANNEL, v.min(120) as i32, 1]);
+            } else if crate::guns::shot_gun(self.s).is_some_and(|g| g.id == crate::guns::GUNS[0].id) {
+                self.call(op::SFX, &[crate::guns::UZI_SFX, SFX_CHANNEL, crate::guns::UZI_VOLUME, 1]);
             } else {
                 let p = unsafe { (*self.w).shot_sound };
                 let snd = tbl(p, SHOT_SOUND_LEN, 2 * it as i64);
@@ -201,7 +243,11 @@ impl Ai {
                 }
             }
         }
-        // 8.
+    }
+
+    /// Launch step 8: the wear roll and the round of a shot.
+    pub(super) fn spend_round(&self) {
+        let slot = self.slot();
         if slot < 8 || self.sh_item_type(self.rd8(0), 2) == KIND_THROW {
             // a.
             if self.rd8(0) <= 0x0E {
@@ -234,7 +280,10 @@ impl Ai {
                 self.call(op::ITEM_COND, &[0, slot, 0, 1]);
             }
         }
-        // 9.
+    }
+
+    /// Launch step 9: an end point at most 20 pixels away is hit at once.
+    pub(super) fn near_impact(&self, dist: i32) {
         if dist <= 20 {
             self.wr16(0xC8, dist as u16);
             self.wr16(0xE4, self.rd16(0xDE));
@@ -253,8 +302,11 @@ impl Ai {
     // ---- Shot end ----
     pub(super) fn shot_end(&self, silent: u8, notify: u8) {
         let slot = self.slot();
+        // Mod gun_roles: while other pellets of the shot fly, only the record fields of this one end (no alert, no
+        // noise, the attack goes on).
+        let part = crate::guns::others(slot as usize) > 0;
         // 1.
-        if silent == 0 {
+        if silent == 0 && !part {
             if self.rd8(0x1D8) < 0x30 {
                 self.call(op::SHOT_ALERT, &[slot, notify as i32]);
             }
@@ -278,7 +330,7 @@ impl Ai {
         self.wr8(0x1BC, 1);
         // 3.
         unsafe {
-            if (*self.w).busy > 0 {
+            if (*self.w).busy > 0 && !part {
                 (*self.w).busy -= 1;
             }
         }
@@ -286,6 +338,20 @@ impl Ai {
 
     // ---- Projectile step (op 136) ----
     pub(super) fn projectile_step(&self) {
+        // Mod gun_roles: the pellets of a shot all step on the record's timer.
+        if self.rd8(0x1BF) == 3 && crate::guns::others(self.s) > 0 {
+            if self.rd32(0xCC) as i32 <= 0 {
+                self.volley_run(|a| {
+                    a.wr32(0xCC, 0);
+                    a.bullet_step();
+                });
+            }
+            return;
+        }
+        self.bullet_step();
+    }
+
+    fn bullet_step(&self) {
         let slot = self.slot();
         let g = |o: usize| s16(self.rd16(o) as i32);
         // 1.
@@ -326,7 +392,13 @@ impl Ai {
                 self.wr8(0x1FB, self.rd8(0x1FB).wrapping_add(1));
                 if step(prev, t.wrapping_sub(prev)) != t {
                     self.shot_end(0, 1);
-                    self.call(op::FIRE, &[slot]);
+                    if crate::guns::is_volley(self.s) {
+                        // Mod gun_roles: the frame ends the attack (One frame step 4) when no pellet flies and no
+                        // person still reacts to a hit.
+                        unsafe { (*self.w).active_slot = slot as u8 };
+                    } else {
+                        self.call(op::FIRE, &[slot]);
+                    }
                     self.wr16(0xE2, 0);
                     return;
                 }
@@ -353,7 +425,7 @@ impl Ai {
                 ];
                 let r = self.call_out(op::HIT_TEST, &args, &mut out);
                 self.wr8(0x1FF, out[0]);
-                if r != 0 {
+                if r != 0 && !(crate::guns::is_volley(self.s) && self.pellet_passes(t)) {
                     let x = g(0xE4) - 8;
                     let y = g(0xE6) - 6 - self.cdiv(g(0xF2), 600);
                     self.shot_end(0, 0);
@@ -399,6 +471,15 @@ impl Ai {
 
     // ---- Fire now (op 39) ----
     pub(super) fn fire_now(&self) {
+        // Mod gun_roles: the attack ends when the last pellet stops; the frame asks again.
+        if (self.rd8(0x1BF) == 3 || crate::guns::queued(self.s) > 0) && crate::guns::is_volley(self.s) {
+            return;
+        }
+        // Insert #16389: nor while a red drum waits; the frame asks again for the active slot.
+        if super::barrels::waiting() {
+            unsafe { (*self.w).active_slot = self.slot() as u8 };
+            return;
+        }
         // 1.
         if self.rd8(0x1D6) != 0 && matches!(self.rd8(0x1D1), 0x0B | 0x0C | 0x0E | 0x10) {
             self.wr8(0x1D1, 0);
@@ -438,6 +519,7 @@ impl Ai {
         }
         let landed = self.call(op::LAND_ITEM, &[slot, t, it as i32, c, x, y]) as i32;
         let t = if crate::fanfix::on(52) { s16(landed) } else { t };
+        crate::trace::roll(crate::trace::Roll::Dud { by: slot as u8, item: it, tile: t });
         if self.roll_explode(c) {
             self.impact_effect(t);
         }
@@ -495,12 +577,12 @@ impl Ai {
                 } else {
                     let mut d = self.random(4) + 1;
                     // Mod merc_perks (Insert #14316 slice 8b): Wink's Pitcher adds dexterity / 10 (c14451).
-                    // Insert #14744: his rock hits the head (PITCH_HEIGHT) and cuts breath PITCH_BREATH times (arg 6
+                    // Insert #14744: his rock hits the head (PITCH_HEIGHT) and takes PITCH_BREATH fatigue points (arg 6 < 0
                     // of op 110; other throwers pass 6 args as the original).
                     if crate::perks::pitcher(slot as usize, self.rd8(0x179)) {
                         d += crate::perks::pitch_damage_of(it, self.rd8(0x18C) as i32);
                         let (ph, pb) = (crate::perks::PITCH_HEIGHT, crate::perks::PITCH_BREATH);
-                        self.call(op::TAKE_DAMAGE, &[o as i32, ph, d, 1, slot, NONE_I, pb]);
+                        self.call(op::TAKE_DAMAGE, &[o as i32, ph, d, 1, slot, NONE_I, -pb]);
                     } else {
                         self.call(op::TAKE_DAMAGE, &[o as i32, 2500, d, 1, slot, NONE_I]);
                     }
@@ -511,8 +593,15 @@ impl Ai {
             // e.
             let d = s16(self.call(op::BULLET_DAMAGE, &[slot]) as i32);
             let h = s16(self.rd16(0xF2) as i32);
-            self.call(op::TAKE_DAMAGE, &[o as i32, h, d, 1, slot, NONE_I]);
-            if slot < 8 {
+            match crate::guns::round(self.s) {
+                0 => self.call(op::TAKE_DAMAGE, &[o as i32, h, d, 1, slot, NONE_I]),
+                // Mod ammo_types: the 8th argument = the type of the round, for the armour
+                k => self.call(op::TAKE_DAMAGE, &[o as i32, h, d, 1, slot, NONE_I, 1, k as i32]),
+            };
+            if crate::guns::is_volley(self.s) {
+                self.pellet_text(o);
+            }
+            if slot < 8 && crate::guns::once(self.s, 1) {
                 self.call(op::STAT_PRACTICE, &[slot, 8, 1, 0]);
             }
             return;
@@ -531,8 +620,10 @@ impl Ai {
             }
             return;
         }
+        // Insert #16389: a red drum waits for the end of the attack and keeps its tile until then.
+        super::barrels::hit(self.w, t, slot);
         // b.
-        if slot >= 0x28 && self.rd8(0x1D8) < 8 {
+        if slot >= 0x28 && self.rd8(0x1D8) < 8 && crate::guns::once(self.s, 2) {
             self.call(op::STAT_PRACTICE, &[self.rd8(0x1D8) as i32, 2, 1, 0]);
         }
         // c.
@@ -845,7 +936,7 @@ mod guard_tests {
         assert_eq!(off, Some(1000 + 0x5D), "mod off: retail rock lands");
     }
 
-    /// Insert #14744 Pitcher round 2: Wink's rock hits at PITCH_HEIGHT (head) with breath x PITCH_BREATH (arg 6);
+    /// Insert #14744 Pitcher round 2: Wink's rock hits at PITCH_HEIGHT (head) and takes PITCH_BREATH breath (arg 6 < 0);
     /// another merc or mod off = the retail 6 args (height 2500, torso).
     #[test]
     fn pitcher_rock_head_breath() {
@@ -855,10 +946,10 @@ mod guard_tests {
         let (on, other) = (rock_args(wink, 75), rock_args(50, 75));
         crate::perks::merc_perks_set(false);
         let off = rock_args(wink, 75);
-        assert_eq!(on, Some(vec![1, crate::perks::PITCH_HEIGHT, 8, 1, 0, NONE_I, crate::perks::PITCH_BREATH]));
+        assert_eq!(on, Some(vec![1, crate::perks::PITCH_HEIGHT, 8, 1, 0, NONE_I, -crate::perks::PITCH_BREATH]));
         assert_eq!(other, Some(vec![1, 2500, 1, 1, 0, NONE_I]));
         assert_eq!(off, Some(vec![1, 2500, 1, 1, 0, NONE_I]));
-        assert_eq!((crate::perks::PITCH_HEIGHT, crate::perks::PITCH_BREATH), (5000, 2));
+        assert_eq!((crate::perks::PITCH_HEIGHT, crate::perks::PITCH_BREATH), (5000, 3000));
     }
 
     /// Insert #14893 part 2: Wink's ball damage follows the ball (+ 2 baseball / + 2 worn / + 4 spiked over his rock

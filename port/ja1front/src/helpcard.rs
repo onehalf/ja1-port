@@ -39,6 +39,8 @@ pub struct Switches {
     pub hold_hint: bool,
     pub item_ping: bool,
     pub enemy_row: bool,
+    /// #123 burst (Insert #16242 part 4): key B with an Uzi in the hand.
+    pub burst: bool,
     /// #98 ui_revamp (Insert #15468): PgUp / PgDn zoom the map instead of the 1.13b view modes.
     pub ui_revamp: bool,
 }
@@ -53,6 +55,7 @@ impl Switches {
             hold_hint: crate::holdhint::hint_on(),
             item_ping: crate::cursor::item_ping_on(),
             enemy_row: crate::enemyrow::on(),
+            burst: ja1logic::guns::bursts_on(),
             ui_revamp: crate::uirevamp::on(),
         }
     }
@@ -67,6 +70,7 @@ pub enum Need {
     HoldHint,
     ItemPing,
     EnemyRow,
+    Burst,
     /// A 1.13b row that ui_revamp replaces (shown among the 1.13b rows while the mod is off).
     Old113,
     /// The ui_revamp row that replaces it (a mod row).
@@ -82,6 +86,7 @@ impl Need {
             Need::HoldHint => s.hold_hint,
             Need::ItemPing => s.item_ping,
             Need::EnemyRow => s.enemy_row,
+            Need::Burst => s.burst,
             Need::Old113 => !s.ui_revamp,
             Need::UiRevamp => s.ui_revamp,
         }
@@ -260,6 +265,8 @@ fn setup_parent_off(o: &crate::config::Opt) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Tab(crate::config::Cat),
+    /// The card and box rows of the setup tab DISPLAY (INFO_KEYS): one group of all its live rows is longer than a column.
+    Info,
     UiRevamp,
 }
 
@@ -267,7 +274,9 @@ impl Group {
     /// The head word of the group.
     pub fn name(self) -> &'static str {
         match self {
+            Group::Tab(crate::config::Cat::Display) => "VIEW",
             Group::Tab(c) => c.name(),
+            Group::Info => "INFO",
             Group::UiRevamp => "UI REVAMP (EXPERIMENTAL)",
         }
     }
@@ -275,15 +284,25 @@ impl Group {
     /// The order of the groups on the page: the tabs in strip order, then UI REVAMP (sheet 2).
     fn rank(self) -> usize {
         match self {
-            Group::Tab(c) => c as usize,
-            Group::UiRevamp => crate::config::Cat::ALL.len(),
+            Group::Tab(c) => 2 * c as usize,
+            Group::Info => 2 * crate::config::Cat::Display as usize + 1,
+            Group::UiRevamp => 2 * crate::config::Cat::ALL.len(),
         }
     }
 }
 
+/// The live rows of the group INFO.
+pub const INFO_KEYS: [&str; 5] = ["stat_tips", "stat_progress", "item_stats", "short_text", "item_voice"];
+
 /// The MODS group of option `o`.
 pub fn group_of(o: &crate::config::Opt) -> Group {
-    if o.parent == Some("ui_revamp") { Group::UiRevamp } else { Group::Tab(o.cat) }
+    if o.parent == Some("ui_revamp") {
+        Group::UiRevamp
+    } else if INFO_KEYS.contains(&o.key) {
+        Group::Info
+    } else {
+        Group::Tab(o.cat)
+    }
 }
 
 /// One MODS line: a group head or row k (index into `mod_keys`).
@@ -768,8 +787,9 @@ pub fn mods_help(k: usize) -> String {
     }
     let key = mod_keys()[k];
     let i = crate::config::OPTS.iter().position(|o| o.key == key).expect("a config key");
-    let off = crate::config::parent_index(i).is_some_and(|q| value_now(&crate::config::OPTS[q]) == 0);
-    crate::config::opt_help(i, off)
+    let off = crate::config::needs_index(i).is_some_and(|q| value_now(&crate::config::OPTS[q]) == 0);
+    let dg = crate::config::OPTS.iter().find(|o| o.key == "dg_mercs").is_some_and(|o| value_now(o) == 1);
+    crate::config::merc_total(crate::config::opt_help(i, off), dg)
 }
 
 /// The VOLUME rows' help (Insert #14638 todo 4, #14644: SOUND = effects and voices).
@@ -907,6 +927,8 @@ pub const ROWS: &[Row] = &[
     r(1, 0, "WHEEL", "CARD ROWS, SHIFT: PAGE", Need::QolKeys, &["Mouse wheel (Quick keys on)"]),
     r(1, 0, "HOLD RIGHT", "HINT BOX OF THE WAYS", Need::HoldHint, &["Right button hold (Hold hint on)"]),
     r(1, 0, "REST ON A MARK", "THE MARK'S CARD", Need::SpottedEye, &["Rest the mouse on a merc mark (Face marks on)"]),
+    // (key B too: the KEYS page has no free row with all mods on)
+    r(1, 0, "B, LEFT ON III", "GUN: SINGLE / BURST", Need::Burst, &["B (burst gun in the hand, Uzi + burst or New guns on)", "Left click on the three cartridges of a burst gun (Uzi + burst or New guns on)"]),
 ];
 
 /// The rows of `page`, column `col`, that show with switches `s`: the 1.13b rows, then the mod rows.
@@ -932,7 +954,17 @@ fn col_x(page: usize, col: u8) -> i32 {
 
 /// Mod text in font 0: the sheet glyphs, but `+ < > * %` from the extras table (glyphs.rs). `sh` 0 = no shadow.
 pub fn mod_text(p: &mut Painter, s: &str, mut x: i32, y: i32, fg: u8, sh: u8) -> i32 {
-    for &b in s.as_bytes() {
+    for ch in s.chars() {
+        if let Some(w) = crate::glyphs::russian_w(ch) {
+            for (i, j, ink) in crate::glyphs::russian(ch) {
+                if ink || sh != 0 {
+                    p.put(x + i, y - 1 + j, if ink { fg } else { sh });
+                }
+            }
+            x += w;
+            continue;
+        }
+        let b = ch as u32 as u8;
         if crate::glyphs::has(b) {
             for (i, j, ink) in crate::glyphs::pixels(b) {
                 if b == b'%' {
@@ -1007,8 +1039,11 @@ pub fn mods_only_parent_on() -> bool {
 
 /// mods_only_parent_on with the option values from `value` (unit tests: the live values are shared by every thread).
 fn mods_only_parent_on_by(value: impl Fn(&crate::config::Opt) -> usize) -> bool {
-    crate::config::OPTS.iter().filter(|o| o.ui == crate::config::Ui::Mods).filter_map(|o| o.parent)
-        .any(|pk| crate::config::OPTS.iter().find(|q| q.key == pk).is_some_and(|q| value(q) != 0))
+    crate::config::OPTS.iter().filter(|o| o.ui == crate::config::Ui::Mods).any(|o| match o.parent {
+        Some(pk) => crate::config::OPTS.iter().find(|q| q.key == pk).is_some_and(|q| value(q) != 0),
+        // Item voice has no parent: muted, it keeps the page in reach, so a player can turn the voice on again
+        None => value(o) != o.b113,
+    })
 }
 
 /// The pages that have a tab now (page indices): all, or MODS alone.
@@ -1563,7 +1598,7 @@ mod tests {
                 assert!(60 + vw <= MOD_COL_W, "{}: value {} {} px", o.key, v.2, vw);
             }
         }
-        for g in [Group::UiRevamp].into_iter().chain(crate::config::Cat::ALL.map(Group::Tab)) {
+        for g in [Group::UiRevamp, Group::Info].into_iter().chain(crate::config::Cat::ALL.map(Group::Tab)) {
             assert!(6 + text_w(&p, g.name()) + 2 <= MOD_COL_W, "head {} too wide", g.name());
         }
     }
@@ -1584,13 +1619,11 @@ mod tests {
         for o in OPTS.iter() {
             // a row hidden while its setup-only parent is off still has its MODS row (with the parent on)
             let mods_row = keys.contains(&o.key) || (o.live && setup_parent_off(o) && !o.not_on_mods());
-            assert!(o.setup_row() || mods_row || matches!(o.ui, Ui::Log | Ui::Tab), "{} has no surface", o.key);
+            assert!(o.setup_row() || mods_row || matches!(o.ui, Ui::Log | Ui::Tab | Ui::File), "{} has no surface", o.key);
             assert!(!(mods_row && o.not_on_mods()));
         }
-        // every MODS-only row has a parent mod (the `mods_alone` gate reads it)
-        for o in &mods_only {
-            assert!(o.parent.is_some(), "{} has no parent", o.key);
-        }
+        // a MODS-only row has a parent mod (the `mods_alone` gate reads it); Item voice opens the gate itself while muted
+        assert_eq!(mods_only.iter().filter(|o| o.parent.is_none()).map(|o| o.key).collect::<Vec<_>>(), ["item_voice"]);
         // the alone card: one tab (MODS), it opens on MODS, Left / Right keep it
         set_alone(true);
         let mut c = Card::open();
@@ -1680,7 +1713,7 @@ mod tests {
         let heads: Vec<Group> = pl.iter().filter_map(|p| match p.what { Line::Head(c) => Some(c), _ => None }).collect();
         // the UI REVAMP (EXPERIMENTAL) head only while its rows show (UI revamp on)
         let revamp = keys.iter().any(|k| mod_opt_of(k).parent == Some("ui_revamp"));
-        let want_heads = [Group::Tab(Cat::Controls), Group::Tab(Cat::Info), Group::Tab(Cat::View), Group::UiRevamp];
+        let want_heads = [Group::Tab(Cat::Controls), Group::Info, Group::Tab(Cat::Display), Group::UiRevamp];
         assert_eq!(heads, want_heads[..3 + revamp as usize]);
         // every row once
         let mut rows: Vec<usize> = pl.iter().filter_map(|p| match p.what { Line::Row(k) => Some(k), _ => None }).collect();
@@ -1697,8 +1730,8 @@ mod tests {
             assert_eq!(mod_at(sh, x0 + 3, y0 + 3), Some(k));
         }
         let at = |w: Line| pl.iter().find(|p| p.what == w).map(|p| (p.sheet, p.col, p.line)).unwrap();
-        assert_eq!((at(Line::Head(Group::Tab(Cat::Controls))), at(Line::Head(Group::Tab(Cat::View))),
-                    at(Line::Head(Group::Tab(Cat::Info)))),
+        assert_eq!((at(Line::Head(Group::Tab(Cat::Controls))), at(Line::Head(Group::Tab(Cat::Display))),
+                    at(Line::Head(Group::Info))),
                    ((0, 0, 0), (0, 1, 0), (0, 0, 6)));
         if revamp {
             assert_eq!(at(Line::Head(Group::UiRevamp)), (1, 0, 0));
@@ -1734,8 +1767,8 @@ mod tests {
         let at = |w: Line| pl.iter().find(|p| p.what == w).map(|p| (p.sheet, p.col, p.line)).unwrap();
         assert_eq!(sheets_of(&pl), 2);
         assert_eq!(at(Line::Head(Group::UiRevamp)), (1, 0, 0));
-        assert_eq!((at(Line::Head(Group::Tab(Cat::Controls))), at(Line::Head(Group::Tab(Cat::View))),
-                    at(Line::Head(Group::Tab(Cat::Info)))),
+        assert_eq!((at(Line::Head(Group::Tab(Cat::Controls))), at(Line::Head(Group::Tab(Cat::Display))),
+                    at(Line::Head(Group::Info))),
                    ((0, 0, 0), (0, 1, 0), (0, 0, 6)));
         // VOLUME on sheet 1, right column, under VIEW with Last seen shown
         assert_eq!(vol_head_of(&pl), (0, 1, 9));
@@ -1796,8 +1829,8 @@ mod tests {
         use crate::config::Cat;
         let g = Group::Tab;
         let mut items = vec![(g(Cat::Controls), false); 6];
-        items.extend([(g(Cat::View), false); 5]);
-        items.push((g(Cat::View), true));
+        items.extend([(g(Cat::Display), false); 5]);
+        items.push((g(Cat::Display), true));
         items.extend([(g(Cat::Rules), false); 12]);
         items.extend([(g(Cat::Campaign), false), (g(Cat::Campaign), true), (g(Cat::Campaign), true)]);
         let pl = mods_layout(&items);
@@ -1817,7 +1850,7 @@ mod tests {
         assert_eq!(pl.len(), items.len() + 4);
         assert!(pl.iter().map(|p| p.sheet).max() == Some(1), "no sheet 2");
         // MAP (6 rows + head) does not fit under CONTROLS (7 lines): it starts the right column
-        assert_eq!(pl.iter().find(|p| p.what == Line::Head(g(Cat::View))).map(|p| (p.col, p.line)), Some((1, 0)));
+        assert_eq!(pl.iter().find(|p| p.what == Line::Head(g(Cat::Display))).map(|p| (p.col, p.line)), Some((1, 0)));
     }
 
     /// Insert #15806 part 3: groups that fit no single sheet pack sheet by sheet (whole groups, the most that fit in
@@ -1828,12 +1861,12 @@ mod tests {
         let g = Group::Tab;
         // 4 + 7 + 5 + 4 rows: CONTROLS + INFO left (12 lines), VIEW right; UI REVAMP alone on sheet 2
         let mut items = vec![(g(Cat::Controls), false); 4];
-        items.extend([(g(Cat::View), false); 7]);
-        items.extend([(g(Cat::Info), false); 5]);
+        items.extend([(g(Cat::Display), false); 7]);
+        items.extend([(Group::Info, false); 5]);
         items.extend([(Group::UiRevamp, false); 4]);
         let pl = mods_layout(&items);
         let head = |w: Group| pl.iter().find(|p| p.what == Line::Head(w)).map(|p| (p.sheet, p.col, p.line)).unwrap();
-        assert_eq!([head(g(Cat::Controls)), head(g(Cat::View)), head(g(Cat::Info)), head(Group::UiRevamp)],
+        assert_eq!([head(g(Cat::Controls)), head(g(Cat::Display)), head(Group::Info), head(Group::UiRevamp)],
                    [(0, 0, 0), (0, 1, 0), (0, 0, 6), (1, 0, 0)]);
         assert_eq!(pl.len(), items.len() + 4);
         let mut seen = std::collections::HashSet::new();
@@ -1851,7 +1884,7 @@ mod tests {
     fn mods_layout_edge_cases() {
         // mutant hardening 2026-12-04: synthetic group sizes that pick other code paths than the real page
         let g = |n: usize, c: crate::config::Cat| vec![(Group::Tab(c), false); n];
-        use crate::config::Cat::{Controls as A, Info as C, View as B};
+        use crate::config::Cat::{Controls as A, Display as B, Rules as C};
         let head = |pl: &[Place], w: Group| pl.iter().find(|p| p.what == Line::Head(w)).map(|p| (p.sheet, p.col, p.line)).unwrap();
         let row = |pl: &[Place], i: usize| pl.iter().find(|p| p.what == Line::Row(i)).map(|p| (p.sheet, p.col, p.line)).unwrap();
         // 11 + 2 + 2 rows: a group of MOD_ROWS - 1 rows still packs (an empty line before C; the flow has none)
@@ -1872,7 +1905,7 @@ mod tests {
     #[test]
     fn group_names() {
         assert_eq!(Group::UiRevamp.name(), "UI REVAMP (EXPERIMENTAL)");
-        assert_eq!(Group::Tab(crate::config::Cat::View).name(), "VIEW");
+        assert_eq!(Group::Tab(crate::config::Cat::Display).name(), "VIEW");
     }
 
     #[test]
@@ -1892,11 +1925,13 @@ mod tests {
         assert!(mods_alone_if(false, true));
         assert!(!mods_alone_if(true, true) && !mods_alone_if(false, false) && !mods_alone_if(true, false));
         // ui_revamp owns MODS-only rows (Edge scroll ...); fullscreen owns none
-        let on = |k: &'static str| move |o: &crate::config::Opt| usize::from(o.key == k);
+        // (item_voice is on in 1.13b: on in every case but the last)
+        let on = |k: &'static str| move |o: &crate::config::Opt| usize::from(o.key == k || o.key == "item_voice");
         assert!(mods_only_parent_on_by(on("ui_revamp")));
         assert!(mods_only_parent_on_by(on("turn_warn")));
         assert!(!mods_only_parent_on_by(on("fullscreen")));
-        assert!(!mods_only_parent_on_by(|_| 0));
+        assert!(!mods_only_parent_on_by(on("item_voice")));
+        assert!(mods_only_parent_on_by(|_| 0), "Item voice muted: the page stays in reach");
     }
 
     #[test]
@@ -2220,15 +2255,17 @@ mod tests {
         assert_eq!((b.len(), m.iter().map(|r| (r.key, r.words)).collect::<Vec<_>>()), (10, vec![("PGUP PGDN", "MAP ZOOM")]));
         assert!(rows(0, 1, &off).0.iter().any(|r| r.words == "VIEW MODE"));
         let all = Switches { qol_keys: true, aim_chance: true, stat_tips: true, spotted_eye: true, hold_hint: true,
-                             item_ping: true, enemy_row: true, ui_revamp: true };
-        assert_eq!(rows(1, 0, &all).1.len(), 4);
+                             item_ping: true, enemy_row: true, burst: true, ui_revamp: true };
+        assert_eq!(rows(1, 0, &all).1.len(), 5);
+        let uzi = Switches { burst: true, ..off };
+        assert_eq!(rows(1, 0, &uzi).1.iter().map(|r| r.key).collect::<Vec<_>>(), ["B, LEFT ON III"]);
     }
 
     /// Every row fits the card: no row past the footer line, no text past the card's right edge.
     #[test]
     fn rows_fit_the_card() {
         let all = Switches { qol_keys: true, aim_chance: true, stat_tips: true, spotted_eye: true, hold_hint: true,
-                             item_ping: true, enemy_row: true, ui_revamp: true };
+                             item_ping: true, enemy_row: true, burst: true, ui_revamp: true };
         for page in 0..PAGES.len() {
             for col in 0..2u8 {
                 let (b, m) = rows(page, col, &all);

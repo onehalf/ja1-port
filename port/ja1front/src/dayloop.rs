@@ -76,7 +76,7 @@ impl DayLoop {
             for n in ["OFFICE.SAV", "DAY.SAV", "QUICK.SAV"] {
                 let p = dir.join(n);
                 // SPEC GAP: a file that is not there is no error; any other delete error prints the same line.
-                if let Err(e) = std::fs::remove_file(&p) {
+                if let Err(e) = std::fs::remove_file(crate::iso::any_case(&p)) {
                     if e.kind() != std::io::ErrorKind::NotFound {
                         crate::elog!("save: {}: {}", p.display(), e);
                     }
@@ -87,10 +87,29 @@ impl DayLoop {
         }
         let p = dir.join(name);
         // Insert #14698 part A: only the write is atomic (the deletes above keep the 1.13b order).
-        if !crate::savewrite::write_save(&p, &w.save_bytes(), &w.profiles) {
+        if !crate::savewrite::write_save(&p, &w.save_bytes(), &w.profiles, &w.stash_records) {
             self.trace_line(format!("save failed {}", name));
+        } else {
+            crate::events::saved("continue", w.day);
         }
     }
+}
+
+/// The world `w` kept for "Restart this day" or "Abort this day".
+/// Insert #16326 part 5: with the trait states and the DAY LOG of now.
+fn day_copy(w: &World) -> Box<World> {
+    let mut c = Box::new(w.clone());
+    c.side = Some(std::sync::Arc::new(crate::sidesave::State::now()));
+    c
+}
+
+/// The kept copy `c` is the world again, with its trait states and its DAY LOG; no pellet is in flight.
+fn back_to(w: &mut World, c: &World) {
+    *w = c.clone();
+    if let Some(s) = &c.side {
+        s.put(&c.soldiers);
+    }
+    ja1logic::guns::volleys_clear();
 }
 
 /// Op 292 corpse_ask (strategic.md "Corpse export" step 2): "Dish out $AMOUN for corpse export?" with the cost
@@ -294,9 +313,9 @@ impl Play {
             self.host.day_phase = false;
             return (m, w.day);
         }
-        self.day.office = Some(Box::new(w.clone()));
         // #103 rule 10: what the night changed (enemy moves, sectors lost) before the sunrise starts a new watch.
         crate::daylog::watch(w.day, clock_minute(w), &w.sector_state, w.cur_sector, &w.soldiers);
+        self.day.office = Some(day_copy(w)); // after the watch: its log is the log of OFFICE.DLG
         self.day.write_save("OFFICE.SAV", w, true);
         Session::new(w, &mut self.host).sunrise();
         self.day.trace_at("sunrise", w);
@@ -778,7 +797,7 @@ impl Play {
         // #103 rule 10: fires from the day map go into the DAY LOG before the day save.
         let start = crate::world::Clock::new(); // the day starts at 07:00 (the clock fields are set later)
         crate::daylog::team_watch(w.day, start.hour as i32 * 60 + start.minute as i32, &w.soldiers, &w.profiles);
-        self.day.day_save = Some(Box::new(w.clone()));
+        self.day.day_save = Some(day_copy(w));
         self.day.write_save("DAY.SAV", w, false);
         // #69 recorder (record.rs): a copy of the day save, read only.
         if crate::record::on() {
@@ -794,12 +813,15 @@ impl Play {
     /// this day take the day files of the save folder.
     pub fn continue_day(&mut self, w: &mut World, iso: &str, exe: &str) -> Result<i16, String> {
         self.sector_head();
-        let t = self.quick_restore(w)?;
-        crate::events::loaded("continue");
         let dir = self.day.save_dir.clone();
         let load = |f: &str| dir.as_ref().and_then(|d| World::load(iso, exe, &d.join(f).to_string_lossy()).ok());
-        self.day.day_save = Some(Box::new(load("DAY.SAV").unwrap_or_else(|| w.clone())));
-        self.day.office = load("OFFICE.SAV").map(Box::new);
+        // Insert #16326 part 5: the two copies first. A load sets the trait states, the DAY LOG, the campaign seed and the
+        // start-of-day rows of the run, and the day goes on with those of QUICK.SAV.
+        let (day, office) = (load("DAY.SAV"), load("OFFICE.SAV"));
+        let t = self.quick_restore(w)?;
+        crate::events::loaded("continue");
+        self.day.day_save = Some(day.map_or_else(|| day_copy(w), Box::new));
+        self.day.office = office.map(Box::new);
         self.day.trace_at("tactical 1", w);
         Ok(t)
     }
@@ -813,7 +835,7 @@ impl Play {
         let keep = crate::ctlpanel::sound_switches(w);
         if !restart {
             if let Some(o) = self.day.office.as_ref() {
-                *w = (**o).clone();
+                back_to(w, o);
                 crate::ctlpanel::put_sound_switches(w, keep);
                 self.day.trace_at("load OFFICE.SAV", w);
                 self.left = true;
@@ -824,7 +846,7 @@ impl Play {
             }
         }
         let d = self.day.day_save.as_ref().ok_or("abort: no day start copy of the world")?;
-        *w = (**d).clone();
+        back_to(w, d);
         crate::ctlpanel::put_sound_switches(w, keep);
         self.day.trace_at("load DAY.SAV", w);
         let (iso, exe) = self.files.clone().ok_or("abort: no CD image / JA.EXE for the sector entry")?;
@@ -876,6 +898,7 @@ impl Play {
             return Err(format!("traverse: sector {} is not a tactical sector (0..59)", cur));
         }
         crate::strips::clear_lost_shade(); // TraverseMove 0x316B0 reloads the strip.
+        ja1logic::guns::volleys_clear(); // Insert #16326 part 5: no pellet of the old sector
         let ts = crate::enter::fill_map(w, iso)?;
         w.tileset = ts;
         w.accounts[0x98] = ts; // g_tileset 0x22A038: LoadTerrainTileset in TraverseMove 0x315DC, saved at file 20836
@@ -909,6 +932,7 @@ impl Play {
         self.host.noise_msg = None;
         self.host.sight = Default::default();
         self.host.anims = Default::default();
+        w.props = Default::default();
         // sound.md: the new sector's soldiers give the tactical bank.
         self.host.sound.load_tactical(&w.soldiers);
         Ok(())
@@ -942,7 +966,8 @@ impl Play {
         // #73: the start-of-day stats go beside it (QUICK.SAV keeps the original's layout).
         crate::savewrite::write_side(&dir.join(QUICK_STS), &day_stats_file(&f, &w.day_stats,
             &crate::progview::day_rows_bytes(&crate::progview::day_rows())));
-        crate::sidesave::after_write(&qp, &f, &w.profiles);
+        crate::sidesave::after_write(&qp, &f, &w.profiles, &w.stash_records);
+        crate::events::saved("quick", w.day);
         Ok(f.len())
     }
 
@@ -961,11 +986,14 @@ impl Play {
         crate::music::with(|m| if m.playing() > 0 { m.stop_theme() });
         self.host.sound.stop_all();
         // Steps 4 and 5.
-        let jagged = crate::iso::Iso::open(&iso).and_then(|mut d| d.read("DAT/JAGGED.DAT")).map_err(|e| format!("{}: {}", iso, e))?;
+        let jagged = crate::jagged_dat(&iso, &exe).map_err(|e| format!("{}: {}", iso, e))?;
         let theme = crate::quicksave::restore(w, &jagged, &q)?;
+        ja1logic::guns::volleys_clear(); // Insert #16326 part 5: no pellet of the game before
+        crate::gunsave::stash_load(&dir.join("QUICK.SAV"), &q, &mut w.stash_records);
         crate::events::loaded("quick");
         // Insert #14895: an old QUICK.SAV may hold Wink's baseball in the eyes place.
         ja1logic::perks::ball_place_fix(&mut w.soldiers);
+        crate::gunsave::retire_snubs(&mut w.soldiers, &mut w.ground_items, &mut w.tmp_files);
         let sts = std::fs::read(crate::iso::any_case(&dir.join(QUICK_STS))).ok().and_then(|b| day_stats_from(&q, &b));
         w.day_stats = sts.map(|s| s.0).unwrap_or_else(|| crate::world::day_stats_of(&w.soldiers));
         // Insert #15143 part 2c: the start-of-day progress rows from QUICK.STS; an old QUICK.STS (no rows) or none
@@ -982,6 +1010,7 @@ impl Play {
             return Err(format!("quick restore: sector {} is not a tactical sector (0..59)", cur));
         }
         self.host.anims = Default::default();
+        w.props = Default::default();
         self.host.anims.from_block(&w.tile_anim_block);
         self.host.anims.fx_timers_from(&w.fx_anims);
         w.tile_frames = self.host.anims.sprite_frames();
@@ -1077,6 +1106,7 @@ impl Play {
         self.host.noise_msg = None;
         self.host.sight = Default::default();
         self.host.anims = Default::default();
+        w.props = Default::default();
         self.host.sunrise_shown = false;
         self.sector_start(w);
         Ok(())
@@ -1264,6 +1294,101 @@ fn pal_sum(p: &[u8; 768]) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    /// Insert #16326 part 5: Restart this day and Abort this day put the trait states and the DAY LOG back to the same
+    /// copy as the world, with no save folder too; a continued day goes on with the state of QUICK.SAV, not of the DAY.SAV
+    /// and OFFICE.SAV that are read for the two copies. No flash or bullet of the old game stays.
+    #[test]
+    fn day_copies_hold_the_side_state() {
+        crate::sidesave::run_alone("dayloop::tests::day_copies_hold_the_side_state", day_copies_case);
+    }
+
+    fn day_copies_case() {
+        use crate::world::World;
+        use ja1logic::{guns, perks as pk};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        std::env::set_var("JA1_UI_REVAMP", "1");
+        pk::merc_perks_set(true);
+        ja1logic::fanfix::extra_set(1 << (guns::GUN_ROLES - 1) | 1 << (guns::MORE_GUNS - 1));
+        // state k: no merc is on the team, so no turn changes it
+        let set = |k: u8| {
+            pk::alone_set(&[k, 0, k]);
+            pk::murder_set(&[k, pk::IVAN]);
+            pk::concussion_set(&[]);
+            pk::concuss(3, 40 + k, 5);
+            crate::daylog::clear();
+            (0..k).for_each(|i| crate::daylog::log(i as i32 + 1, 600, "LINE"));
+            guns::campaign_set(1000 + k as u32);
+            guns::left_set(vec![(k, [0x6E; 10])]);
+        };
+        let state = || (pk::alone_bytes()[0], pk::murder_bytes()[0], pk::concussion_bytes(), crate::daylog::get().lines.len(), guns::campaign(), guns::left());
+        let flash = || guns::flash_add(guns::Flash { slot: 0, at: (0, 0), dir: (0, 1), smoke: true, age: 0 }, (0, 0));
+        let want = |k: u8| { set(k); state() };
+        let (w1, w2, w3) = (want(1), want(2), want(3));
+        let mut w = World::new_game(iso, exe, 0, 0).unwrap();
+        w.cur_sector = 0;
+        let mut p = crate::play::Play::new(1);
+        p.files = Some((iso.into(), exe.into()));
+
+        // no save folder
+        set(1);
+        p.day.office = Some(super::day_copy(&w));
+        set(2);
+        p.day_enter(&mut w, iso, exe).unwrap();
+        for (restart, want) in [(true, &w2), (true, &w2), (false, &w1), (true, &w2)] {
+            set(3);
+            flash();
+            p.abort_day(&mut w, restart).unwrap();
+            assert_eq!((&state(), guns::flashes().len()), (want, 0), "no folder, restart {restart}");
+        }
+
+        // a save folder: the day goes on from QUICK.SAV
+        let d = std::env::temp_dir().join(format!("ja1-day-copies-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        p.day.save_dir = Some(d.clone());
+        for (k, n) in [(1, "OFFICE.SAV"), (2, "DAY.SAV")] {
+            set(k);
+            assert!(crate::savewrite::write_save(&d.join(n), &w.save_bytes(), &w.profiles, &w.stash_records));
+        }
+        set(3);
+        p.quick_save(&mut w).unwrap();
+        for day_file in [true, false] {
+            if !day_file {
+                std::fs::remove_file(d.join("DAY.SAV")).unwrap(); // the copy is then the quick save
+            }
+            let mut p = crate::play::Play::new(1);
+            p.files = Some((iso.into(), exe.into()));
+            p.day.save_dir = Some(d.clone());
+            set(4);
+            flash();
+            p.continue_day(&mut w, iso, exe).unwrap();
+            assert_eq!((&state(), guns::flashes().len()), (&w3, 0), "continue, DAY.SAV {day_file}");
+            for (restart, want) in [(true, if day_file { &w2 } else { &w3 }), (false, &w1)] {
+                set(4);
+                p.abort_day(&mut w, restart).unwrap();
+                assert_eq!(&state(), want, "after continue, DAY.SAV {day_file}, restart {restart}");
+            }
+        }
+        set(4);
+        flash();
+        p.quick_restore(&mut w).unwrap();
+        assert_eq!((&state(), guns::flashes().len()), (&w3, 0), "quick restore");
+        // the squad comes to another sector
+        flash();
+        p.squad_lost_move(&mut w).unwrap();
+        assert_eq!(guns::flashes().len(), 0, "squad lost");
+        flash();
+        let office = d.join("OFFICE.SAV");
+        World::load(iso, exe, office.to_str().unwrap()).unwrap();
+        assert_eq!((&state(), guns::flashes().len()), (&w1, 0), "load");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// load_moved: the view jumps to the selected merc's tile; with no merc selected (8) there is no jump.
     #[test]
     fn the_view_jump_needs_a_selected_merc() {

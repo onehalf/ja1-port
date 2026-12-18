@@ -34,10 +34,32 @@ pub fn take_grants() -> Vec<(u8, u8)> {
 pub enum Roll {
     /// fire_gun step 5: shooter, chance to hit (op 46), the roll 1..100 compared with it (a hit when roll <= chance).
     Hit { by: u8, chance: i32, roll: i32 },
+    /// Mod gun_roles: the same for the 2nd and later pellets of a shotgun shot.
+    Pellet { by: u8, chance: i32, roll: i32 },
     /// bullet_damage (op 175): shooter, weapon damage, factor (100 - range fall + roll + aim / 2), result (at least 1).
     Dmg { by: u8, base: i32, factor: i32, dmg: i32 },
     /// hit_location (op 180): target, part (1 head, 2 torso, 3 legs), damage in, damage armour took, damage out.
     Loc { to: u8, part: u8, dmg_in: i32, armour: i32, dmg_out: i32 },
+    /// gun_jam (op 68) step 5: the gun in hand jams: merc, item row of the gun, its condition.
+    Jam { by: u8, gun: u8, cond: i32 },
+    /// gun_jam step 3: a try to clear the jam, and whether it worked.
+    Unjam { by: u8, gun: u8, cond: i32, ok: bool },
+    /// Launch step 3 of a thrown item: thrower, item type, target tile.
+    Throw { by: u8, item: u8, tile: i32 },
+    /// Projectile impact step 2 "Explosive": the thrown item did not go off; it lies on the tile.
+    Dud { by: u8, item: u8, tile: i32 },
+    /// Explode (op 90): the thrower (0x30 and up = nobody), the tile, the kind (2, 3 explosion, 4..9 gas and stun).
+    Blast { by: u8, tile: i32, kind: i32 },
+    /// Red drum (barrels.rs): it goes off now: who started it (0x30 and up = nobody), its tile, by a shot or by a blast.
+    Barrel { by: u8, tile: i32, shot: bool },
+    /// Blast tile: a soldier in the blast: damage before armour, stun, the item in hand and its condition before and after.
+    Blasted { to: u8, kind: i32, dmg: i32, stun: i32, item: u8, cond: (i32, i32) },
+    /// Fire gun after step 5 (Insert #16426 part 2): one attack with a gun. `gun` = item row of the gun in hand
+    /// (attack.rs hand_row), `round` = the type of its rounds (ammo.rs in_gun), `mode` 0 single, 1 burst, 2 pellets,
+    /// `n` = bullets or pellets, `aim` = aim clicks, `chance` = the chance of the first bullet, `from` / `at` = tiles,
+    /// `target` = the soldier on `at` (0xFF = nobody), `dist` = tile distance, `ap` = AP before the shot's spend,
+    /// `cost` = the AP of that spend, `rounds` / `cond` = the gun's rounds and condition at the record.
+    Fire { by: u8, gun: u8, round: u8, mode: u8, n: u8, aim: i32, chance: i32, from: i32, at: i32, target: u8, dist: i32, ap: i32, cost: i32, rounds: i32, cond: i32 },
 }
 
 static ROLLS_ON: AtomicBool = AtomicBool::new(false);
@@ -52,6 +74,11 @@ pub fn set_rolls(on: bool) {
             g.clear();
         }
     }
+}
+
+/// Are the roll records on? (A record that costs work is made only then.)
+pub(crate) fn rolls_on() -> bool {
+    ROLLS_ON.load(Ordering::Relaxed)
 }
 
 pub(crate) fn roll(r: Roll) {
@@ -81,6 +108,7 @@ mod tests {
     /// Other unit tests may record too while this one runs, so it looks only at its own marker values.
     #[test]
     fn records_on_off_and_cap() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // (one switch for all tests)
         let mine = |v: &[Roll]| v.iter().filter_map(|r| match *r { Roll::Hit { by: 77, chance, .. } => Some(chance), _ => None }).collect::<Vec<_>>();
         set_rolls(false);
         roll(Roll::Hit { by: 77, chance: 1, roll: 1 });

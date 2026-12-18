@@ -1258,7 +1258,7 @@ impl Aim {
     /// (4 + 44 (n mod 5), 95 + 38 (n / 5)) .. (+42, +36)); the answer = an item was hit.
     fn item_click(&mut self, w: &mut World, x: i32, y: i32, out: &mut Poll) -> bool {
         let pi = self.p(w);
-        let kit: Vec<u8> = w.profiles[pi * PROFILE + 0x50..pi * PROFILE + 0x5A].iter().copied().filter(|&t| t != 0).collect();
+        let kit = kit_rows(pi, &w.profiles[pi * PROFILE..(pi + 1) * PROFILE]);
         let Some(n) = (0..kit.len()).find(|&n| {
             let (ix, iy) = (4 + 44 * (n as i32 % 5), 95 + 38 * (n as i32 / 5));
             (ix..=ix + 42).contains(&x) && (iy..=iy + 36).contains(&y)
@@ -1284,7 +1284,7 @@ impl Aim {
         let count = if it.get(t as usize * 12 + 6).copied() == Some(1) { it.get(t as usize * 12 + 5).copied().unwrap_or(0) as i8 } else { 1 };
         let info = crate::ctlpanel::get(w, 6) != 0;
         let i = crate::iteminfo::Info { profile: pi as u8, t, count, value: 20, numbers: false, opt_info: info,
-                                        opt_sub: crate::ctlpanel::subtitles(w), short: crate::iteminfo::short_text_on(),
+                                        opt_sub: crate::ctlpanel::subtitles(w), short: crate::iteminfo::short_text_on(), entry: [0; 12],
                                         stats: crate::iteminfo::item_stats_on().then(|| crate::iteminfo::Stats {
                                             pal: crate::iteminfo::Pal::from_vga(&self.pal), ..Default::default() }) };
         let mut img = self.picture();
@@ -2022,7 +2022,7 @@ fn page_draw(p: &mut Painter, c: &crate::Common, d: &AimData, main: &invdraw::In
         let on = team_slot_in(soldiers, pi as u8);
         if on.map(|k| soldiers[k * SOLDIER + 0x19D] != 0).unwrap_or(true) {
             let mut i = 0;
-            for &t in pr[0x50..0x5A].iter().filter(|&&t| t != 0) {
+            for t in kit_rows(pi, pr) {
                 let (col, row) = (i % 5, i / 5);
                 let (x, y) = (8 + 44 * col, 95 + 38 * row);
                 let pic = main.item_types.get(t as usize * 12 + 4).copied().unwrap_or(0);
@@ -2032,7 +2032,7 @@ fn page_draw(p: &mut Painter, c: &crate::Common, d: &AimData, main: &invdraw::In
                 // height 8 - 1
                 let rec = main.item_names.get(t as usize * 15..t as usize * 15 + 15).unwrap_or(&[]);
                 let name = rec[..rec.iter().position(|&b| b == 0).unwrap_or(rec.len())].to_vec();
-                let (ls, _) = crate::msgbox::lines_wrap(&p.d.fonts[0].widths, &name, 39);    // 0x2186C: box width 40
+                let (ls, _) = crate::msgbox::lines_wrap(&p.d.fonts[0].widths, &name, kit_name_room(t));
                 for (k, l) in ls.iter().enumerate() {
                     p.text(l, x + 20, 92 + 22 + 38 * row + 7 * k as i32, true, 0x2A, 0xFE, 0);
                 }
@@ -2041,6 +2041,12 @@ fn page_draw(p: &mut Painter, c: &crate::Common, d: &AimData, main: &invdraw::In
         }
         p.buf[170 * PW as usize..176 * PW as usize].copy_from_slice(&below);
     }
+}
+
+/// The width of an item name on the gear page (0x2186C: box width 40, so 39). A gun of ours can use the whole column of
+/// 44 pixels: "Winchester" does not fit in 39, and its name then began with an empty line (Insert #16420 part 2).
+fn kit_name_room(t: u8) -> i32 {
+    if ja1logic::guns::row(t).is_some() { 43 } else { 39 }
 }
 
 /// The digits of the funds box (see `Aim::funds`), clipped to the box.
@@ -2173,6 +2179,14 @@ pub fn face_click_test(iso: &str, exe: &str, profiles: &mut [u8], soldiers: &[u8
 /// 0x21648: the page's mode byte 0x95F6C: 4 = dead, 0 = free to hire, 1 = away.
 fn page_mode(pr: &[u8]) -> u8 {
     if pr[0x2A] == 0 { 4 } else if pr[0x4B] == 0 { 0 } else { 1 }
+}
+
+/// The item rows of the start kit of profile `pi` (record `pr`), the empty places left out. Insert #16302 (mod more_guns):
+/// a gun of ours shows its own row, as the merc brings it (join.rs).
+fn kit_rows(pi: usize, pr: &[u8]) -> Vec<u8> {
+    let kit: [u8; 10] = std::array::from_fn(|i| pr[0x50 + i]);
+    let marks = ja1logic::guns::kit_marks(pi as i32, &kit);
+    kit.iter().zip(marks).filter(|x| *x.0 != 0).map(|(&t, b8)| ja1logic::guns::shown(t, b8)).collect()
 }
 
 /// 0x50B04: how many of the 8 team records are in the game (+0x182) with profile `p` (+0x179) and hired only in this
@@ -2671,6 +2685,76 @@ mod count_tests {
             out.lines.extend(a.poll(&mut w, 200, 150, b, &[]).lines);
         }
         assert!(shown(&a), "hire did not go back to the grid: {:?} over {}", out.lines, a.over.len());
+    }
+
+    /// Insert #16302: the gear view of a new game shows the new guns of the 13 mercs of the table, all other kits as in
+    /// 1.13b. Switches off = the retail kits.
+    #[test]
+    fn the_gear_view_shows_the_new_kit_guns() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let _lock = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = ja1logic::fanfix::extra_mask();
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        let w = World::new_game(iso, exe, 0, 0).unwrap();
+        let rows = |p: usize| kit_rows(p, &w.profiles[p * PROFILE..(p + 1) * PROFILE]);
+        ja1logic::fanfix::extra_set(0);
+        let off: Vec<_> = (0..64).map(rows).collect();
+        use ja1logic::guns::{row, BURST, GUN_ROLES, MORE_GUNS};
+        ja1logic::fanfix::extra_set([GUN_ROLES, BURST, MORE_GUNS].iter().fold(0, |m, x| m | 1 << (x - 1)));
+        let on: Vec<_> = (0..64).map(rows).collect();
+        ja1logic::fanfix::extra_set(old);
+        let mut new = vec![];
+        for p in 0..64 {
+            assert_eq!(on[p].len(), off[p].len());
+            for (a, b) in on[p].iter().zip(&off[p]).filter(|(a, b)| a != b) {
+                let g = row(*a).unwrap();
+                assert_eq!(g.base, *b, "profile {p}");
+                new.push((p, g.name));
+            }
+        }
+        assert_eq!(new, [(9, "MP5"), (10, "Sharps"), (11, "Python"),
+                         (18, "Winchester 66"), (22, "Remington 700"), (30, "MP5"),
+                         (31, "Uzi 9mm"), (33, "Sharps"), (34, "Winchester 66"), (38, "Thompson"), (39, "Thompson"),
+                         (48, "Sharps"), (51, "Python")]);
+    }
+
+    /// Insert #16420 part 2: the name of each plain gun of ours and of each retail gun with a real name has one or two lines
+    /// on the gear page, none of them empty.
+    #[test]
+    fn gun_names_on_the_gear_page() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_string_lossy(), exe.to_string_lossy());
+        let d = crate::panel::panel_data(&iso, &exe).unwrap();
+        let ours = ja1logic::guns::GUNS.iter().enumerate().map(|(k, g)| (ja1logic::guns::UZI_TYPE + k as u8, g.name));
+        for (t, name) in ours.chain(crate::invdraw::ROLE_NAMES) {
+            let (ls, _) = crate::msgbox::lines_wrap(&d.fonts[0].widths, name.as_bytes(), super::kit_name_room(t));
+            assert!((1..=2).contains(&ls.len()) && ls.iter().all(|l| !l.is_empty()), "{name}: {ls:?}");
+        }
+    }
+
+    /// Insert #16326 part 12: the gear page of a merc who left the team shows the guns that he took along, not the gun
+    /// of his start kit.
+    #[test]
+    fn the_gear_view_shows_the_guns_of_a_merc_who_left() {
+        crate::sidesave::run_alone("aim::count_tests::the_gear_view_shows_the_guns_of_a_merc_who_left", || {
+            use ja1logic::guns::{left_set, mark_of, row, BURST, GUN_ROLES, MORE_GUNS, UZI_MARK};
+            ja1logic::fanfix::extra_set([GUN_ROLES, BURST, MORE_GUNS].iter().fold(0, |m, x| m | 1 << (x - 1)));
+            let mut pr = [0u8; PROFILE];
+            pr[0x50..0x55].copy_from_slice(&[1, 0, 3, 1, 42]);
+            let names = |p| kit_rows(p, &pr).iter().map(|&t| row(t).map(|g| g.name)).collect::<Vec<_>>();
+            left_set(vec![(6, [0, 0, UZI_MARK, mark_of(1, true), 0, 0, 0, 0, 0, 0])]);
+            assert_eq!(names(6), [None, Some("Uzi 9mm"), Some("Sharps"), None]);
+            assert_eq!(names(34), [Some("Winchester 66"), None, None, None], "Ice never left");
+            assert_eq!(names(7), [None; 4], "Wink has the retail .38");
+        });
     }
 
     /// #2 row 65, port fix P23: a held click on a gear item of a merc with the dark face (the stamp 0x3C, mode 1)

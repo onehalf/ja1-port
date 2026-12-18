@@ -41,6 +41,60 @@ pub fn pixels(ch: u8) -> impl Iterator<Item = (i32, i32, bool)> {
     })
 }
 
+/// The Russian letters that are no Latin look-alikes, for the quotes of Ivan in the event log (Insert #16326 part 12): our
+/// own drawing in the style of font 0 (`#` = ink, row 0 = the font's top row; the shadow is the clear pixel to the right
+/// of ink). JA_SMALL.FNT has no cells for them. A wide letter is wider than `W`.
+const RUSSIAN: [(char, [&str; 7]); 21] = [
+    ('Б', ["...", "###", "#..", "##.", "#.#", "##.", "..."]),
+    ('Г', ["...", "###", "#..", "#..", "#..", "#..", "..."]),
+    ('Д', [".....", ".###.", ".#.#.", ".#.#.", "#####", "#...#", "....."]),
+    ('Ё', ["#.#", "###", "#..", "##.", "#..", "###", "..."]),
+    ('Ж', [".....", "#.#.#", "#.#.#", ".###.", "#.#.#", "#.#.#", "....."]),
+    ('З', ["...", "##.", "..#", ".#.", "..#", "##.", "..."]),
+    ('И', ["....", "#..#", "#..#", "#.##", "##.#", "#..#", "...."]),
+    ('Й', [".##.", "#..#", "#..#", "#.##", "##.#", "#..#", "...."]),
+    ('Л', ["...", ".##", "#.#", "#.#", "#.#", "#.#", "..."]),
+    ('П', ["...", "###", "#.#", "#.#", "#.#", "#.#", "..."]),
+    ('Ф', [".....", ".###.", "#.#.#", "#.#.#", ".###.", "..#..", "....."]),
+    ('Ц', ["....", "#.#.", "#.#.", "#.#.", "#.#.", "####", "...#"]),
+    ('Ч', ["...", "#.#", "#.#", "###", "..#", "..#", "..."]),
+    ('Ш', [".....", "#.#.#", "#.#.#", "#.#.#", "#.#.#", "#####", "....."]),
+    ('Щ', ["......", "#.#.#.", "#.#.#.", "#.#.#.", "#.#.#.", "######", ".....#"]),
+    ('Ь', ["...", "#..", "#..", "##.", "#.#", "##.", "..."]),
+    ('Ы', [".....", "#...#", "#...#", "##..#", "#.#.#", "##..#", "....."]),
+    ('Ъ', ["....", "##..", ".#..", ".##.", ".#.#", ".##.", "...."]),
+    ('Э', ["...", "##.", "..#", ".##", "..#", "##.", "..."]),
+    ('Ю', [".....", "#..#.", "#.#.#", "###.#", "#.#.#", "#..#.", "....."]),
+    ('Я', ["...", ".##", "#.#", ".##", "#.#", "#.#", "..."]),
+];
+
+/// The width of the Russian letter `ch` with its gap; None = not one of them.
+pub fn russian_w(ch: char) -> Option<i32> {
+    RUSSIAN.iter().find(|(c, _)| *c == ch).map(|(_, r)| r[0].len() as i32 + 1)
+}
+
+/// The pixels (x, y, ink) of the Russian letter `ch`, as [`pixels`].
+pub fn russian(ch: char) -> Vec<(i32, i32, bool)> {
+    let Some((_, rows)) = RUSSIAN.iter().find(|(c, _)| *c == ch) else { return vec![] };
+    let mut v = vec![];
+    for (j, row) in rows.iter().enumerate() {
+        let b = row.as_bytes();
+        for i in 0..=b.len() {
+            if b.get(i) == Some(&b'#') {
+                v.push((i as i32, j as i32, true));
+            } else if i > 0 && b[i - 1] == b'#' {
+                v.push((i as i32, j as i32, false));
+            }
+        }
+    }
+    v
+}
+
+/// The width of the log text `s` (helpcard::mod_text): `W` for each sign, more for a wide Russian letter.
+pub fn text_w(s: &str) -> i32 {
+    s.chars().map(|c| russian_w(c).unwrap_or(W)).sum()
+}
+
 /// The ink pixels (x, y) of the `%` glyph (the #74 / #73 users draw their own shadow pass).
 pub fn pct_pixels() -> impl Iterator<Item = (i32, i32)> {
     pixels(b'%').filter(|p| p.2).map(|(x, y, _)| (x, y))

@@ -76,7 +76,9 @@ On this page: [Tactical](#tactical) · [Tactical (fight)](#tactical-fight) · [I
 |---|---|
 | Mouse wheel (mod: Quick keys) | On the help card (H): one notch moves the MODS row mark; Shift + wheel shows the next or the previous page (MODS: sheet). |
 | Middle click on a merc portrait (mod: Quick keys) | Chooses that merc and centers the view on them, also when they are on the screen (H card row "Face" = Look: centers the view only, the selected merc stays). |
-| B (mod: Face marks) | Moves the merc marks: portrait corners, then a row beside the portrait, then only in the card. The choice stays after a restart. |
+| B (mod: Face marks) | Moves the merc marks: portrait corners, then a row beside the portrait, then only in the card. The choice stays after a restart. With a burst gun in the hand (mod: Guns & ammo), B sets bursts instead. |
+| B (mod: Guns & ammo, burst gun in the hand) | Sets the gun of the selected merc (Uzi, Thompson, MP5 or Steyr AUG) to bursts of 3 shots, or back to single shots. A burst costs 3 AP more than a shot, 2 AP more with the Thompson. Three cartridges on the gun box mean burst; they are dark when fewer than 3 rounds are left, and then the gun fires one. Also works while you aim. |
+| Left click on the three cartridges of a burst gun (mod: Guns & ammo) | The same as key B: the lower right corner of the gun box at the bottom left. A click on the rest of the box picks the gun up, as in 1.13b. |
 | R (mod: Item ping) | A ring pulses on every item on the ground in the view that your mercs saw, for 2 seconds; longer while R is down. |
 | Shift+Enter (mod: Enemy row) | The view moves to the next gray bust of the enemy row (where your mercs last saw that enemy) and its bust gets a gold frame for 2 s; the next press takes the next gray bust. No gray bust = nothing. Enter with the row on also puts the gold frame on the bust of the enemy it goes to. In 1.13b Shift+Enter is Enter. |
 | Left click on an enemy bust in the top strip (mod: Enemy row, Menu bar) | The view moves to that enemy (red bust) or to the place where your mercs last saw it (gray bust). Rest the mouse half a second on a bust: its card shows under the strip. With Menu bar off the row stands on the map and takes no click. |
@@ -119,6 +121,7 @@ The pages of the help card:
 |---|---|
 | Left click on an item | Picks the item up, or puts the cursor item down in that place. Shift swaps the cursor item and the place item. |
 | Ctrl + left click on a stack | Takes one item from a stack of two or more. |
+| Ctrl + click on an ammo stack (mod: Guns & ammo) | Marks the next ammo type in the stack. This costs no AP. A reload takes the marked type; if that type is gone, it takes another one. |
 | Right click on an item | Shows the item info box and plays the item name. |
 | Left click on the mouth | The merc drinks the item on the cursor. Costs 5 AP. |
 | Left click on the body | The merc uses a camouflage kit. Costs 10 AP. |
@@ -256,8 +259,8 @@ The pages of the help card:
 
 ## Setup screen (port only)
 
-The setup screen opens with `setup.sh` or `setup.bat`, or with `ja1-port --setup`. It has 6 tabs: SETUP, CONTROLS,
-VIEW, INFO, RULES and CAMPAIGN. A tab with many rows has more than one sheet, and then shows a SHEET plate.
+The setup screen opens with `setup.sh` or `setup.bat`, or with `ja1-port --setup`. It has 5 tabs: SETUP, CONTROLS,
+DISPLAY, RULES and CAMPAIGN. A tab with many rows has more than one sheet, and then shows a SHEET plate.
 
 | Key / click | What it does |
 |---|---|

@@ -3,8 +3,10 @@
 //! Forms (tactical_map.md, TILES*n*.DAT): `mov byte/word/dword [edi + k], imm`, `add edi, ebx`, `ret`.
 //! "All operand sizes": byte (C6 /0 ib), word (66 C7 /0 iw), dword (C7 /0 id); the address [edi], [edi + disp8]
 //! or [edi + disp32]. `add edi, ebx` has two encodings: 01 DF and 03 FB.
+//! New art (Insert #16131, tools/spritec.py; no retail sprite has it): `sub edi, ebx` = 29 DF, one row up, only
+//! before the first pixel. A sprite taller than its tile starts with it. DrawCompiledSprite restores EDI (0x52DDA).
 
-/// One opaque pixel: `row` = number of `add edi, ebx` before it, `col` = k plus the byte index of the store.
+/// One opaque pixel: `row` = number of `add edi, ebx` before it (minus the `sub edi, ebx`), `col` = k plus the byte index of the store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Px {
     pub row: i32,
@@ -38,6 +40,14 @@ pub fn decode(code: &[u8]) -> Result<Vec<Px>, DecodeError> {
                 } else {
                     return Err(DecodeError::Unknown(p, op));
                 }
+            }
+            0x29 => {
+                // 29 DF = sub edi, ebx (r/m = edi, reg = ebx): a row up, only before the first pixel.
+                if get(p + 1)? != 0xDF || !px.is_empty() {
+                    return Err(DecodeError::Unknown(p, op));
+                }
+                row -= 1;
+                p += 2;
             }
             0x66 | 0xC6 | 0xC7 => {
                 let (size, q) = match op {
@@ -83,6 +93,16 @@ mod tests {
     fn only_01df_and_03fb_step_a_row() {
         assert!(decode(&[0x01, 0xDF, 0x03, 0xFB, 0xC3]).is_ok());
         assert!(matches!(decode(&[0x01, 0xFB, 0xC3]), Err(DecodeError::Unknown(0, 0x01))));
+    }
+    /// Insert #16131 part 1: 29 DF gives rows above the origin; after a pixel, or as 29 FB / 2B FB, it is an error.
+    #[test]
+    fn row_up_only_before_the_first_pixel() {
+        let code = [0x29, 0xDF, 0x29, 0xDF, 0xC6, 0x47, 0xF8, 5, 0x01, 0xDF, 0x01, 0xDF, 0xC6, 0x07, 6, 0xC3];
+        assert_eq!(decode(&code), Ok(vec![Px { row: -2, col: -8, val: 5 }, Px { row: 0, col: 0, val: 6 }]));
+        assert_eq!(decode(&[0xC6, 0x07, 1, 0x29, 0xDF, 0xC3]), Err(DecodeError::Unknown(3, 0x29)));
+        assert_eq!(decode(&[0x29, 0xFB, 0xC3]), Err(DecodeError::Unknown(0, 0x29)));
+        assert_eq!(decode(&[0x2B, 0xFB, 0xC3]), Err(DecodeError::Unknown(0, 0x2B)));
+        assert_eq!(decode(&[0x29]), Err(DecodeError::NoRet));
     }
     #[test]
     fn all_forms() {

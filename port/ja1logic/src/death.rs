@@ -128,12 +128,19 @@ impl Ai {
             let t = s16(self.rd16(0x114) as i32);
             let secs = unsafe { (*self.w).sectors };
             let si = SECTORS_LEN_ROW * c as i64 + 0x9E;
+            // Mod gun_drop (Insert #16340 part 1): read before the pockets are empty, put after them.
+            let hand = std::array::from_fn(|b| self.rd8(b));
+            let gun = crate::guns::dropped_gun(&hand, [7, 8, 9].map(|i| self.rd8(12 * i)), |n| self.random(n));
             for i in 7..12 {
                 if i == 9 && self.rd8(0x6C) == get8(secs, SECTORS_LEN, si) {
                     put8(secs, SECTORS_LEN, si, 0);
                 }
                 self.put_entry(t, i, 1);
                 self.drop_entry(i);
+            }
+            if let Some(e) = gun {
+                crate::sector::put_item_at(self.w, self.h, t, e.as_ptr(), 1, 0, 1, 0);
+                self.drop_entry(0);
             }
             // Enemy died.
             for k in 0..8 {
@@ -376,4 +383,70 @@ pub extern "C" fn ja1_merc_dies(w: *mut Ja1World, h: *const Ja1Host, slot: i32, 
 #[no_mangle]
 pub extern "C" fn ja1_forget_soldier(w: *mut Ja1World, h: *const Ja1Host, slot: i32) {
     run(w, h, slot, (), |a| a.forget_soldier())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::c_void;
+
+    const AT: usize = 20 * 56 + 10;
+
+    /// Kill the soldier of `slot` (Beretta in the hand, `pocket` in pocket 7) with all draws 0: the ground entries and the
+    /// ranges drawn, and the type left in his hand.
+    fn kill(slot: usize, pocket: u8, on: bool, quiet: i32) -> (Vec<[u8; 12]>, Vec<i32>, u8) {
+        unsafe extern "C" fn rnd(ctx: *mut c_void, n: i32) -> i32 {
+            (*(ctx as *mut Vec<i32>)).push(n);
+            0
+        }
+        unsafe extern "C" fn call(_: *mut c_void, _: i32, _: *const i32, _: i32, _: *mut u8, _: i32) -> u32 {
+            0
+        }
+        crate::fanfix::extra_set(if on { 1 << (crate::guns::GUN_DROP - 1) } else { 0 });
+        let mut sol = vec![0u8; 48 * 0x200];
+        (0..48).for_each(|k| sol[k * 0x200 + 0x17A] = k as u8);
+        let r = &mut sol[slot * 0x200..];
+        r[0x114..0x116].copy_from_slice(&(AT as u16).to_le_bytes());
+        (r[0x182], r[0x183], r[0x186], r[0x1DA]) = (1, 0, 0, NO_SLOT);
+        r[..12].copy_from_slice(&[crate::guns::BERETTA, 9, 88, 0, 0, 0, 0, 0, crate::guns::BURST_MARK, 0, 0, 0]);
+        (r[7 * 12], r[7 * 12 + 1], r[7 * 12 + 2]) = (pocket, 1, 100);
+        let (mut tiles, mut ground) = (vec![0u8; TILES * 8], vec![0u8; 200 * 12]);
+        (0..TILES).for_each(|t| (tiles[t * 8 + 5], tiles[t * 8 + 6]) = (0x7F, 0xFF));
+        let types = vec![0u8; crate::perks::item_types_len()];
+        let (mut state, mut secs) = (vec![9u8; SECTOR_STATE_LEN], vec![0u8; SECTORS_LEN]);
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        (w.soldiers, w.tiles, w.ground_items) = (sol.as_mut_ptr(), tiles.as_mut_ptr(), ground.as_mut_ptr());
+        let steps: [i16; 9] = [0, -56, -55, 1, 57, 56, 55, -1, -57];
+        w.dir_steps = steps.as_ptr() as *const _;
+        (w.item_types, w.sector_state, w.sectors) = (types.as_ptr(), state.as_mut_ptr(), secs.as_mut_ptr());
+        (w.selected, w.active_slot, w.mission_slot) = (NO_SLOT, NO_SLOT, NO_SLOT);
+        let mut log: Vec<i32> = vec![];
+        let h = Ja1Host { ctx: &mut log as *mut _ as *mut c_void, random: Some(rnd), call: Some(call), host_ops: !0 };
+        ja1_kill(&mut *w, &h, slot as i32, quiet);
+        (ground.chunks(12).filter(|e| e[0] != 0).map(|e| e.try_into().unwrap()).collect(), log, sol[slot * 0x200])
+    }
+
+    /// Insert #16340 part 1 (mod gun_drop): a dead enemy drops the Uzi of his hand, empty, as an Uzi that is not set to
+    /// burst, after the items of his pockets. A gun in a pocket = 1.13b. Mercs, guards and allies, and the switch off: 1.13b.
+    #[test]
+    fn a_dead_enemy_drops_his_gun() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::fanfix::extra_mask();
+        let gun = [crate::guns::BERETTA, 0, 20, 0, 0, 0, 1, 0, crate::guns::UZI_MARK, 0, 0, 0];
+        for quiet in [0, 1] {
+            for (slot, pocket) in [(40, 0), (47, 0), (40, 0x36), (40, 11), (8, 0), (15, 0x36), (16, 0), (39, 0x36), (0, 0), (7, 0x36)] {
+                let (off, on) = (kill(slot, pocket, false, quiet), kill(slot, pocket, true, quiet));
+                let what = format!("slot {slot}, pocket {pocket}, quiet {quiet}");
+                if slot >= 40 && pocket != 11 {
+                    assert_eq!((off.0.len(), off.2), ((pocket != 0) as usize, crate::guns::BERETTA), "{what}");
+                    assert_eq!(on.0[..off.0.len()], off.0, "{what}");
+                    assert_eq!((&on.0[off.0.len()..], on.2), (&[gun][..], 0), "{what}");
+                    assert_eq!(on.1, [&[10, 31][..], &off.1].concat(), "{what}");
+                } else {
+                    assert_eq!(on, off, "{what}");
+                }
+            }
+        }
+        crate::fanfix::extra_set(old);
+    }
 }

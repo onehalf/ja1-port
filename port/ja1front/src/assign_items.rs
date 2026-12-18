@@ -30,8 +30,26 @@ pub struct ItemStore {
 }
 
 impl ItemStore {
+    /// The counts of the list: `counts` (136 types), and with a gun of ours in the store (guns.rs `store_type`) a longer
+    /// table with a row per such gun, taken from the count of its base type.
+    fn list_counts<'a>(&self, counts: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+        use ja1logic::guns::{from_store, STORE_TYPES};
+        let mut own = self.records.iter().map(|r| (r[0] as usize, from_store(r[0]).0 as usize)).filter(|&(t, b)| t != b).peekable();
+        if own.peek().is_none() {
+            return counts.into();
+        }
+        let mut n = counts.to_vec();
+        n.resize(STORE_TYPES, 0);
+        for (t, b) in own {
+            n[b] = n[b].saturating_sub(1);
+            n[t] += 1;
+        }
+        n.into()
+    }
+
     /// `f` with the store as assign::Store; the list state comes back.
     pub fn with<R>(&mut self, counts: &[u8], f: impl FnOnce(&mut Store) -> R) -> R {
+        let counts = &*self.list_counts(counts);
         let mut st = Store { view: self.view, counts, records: &self.records, cur: self.cur, top: self.top,
                              shown: self.shown, v: self.v };
         let r = f(&mut st);
@@ -90,7 +108,7 @@ impl ItemStore {
 
     /// The first part of op 325 store_again (took ≠ 0): the top type and the current record.
     pub fn after_take(&mut self, counts: &[u8]) {
-        self.top = assign::fix_top(counts, self.top as i32, self.top as i32);
+        self.top = assign::fix_top(&self.list_counts(counts), self.top as i32, self.top as i32);
         self.cur = self.records.iter().position(|r| r[0] == self.top).unwrap_or(NONE);
     }
 }
@@ -148,7 +166,7 @@ impl AssignHost<'_> {
         // SAFETY: world points to the press's Ja1World view for the whole press.
         let (x, y) = unsafe { ((*self.world).mouse_x, (*self.world).mouse_y) };
         let (px, py) = ITEM_PLACES[0];
-        let on0 = (px..=px + 41).contains(&x) && (py..=py + 15).contains(&y) && so[0] == t;
+        let on0 = (px..=px + 41).contains(&x) && (py..=py + 15).contains(&y) && ja1logic::guns::shown(so[0], so[8]) == t;
         crate::iteminfo::Stats { merc: Some(merc), att: if on0 { (so[3], so[5]) } else { (0, 0) }, pal: self.pal, steel: false }
     }
 
@@ -219,7 +237,7 @@ impl AssignHost<'_> {
                 self.log.push((7, 0));
                 if op == 251 {
                     // MergeItemsPrompt 0x4AA26 from AssignScreen? 0x497DB: the window asks inside the press.
-                    let items = crate::question::merge_items(&self.inv.item_types, arg(0) as u8, arg(1) as u8);
+                    let items = crate::question::merge_items(&self.inv.item_types, arg(0) as u8, ja1logic::merge_preview_gun());
                     if let Some(yes) = crate::question::merge_wait(&*self.sp.buf, items, true) {
                         return yes as u32;
                     }
@@ -249,10 +267,13 @@ impl AssignHost<'_> {
                 let i = crate::iteminfo::Info {
                     profile: arg(0) as u8, t: arg(1) as u8, count: arg(2) as i8, value: arg(3) as i16,
                     numbers: numbers_flag(arg(4)), opt_info: self.opt_info, opt_sub: self.opt_sub,
-                    short: crate::iteminfo::short_text_on(),
+                    short: crate::iteminfo::short_text_on(), entry: ja1logic::ammo::card(),
                     stats: crate::iteminfo::item_stats_on().then(|| self.band_stats(arg(1) as u8)),
                 };
                 let shown = crate::iteminfo::draw(&mut self.sp, self.inv, i);
+                if let Some(l) = crate::iteminfo::round_log(&i) {
+                    crate::elog!("{l}");
+                }
                 if shown != crate::iteminfo::Shown::Nothing {
                     self.info_under = Some(under);
                 }
@@ -565,6 +586,26 @@ mod tests {
         s.put(CANTEEN, 1, 7);
         assert_eq!(s.records, vec![[CANTEEN, 1, 100]]);
         assert_eq!(s.cur, NONE);
+    }
+
+    /// Insert #16297 part 5: in the list by type a gun of ours has a row of its own after the retail types, and the row of
+    /// its base gun counts only the retail ones. With no such gun the table is the save's counts.
+    #[test]
+    fn our_guns_have_rows_of_their_own() {
+        use ja1logic::guns::{STORE_TYPES, UZI_TYPE};
+        let mut counts = [0u8; 136];
+        (counts[1], counts[3], counts[0x36]) = (1, 3, 2);
+        let mut s = store(&[[3, 1, 9], [0x36, 1, 9], [0x36, 1, 9]], NONE);
+        assert_eq!(&*s.list_counts(&counts), &counts[..]);
+        s.records.extend([[UZI_TYPE, 1, 9], [UZI_TYPE, 1, 8], [UZI_TYPE + 2, 6, 9]]);
+        let n = s.list_counts(&counts).into_owned();
+        assert_eq!((n.len(), n[1], n[3], n[0x36], n[UZI_TYPE as usize], n[UZI_TYPE as usize + 2]), (STORE_TYPES, 0, 1, 2, 2, 1));
+        // the list down to its end shows 4 rows, the last one = the last gun of ours
+        s.top = UZI_TYPE + 2;
+        s.after_take(&counts);
+        assert_eq!((s.top, s.cur), (3, 0));
+        (s.view, s.top) = (1, 0x36);
+        s.with(&counts, |st| assert!(st.scroll(false) && !st.scroll(true) && st.top == 3));
     }
 
     /// The current record stays on its record when a record goes in before it or at its place.

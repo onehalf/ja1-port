@@ -888,13 +888,14 @@ tests that box and moves the mouse to (237, 87). Picture items and items with no
 
 Port mod `item_stats` (#85, Insert #14300; not in 1.13b): a band of n rows (8 rows each) + 4 after box row 28, the
 rest of the box n x 8 + 4 rows lower, bare leather rows in the band; a separator line 0x07 over 0x29 (x 8..207) 3 rows
-above the band's end. Label at x 10 / 110 (0xB5), values 40 pixels after it (0xFF, an ON state 0xED), font 0, shadow 8.
+above the band's end. With the numbers flag a = 0 (store view 1, the A.I.M. kit) the condition is not known: no cell,
+row or note that comes from it (Insert #16347). Label at x 10 / 110 (0xB5), values 40 pixels after it (0xFF, an ON state 0xED), font 0, shadow 8.
 The box (H = 80 or 50 with a short line, + the band) moves by (80 - H) / 2; step 6 tests that box and moves the mouse
 the same rows from its bottom edge. Rows (iteminfo.rs band_rows): guns 1..14, knives 15/16, helmets 0x23..0x26 and
 body armour 0x2D..0x31, Silencer 0x5B, Sniper Scope 0x42, ammo 0x36..0x3D, thrown (0x95) and placed (0x9D) items
 0x16..0x20 by blast kind (combat.md Blast tile, Effect hit, Gas start; THROW reach = soldier_update.md step 7, the
 item range with no merc), the mine 0x11 (BURY NEXT TILE, AP 10, kind 2: 25-50 radius 2; under condition 10 a red
-"NOT ARMED" row, combat.md Burying a mine step 2). The rock 0x5D: THROW reach, DAMAGE 1-4 ON A HIT, BLAST NONE (shooting.md Projectile impact 3d / 4a). The smoke items 0x14/0x15 have no band yet. Thrown items (0x95) show DUD n% right of THROW = the percent of the 5000
+"NOT ARMED" row, combat.md Burying a mine step 2). The rock 0x5D: THROW reach, DAMAGE 1-4 ON A HIT, BLAST NONE (shooting.md Projectile impact 3d / 4a). The smoke items 0x14/0x15 have no band yet. A gun has an AMMO row above MODS (Insert #16342 part 3). Thrown items (0x95) show DUD n% right of THROW = the percent of the 5000
 random(100) / random(50) pairs that fail the Roll of shooting.md Projectile impact 2 (100 below condition 10; a
 direct hit on a soldier goes off anyway); +0x1E4 = the hand item's condition, written only at LaunchProjectile 0x5927A.
 The attachment rows (SILENCER ON, NOISE) read entry 0's +3/+5 for a right click on place 0, and the cursor entry's own

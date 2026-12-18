@@ -298,7 +298,8 @@ mod tests {
         assert!(lock(&s).unwrap_err().starts_with("Another copy"));
         assert!(lock(&dir(&s, "IRON")).is_ok());
         drop(l);
-        assert!(lock(&s).is_ok());
+        // (another test can start a process now: until its exec the child holds a copy of the file, and so the lock)
+        assert!((0..200_000).any(|_| lock(&s).is_ok() || { std::thread::yield_now(); false }));
         let _ = std::fs::remove_dir_all(&s);
     }
 

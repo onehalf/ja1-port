@@ -237,7 +237,7 @@ impl PanelData {
             Ok(Font { sheet, pitch, height, widths })
         };
         let fonts = [font("JA_SMALL.FNT", 442, 7, &W0)?, font("JA_M_ENG.FNT", 659, 6, &W1)?, font("JA_BIG.FNT", 789, 11, &W2)?];
-        let jagged = iso.read("DAT/JAGGED.DAT")?;
+        let jagged = crate::iso::game_file(Some(exe_path), iso, "DAT\\JAGGED.DAT")?;
         let dg_eyes = if crate::config::dg_mercs_on() {
             crate::iso::read_any_case(&dir, "DAT\\DGEYES.DAT").unwrap_or_default()
         } else {
