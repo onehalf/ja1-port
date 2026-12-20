@@ -222,7 +222,7 @@ impl Default for Music {
             seqs: vec![],
             playing: -1,
             wanted: -1,
-            on: crate::config::read::music(std::env::var("JA1_MUSIC").ok().as_deref()),
+            on: crate::config::on(crate::config::MUSIC),
             player: None,
             drv: None,
             opl: Opl::default(),

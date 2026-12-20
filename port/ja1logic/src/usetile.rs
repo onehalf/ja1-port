@@ -880,6 +880,11 @@ impl Ai {
         // 7.
         self.call(op::STAT_PRACTICE, &[slot, 6, 10, 0]);
         match self.ut_ge(g, 0) {
+            // Insert #16591 part 4: a disarmed tripwire goes away with its flags; the merc gets no item (wires.rs).
+            0x11 if super::wires::is_wire(self.w, g as usize) => {
+                super::wires::take(self, tile, g as usize);
+                return 0;
+            }
             0x11 => {
                 let r = self.random(9);
                 self.ut_ge_put(g, 6, 1);

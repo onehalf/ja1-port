@@ -7,9 +7,8 @@
 //! load base) is made at [`install`], and the last log lines live in a static ring that [`log_line`] (the `elog!`
 //! macro) fills. In play the only cost is the ring copy per log line.
 
-use std::cell::UnsafeCell;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 /// The ring: the last `RING_N` log lines, each cut to `RING_W` bytes.
@@ -19,18 +18,18 @@ pub const RING_W: usize = 160;
 pub const MAX_FILE: u64 = 256 * 1024;
 
 struct Ring {
-    text: UnsafeCell<[[u8; RING_W]; RING_N]>,
+    text: [[AtomicU8; RING_W]; RING_N],
     len: [AtomicUsize; RING_N],
     next: AtomicUsize,
 }
 
-// The game logs from one thread; a torn line from a second thread costs only that line's text in a crash record.
-unsafe impl Sync for Ring {}
-
 impl Ring {
     const fn new() -> Self {
-        Ring { text: UnsafeCell::new([[0; RING_W]; RING_N]), len: [const { AtomicUsize::new(0) }; RING_N],
-               next: AtomicUsize::new(0) }
+        Ring {
+            text: [const { [const { AtomicU8::new(0) }; RING_W] }; RING_N],
+            len: [const { AtomicUsize::new(0) }; RING_N],
+            next: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -77,8 +76,9 @@ fn push_into(ring: &Ring, s: &str) {
         let b = line.as_bytes();
         let n = b.len().min(RING_W);
         ring.len[i].store(0, Ordering::Relaxed);
-        // SAFETY: slot i belongs to this call until the next RING_N lines; see the Sync note.
-        unsafe { (&mut (*ring.text.get())[i])[..n].copy_from_slice(&b[..n]) };
+        for (dst, &src) in ring.text[i][..n].iter().zip(&b[..n]) {
+            dst.store(src, Ordering::Relaxed);
+        }
         ring.len[i].store(n, Ordering::Release);
     }
 }
@@ -87,13 +87,15 @@ fn push_into(ring: &Ring, s: &str) {
 fn ring_write(ring: &Ring, out: &mut Buf) {
     let next = ring.next.load(Ordering::Relaxed);
     let first = next.saturating_sub(RING_N);
+    let mut tmp = [0u8; RING_W];
     for k in first..next {
         let i = k % RING_N;
         let n = ring.len[i].load(Ordering::Acquire).min(RING_W);
-        // SAFETY: read only; a torn line is acceptable (see the Sync note).
-        let line = unsafe { &(&(*ring.text.get())[i])[..n] };
+        for (dst, src) in tmp[..n].iter_mut().zip(&ring.text[i][..n]) {
+            *dst = src.load(Ordering::Relaxed);
+        }
         out.bytes(b"  ");
-        out.bytes(line);
+        out.bytes(&tmp[..n]);
         out.bytes(b"\n");
     }
 }
@@ -269,6 +271,13 @@ pub fn box_text(rec: Option<&std::path::Path>) -> String {
         Some(p) => format!("The game crashed. Details are in {}.", p.display()),
         None => "The game crashed.".into(),
     }
+}
+
+/// #125 item 11: whether the panic hook shows the crash box. Only a panic on the main thread ("main") ends the game;
+/// a background thread (the data cache and speech preloads) dies alone and the game goes on, so a box that says "The
+/// game crashed" would be false (its record still goes to crash.txt). JA1_CRASH_BOX=0 (the tests) = no box.
+pub fn box_due(window_open: bool, crash_box: Option<&str>, thread: Option<&str>) -> bool {
+    window_open && crash_box != Some("0") && thread == Some("main")
 }
 
 /// Program start: the record path (`crash` = crash.txt beside ja1.cfg), the exe identity and the load base, then the
@@ -661,7 +670,7 @@ mod sys {
             }
             let ok = super::put_all(rec, |d| {
                 let mut done = 0u32;
-                let r = WriteFile(h, d.as_ptr(), d.len() as u32, &mut done, std::ptr::null_mut());
+                let r = WriteFile(h, d.as_ptr(), d.len().min(u32::MAX as usize) as u32, &mut done, std::ptr::null_mut());
                 if r == 0 { 0 } else { done as usize }
             });
             CloseHandle(h);
@@ -806,6 +815,18 @@ mod tests {
         assert!(put_all(b"", |_| 0));
     }
 
+    /// #125 item 11: the box shows only for a panic on the main thread with the window open and JA1_CRASH_BOX not 0.
+    #[test]
+    fn crash_box_only_from_the_main_thread() {
+        assert!(box_due(true, None, Some("main")));
+        assert!(box_due(true, Some("1"), Some("main")));
+        assert!(!box_due(false, None, Some("main")), "no window: no box");
+        assert!(!box_due(true, Some("0"), Some("main")), "tests: no box");
+        assert!(!box_due(true, None, None), "an unnamed background thread");
+        let bg = std::thread::spawn(|| box_due(true, None, std::thread::current().name())).join().unwrap();
+        assert!(!bg, "a preload thread (std::thread::spawn) has no name, so no box");
+    }
+
     /// Insert #16326 part 3: a record that is not in a file has no file name for the crash box.
     #[test]
     fn a_failed_record_names_no_file() {
@@ -864,5 +885,32 @@ mod tests {
         let mut b2 = Buf::new(&mut m2);
         render_head(&R, &mut b2, "SIGILL", "", None, None, None, "", Some(a), Some(a), 0, 0);
         assert!(!String::from_utf8_lossy(b2.done()).contains("CHANGED"));
+    }
+
+    #[test]
+    fn ring_concurrent_push_and_read() {
+        static R: Ring = Ring::new();
+        std::thread::scope(|s| {
+            for t in 0..4 {
+                s.spawn(move || {
+                    for k in 0..64 {
+                        push_into(&R, &format!("thread {t} line {k}"));
+                    }
+                });
+            }
+            s.spawn(|| {
+                let mut m = [0u8; 8192];
+                for _ in 0..64 {
+                    let mut b = Buf::new(&mut m);
+                    ring_write(&R, &mut b);
+                    assert!(b.done().len() <= m.len());
+                }
+            });
+        });
+        let mut m = [0u8; 8192];
+        let mut b = Buf::new(&mut m);
+        ring_write(&R, &mut b);
+        let text = std::str::from_utf8(b.done()).unwrap();
+        assert_eq!(text.matches("\n").count(), RING_N);
     }
 }

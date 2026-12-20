@@ -514,7 +514,8 @@ impl B {
                     }
                 }
             }
-        } else {
+        } else if !super::cracks::money_safe(self.w, t) {
+            // (Insert #16591 part 3: the money behind a crack stays.)
             self.a.call(op::TAKE_GROUND_ITEM, &[t, 0]);
         }
         // 5.
@@ -625,6 +626,15 @@ impl B {
         };
         // 2.
         match t {
+            // Insert #16591 part 4: a tripwire (a mine with the port mark) sets the alarm, no blast (wires.rs).
+            0x11 if super::wires::is_wire(self.w, g) => {
+                if !super::wires::armed_by(self.w, me, g) {
+                    return 0;
+                }
+                click();
+                super::wires::spring(&self.a, tile, g);
+                return 1;
+            }
             0x11 => {
                 if (self.ge(g, 2) as i8) < 0 {
                     click();

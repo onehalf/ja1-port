@@ -154,11 +154,26 @@ pub extern "C" fn ja1_xra_fan_fix(sector: i32, r: i32, rec: *mut u8) {
     xra_fan_fix(sector as usize, r as usize, b);
 }
 const XRA_ITEMS: usize = 50;
+/// Insert #16616 part 1: the closed container objects (the list of `use_on_tile` step 6) that can hold a cache.
+const CACHE_CONTAINERS: [u8; 10] = [0x8E, 0x9A, 0x9C, 0x9E, 0xA0, 0xA2, 0xA4, 0xA6, 0xA8, 0xAA];
+/// DAT/QUESTS.DAT record 0 (op::QUEST_RECORD arg 5): the 5 Blight cure (0x5E) containers `(cur_sector, tile)`.
+/// Excluded from cache candidates so a later Blight trigger cannot overwrite an uncollected cache gun.
+const QUEST_CACHE_SKIP: [(u8, i32); 5] = [
+    (4, 1713),  // sector 5
+    (6, 1425),  // sector 7
+    (41, 775),  // sector 42
+    (51, 1591), // sector 52
+    (55, 380),  // sector 56
+];
+const MAP_W: i32 = 56;
 const GUARD_DIRS: [u8; 8] = [2, 6, 4, 8, 1, 5, 3, 7];
 
 struct Ctx {
     w: *mut Ja1World,
     h: *const Ja1Host,
+    /// Insert #16608 part 1: the value tier of this load (`setup_sector` step 4a). Low outside a load and in an
+    /// owned sector: no gun changes there. It is not in the save and the front-end does not set it.
+    tier: std::cell::Cell<crate::guns::Tier>,
 }
 
 impl Ctx {
@@ -167,7 +182,7 @@ impl Ctx {
         if w.is_null() || h.is_null() {
             return None;
         }
-        Some(Ctx { w, h })
+        Some(Ctx { w, h, tier: std::cell::Cell::new(crate::guns::Tier::Low) })
     }
 
     fn random(&self, n: i32) -> i32 {
@@ -553,7 +568,8 @@ impl Ctx {
             self.item_reset(item(11), 1, 0);
         }
         // Insert #16242 part 3 (mod burst): some Berettas of the enemies are Uzis; Insert #16297 part 3: the new guns.
-        if let Some(m) = crate::guns::enemy_gun(day as i32, rd(0), |n| self.random(n)) {
+        // Insert #16608 part 2: by the enemy's level (+0x192), from NEW_GUN_LEVEL.
+        if let Some(m) = crate::guns::enemy_gun(rd(0x192), rd(0), |n| self.random(n)) {
             wr(8, m);
             // Insert #16326 part 4: the copy of the gun (always the first one, in pocket 7) is the same gun.
             if hand_copy {
@@ -1822,11 +1838,11 @@ impl Ctx {
             // Insert #16242 part 3 (mod burst): the crate of day 17 holds an Uzi.
             if !ib.is_null() && kind == 1 {
                 let e = unsafe { &mut *(ib as *mut [u8; 12]) };
-                crate::guns::crate_uzi(number, e);
+                crate::guns::crate_uzi(number, e, self.tier.get());
                 crate::ammo::crate_boxes(number, e); // Insert #16361 part 5 (mod ammo_types)
                 // Insert #16297 part 3 (mod more_guns)
                 let place = crate::guns::crate_place(number, i16::from_le_bytes(rec) as i32);
-                if let Some(m) = crate::guns::placed_gun(place, e[0]).filter(|_| e[8] == 0) {
+                if let Some(m) = crate::guns::placed_gun(place, e[0], self.tier.get()).filter(|_| e[8] == 0) {
                     e[8] = m;
                 }
             }
@@ -2084,7 +2100,7 @@ impl Ctx {
                 continue;
             }
             let g = g as usize;
-            if self.gi(g, 0) != ty {
+            if self.gi(g, 0) != ty || crate::ai::wires::is_wire(self.w, g) {
                 continue;
             }
             if ty == 0x11 {
@@ -2166,9 +2182,82 @@ impl Ctx {
     }
 
     // ---- Setup sector ----
+    /// Insert #16616 part 1: the tiles of this load that can hold a cache gun, in rising order: a closed container
+    /// object (not 0x8E in sector 0xB), no ground item on it (tile byte 6 = 0xFF), not one of the 5 story object
+    /// tiles (S +0x82) or 5 story item tiles (S +0x8C), not a `QUEST_CACHE_SKIP` Blight cure container from
+    /// DAT/QUESTS.DAT, and a straight neighbour (N, E, S, W) on the map that is not water and has a move code other
+    /// than 0, 25500 or 1201.
+    fn cache_tiles(&self) -> Vec<i32> {
+        let cur = self.cur() as u8;
+        let story = |o: usize| (0..5).map(move |k| i16::from_le_bytes([self.s_get(o + 2 * k), self.s_get(o + 2 * k + 1)]) as i32);
+        let (so, si): (Vec<i32>, Vec<i32>) = (story(0x82).collect(), story(0x8C).collect());
+        let ok = |n: i32| {
+            (0..TILES).contains(&n)
+                && !self.water(n)
+                && !matches!(self.move_code_get(n), 0 | 25500 | 1201)
+        };
+        (0..TILES)
+            .filter(|&t| {
+                let o = self.tile_get(t, 1);
+                let (x, y) = (t % MAP_W, t / MAP_W);
+                let mut ns = [i32::MAX; 4];
+                if y > 0 { ns[0] = t - MAP_W; }
+                if y < MAP_W - 1 { ns[1] = t + MAP_W; }
+                if x > 0 { ns[2] = t - 1; }
+                if x < MAP_W - 1 { ns[3] = t + 1; }
+                CACHE_CONTAINERS.contains(&o)
+                    && !(o == 0x8E && cur == 0xB)
+                    && self.tile_g(t) == 0xFF
+                    && !so.contains(&t)
+                    && !si.contains(&t)
+                    && !QUEST_CACHE_SKIP.contains(&(cur, t))
+                    && ns.iter().any(|&n| ok(n))
+            })
+            .collect()
+    }
+
+    /// Insert #16616 parts 1 and 2: the cache gun of a first load (`setup_sector` step 4b) and one ammo box in the nearest other candidate. Draws only `campaign_draw`.
+    fn place_cache(&self) {
+        let s = self.cur();
+        let Some((id, cond)) = crate::guns::cache_gun(s, self.tier.get()) else { return };
+        let tiles = self.cache_tiles();
+        let Some(base) = crate::guns::base_of(id) else { return };
+        if tiles.is_empty() {
+            return;
+        }
+        let k = crate::guns::campaign_draw(crate::guns::campaign(), crate::guns::cache_place(s, 1), tiles.len() as u32) as usize;
+        let tile = tiles[k];
+        let mut e = [0u8; 12];
+        e[0] = base;
+        e[1] = self.item_type(base, 5);
+        e[2] = cond;
+        e[8] = crate::guns::mark_of(id, false);
+        self.put_item(tile, e.as_ptr(), 0xFF, 1, 0, 0);
+        // Insert #16616 part 2: one ammo box (count 1) in the nearest other candidate (equal distance: the lower
+        // tile), when the load has a second candidate.
+        let Some(box_type) = crate::micky::box_of(base) else { return };
+        let Some(&box_tile) = tiles.iter().filter(|&&t| t != tile)
+            .min_by_key(|&&t| (crate::ai::tile_distance(t, tile), t)) else { return };
+        let mut b = [0u8; 12];
+        b[0] = box_type;
+        b[1] = 1;
+        b[2] = cond;
+        self.put_item(box_tile, b.as_ptr(), 0xFF, 1, 0, 0);
+    }
+
+    /// Insert #16616 part 1: the cache place of `setup_sector` step 4b: no cache in a supply drop or plant sector.
+    fn cache_step(&self) {
+        let crated = (0..4).any(|k| Self::table(unsafe { (*self.w).crates }, 16, 4 * k) as i8 as i32 == self.cur() as i32);
+        if !crated && self.plant_here().is_none() {
+            self.place_cache();
+        }
+    }
+
     /// SetupSectorFromXra 0x2E918.
     fn setup_sector(&self, tile: i32, facing: u8) {
         let w = self.w;
+        // Insert #16608 part 1: an owned sector (step 4 skipped) and every load starts with no tier.
+        self.tier.set(crate::guns::Tier::Low);
         // 1.
         self.host(op::SECTOR_RESETS, &[]);
         unsafe {
@@ -2265,9 +2354,15 @@ impl Ctx {
             // a.
             self.open_patch(4, 0, 0);
             self.host(op::SEEK, &[(self.cur() as i32).wrapping_mul(XRA_RECORD)]);
+            let mut levels = Vec::with_capacity(16);
             for want in [2i8, 1] {
                 for k in 0x28..0x30 {
                     let mut got = self.read(REC);
+                    // Insert #16608 part 1: the tier from the bytes as read, before xra_fan_fix: the level
+                    // (+0x192) of every template with a start tile (+0x114) below 3136. No host call, no draw.
+                    if got.len() >= 0x193 && u16::from_le_bytes([got[0x114], got[0x115]]) < TILES as u16 {
+                        levels.push(got[0x192]);
+                    }
                     xra_fan_fix(self.cur(), (k - 0x28) + if want == 2 { 0 } else { 8 }, &mut got);
                     let dst = if self.s_get(0x6E + k) as i8 == want {
                         self.rec(k)
@@ -2291,6 +2386,7 @@ impl Ctx {
                     self.p8(k, 0x17A, k as u8);
                 }
             }
+            self.tier.set(crate::guns::tier(levels));
             // b.
             if tmp == 0 {
                 for t in (0..=0xC3F).rev() {
@@ -2342,12 +2438,15 @@ impl Ctx {
                     }
                 }
                 // Insert #16242 part 3 (mod burst): a Beretta of this map is an Uzi.
-                if let Some(i) = crate::guns::map_uzi(self.cur(), (0..XRA_ITEMS).map(|i| self.gi(i, 0))) {
+                let tier = self.tier.get();
+                if let Some(i) = crate::guns::map_uzi(self.cur(), tier, (0..XRA_ITEMS).map(|i| self.gi(i, 0))) {
                     self.gi_put(12 * i + 8, crate::guns::UZI_MARK);
                 }
                 // Insert #16297 part 3 (mod more_guns): the campaign seed picks the new guns of this map.
                 for i in 0..XRA_ITEMS {
-                    if let Some(m) = crate::guns::placed_gun(crate::guns::map_place(self.cur(), i), self.gi(i, 0)) {
+                    if let Some(m) =
+                        crate::guns::placed_gun(crate::guns::map_place(self.cur(), i), self.gi(i, 0), tier)
+                    {
                         if self.gi(i, 8) == 0 {
                             self.gi_put(12 * i + 8, m);
                         }
@@ -2372,6 +2471,9 @@ impl Ctx {
                         self.take_ground_item(t, 0);
                     }
                 }
+                // Insert #16616 part 1: one extra gun in an empty closed container of a mid or high sector, unless a
+                // supply drop or a plant changes this sector's tiles and items (no cache on such a tile).
+                self.cache_step();
             }
             // c.
             self.host(op::CLOSE, &[]);
@@ -3133,6 +3235,8 @@ pub extern "C" fn ja1_tile_patch(w: *mut Ja1World, h: *const Ja1Host, kind: i32,
     out
 }
 
+/// Direct FFI entry point for `item_patch`. Constructs `Ctx::new` with `Tier::Low`, so tier-dependent crate gun
+/// upgrades only apply when called inside `ja1_setup_sector` (which resolves `self.tier` in step 4a).
 #[no_mangle]
 pub extern "C" fn ja1_item_patch(w: *mut Ja1World, h: *const Ja1Host, kind: i32, number: i32, count: i32, bl: i32, cl: i32) -> i32 {
     let mut out = 0;
@@ -3156,6 +3260,8 @@ pub extern "C" fn ja1_crate_lost(w: *mut Ja1World, h: *const Ja1Host, drop: i32)
     })
 }
 
+/// Direct FFI entry point for `crate_drops`. Constructs `Ctx::new` with `Tier::Low`, so tier-dependent crate gun
+/// upgrades only apply when called inside `ja1_setup_sector` (which resolves `self.tier` in step 4a before step 5).
 #[no_mangle]
 pub extern "C" fn ja1_crate_drops(w: *mut Ja1World, h: *const Ja1Host) {
     guard(|| {
@@ -3231,6 +3337,71 @@ pub extern "C" fn ja1_setup_sector(w: *mut Ja1World, h: *const Ja1Host, tile: i3
             }
         }
     })
+}
+
+/// Insert #16616 part 3: the cache candidates and the cache place of one load (`setup_sector` step 4b) for the
+/// Python mirror in validate/mapgen_port.py. Runs on the world's tiles, move_codes, item_types, ground_items,
+/// sectors, crates and plants with the given campaign `seed` and switch `mask` (saved and put back). `out` = 72 u16:
+/// [0] candidate count, [1..65] candidate tiles (rising, up to 64), [65] gun tile or 0xFFFF, [66] gun byte 0 (base),
+/// [67] byte 1 (clip), [68] byte 2 (condition), [69] byte 8 (mark), [70] box tile or 0xFFFF, [71] box byte 0 (type).
+/// Returns the candidate count, or -1 on a bad pointer.
+pub(crate) fn cache_probe(w: *mut Ja1World, h: *const Ja1Host, levels: *const u8, nlevels: u32, seed: u32,
+    mask: u64, out: *mut u16, out_len: i32) -> i32 {
+    let Some(c) = Ctx::new(w, h) else { return -1 };
+    if out.is_null() || out_len < 72 {
+        return -1;
+    }
+    let lv: Vec<u8> = if levels.is_null() || nlevels == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(levels, nlevels as usize) }.to_vec()
+    };
+    c.tier.set(crate::guns::tier(lv));
+    let old_mask = crate::fanfix::extra_mask();
+    let old_seed = crate::guns::campaign();
+    crate::fanfix::extra_set(mask);
+    crate::guns::campaign_set(seed);
+    let tiles = c.cache_tiles();
+    c.cache_step();
+    crate::fanfix::extra_set(old_mask);
+    crate::guns::campaign_set(old_seed);
+    let n = tiles.len();
+    let mut gun = [0xFFFFu16, 0, 0, 0, 0];
+    let mut bx = [0xFFFFu16, 0];
+    if !unsafe { (*w).ground_items }.is_null() {
+        let mut found = [false; 2];   // gun, box
+        for k in 0..GROUND {
+            let ty = c.gi(k, 0);
+            if ty == 0 {
+                continue;
+            }
+            let mark = c.gi(k, 8);
+            let kind = if mark != 0 { 0 } else { 1 };
+            if found[kind] {
+                continue;
+            }
+            let Some(&tile) = tiles.iter().find(|&&t| c.tile_g(t) == k as u8) else { continue };
+            found[kind] = true;
+            if kind == 0 {
+                gun = [tile as u16, ty as u16, c.gi(k, 1) as u16, c.gi(k, 2) as u16, mark as u16];
+            } else {
+                bx = [tile as u16, ty as u16];
+            }
+        }
+    }
+    unsafe {
+        let o = std::slice::from_raw_parts_mut(out, 72);
+        o[0] = n as u16;
+        for i in 0..n.min(64) {
+            o[1 + i] = tiles[i] as u16;
+        }
+        for i in n.min(64)..64 {
+            o[1 + i] = 0xFFFF;
+        }
+        o[65..70].copy_from_slice(&gun);
+        o[70..72].copy_from_slice(&bx);
+    }
+    n as i32
 }
 
 /// world_load.md section 4 "ja1_enter_sector (library)": the host calls of batch 8 plus op 89 replay_event.
@@ -3481,7 +3652,7 @@ mod tests {
         let mut buf = vec![0u8; (TILES as usize + 2) * 8];
         let mut w: Ja1World = unsafe { std::mem::zeroed() };
         w.tiles = buf.as_mut_ptr();
-        let c = Ctx { w: &mut w, h: std::ptr::null() };
+        let c = Ctx { w: &mut w, h: std::ptr::null(), tier: std::cell::Cell::new(crate::guns::Tier::Low) };
         c.tile_put(TILES - 1, 6, 7);
         c.tile_put(TILES, 6, 9);
         assert_eq!((buf[(TILES as usize - 1) * 8 + 6], buf[TILES as usize * 8 + 6]), (7, 0));
@@ -4411,14 +4582,21 @@ mod tests {
         assert_eq!(r.borrow().calls.last().unwrap(), &(89, vec![9, 0, 0x51]));
     }
 
-    /// Insert #16242 part 3 (mod burst): the .357 of file ITEM17 comes as an Uzi with its rounds and condition; another
-    /// gun, another file or the switch off = the bytes of the file. A .357 patch that takes away keeps its count.
+    /// Insert #16242 part 3 (mod burst) and #16608 part 1: the .357 of file ITEM17 comes as an Uzi with its rounds and
+    /// condition in a mid or high load; a low load, another file or the switch off = the bytes of the file.
     #[test]
     fn crate_of_day_17_holds_an_uzi() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let old = crate::fanfix::extra_mask();
         let m = crate::guns::UZI_MARK;
-        for (on, file, want) in [(true, 17, [3, m]), (true, 35, [4, 0]), (false, 17, [4, 0])] {
+        use crate::guns::Tier;
+        for (on, tier, file, want) in [
+            (true, Tier::Mid, 17, [3, m]),
+            (true, Tier::High, 17, [3, m]),
+            (true, Tier::Low, 17, [4, 0]),
+            (true, Tier::Mid, 35, [4, 0]),
+            (false, Tier::Mid, 17, [4, 0]),
+        ] {
             crate::fanfix::extra_set(if on { 1 << (crate::guns::BURST - 1) } else { 0 });
             let mut sold = vec![0u8; SLOTS * REC];
             let it = vec![0u8; ITEM_TYPES * 12];
@@ -4437,22 +4615,28 @@ mod tests {
                 0x2D, 1, 8, 1, 80, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0,
             ];
             let h = host(&r);
-            assert_eq!(ja1_item_patch(&mut w, &h, 1, file, 2, 0, 1), 2);
-            let case = format!("on {on}, file {file}");
+            let c = Ctx { w: &mut w, h: &h, tier: std::cell::Cell::new(tier) };
+            assert_eq!(c.item_patch(1, file, 2, 0, 1), 2);
+            let case = format!("on {on}, tier {tier:?}, file {file}");
             assert_eq!(ground[..12], [want[0], 1, 90, 0, 0, 0, 0xFF, 0, want[1], 0, 0, 0], "{case}");
             assert_eq!(ground[12..24], [8, 1, 80, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0], "{case}");
         }
         crate::fanfix::extra_set(old);
     }
 
-    /// Insert #16297 part 3 (mod more_guns): the two guns of a crate file are new ones where `placed_gun` says so.
+    /// Insert #16297 part 3 (mod more_guns) and #16608 part 1: the two guns of a crate file are new ones where
+    /// `placed_gun` says so: mid (today's result) and high give them, low and the switch off give none.
     #[test]
     fn crates_hold_new_guns() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let old = (crate::fanfix::extra_mask(), crate::guns::campaign());
         let on = 1u64 << (crate::guns::GUN_ROLES - 1) | 1 << (crate::guns::MORE_GUNS - 1);
+        use crate::guns::Tier;
         let mut seen = std::collections::BTreeSet::new();
-        for (mask, seed) in (0..24).map(|k| (on, k)).chain([(0, 5)]) {
+        for (mask, tier, seed) in (0..24)
+            .flat_map(|k| [(on, Tier::Mid, k), (on, Tier::Low, k), (on, Tier::High, k)])
+            .chain([(0, Tier::Mid, 5)])
+        {
             crate::fanfix::extra_set(mask);
             crate::guns::campaign_set(seed);
             let mut sold = vec![0u8; SLOTS * REC];
@@ -4472,21 +4656,28 @@ mod tests {
                 0x2D, 1, 8, 1, 80, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0,
             ];
             let h = host(&r);
-            assert_eq!(ja1_item_patch(&mut w, &h, 1, 17, 2, 0, 1), 2);
-            let want = |t: i32, gun| crate::guns::placed_gun(crate::guns::crate_place(17, t), gun).unwrap_or(0);
+            let c = Ctx { w: &mut w, h: &h, tier: std::cell::Cell::new(tier) };
+            assert_eq!(c.item_patch(1, 17, 2, 0, 1), 2);
+            let want = |t: i32, gun| crate::guns::placed_gun(crate::guns::crate_place(17, t), gun, tier).unwrap_or(0);
             let got = [ground[8], ground[20]];
-            assert_eq!(got, [want(0x12C, 4), want(0x12D, 8)], "seed {seed}");
-            assert_eq!((ground[0], ground[1], ground[2], ground[12]), (4, 1, 90, 8));
-            assert!(mask != 0 || got == [0, 0]);
-            seen.insert(got.map(|m| m != 0));
+            let case = format!("mask {mask:#x}, tier {tier:?}, seed {seed}");
+            assert_eq!(got, [want(0x12C, 4), want(0x12D, 8)], "{case}");
+            if tier == Tier::Low || mask == 0 {
+                assert_eq!(got, [0, 0], "{case}");
+            }
+            assert_eq!((ground[0], ground[1], ground[2], ground[12]), (4, 1, 90, 8), "{case}");
+            if tier != Tier::Low && mask != 0 {
+                seen.insert(got.map(|m| m != 0));
+            }
         }
         assert_eq!(seen.len(), 4, "{seen:?}");
         crate::fanfix::extra_set(old.0);
         crate::guns::campaign_set(old.1);
     }
 
-    /// Insert #16242 part 3 (mod burst): from day 10 an enemy who has a Beretta after the equipment roll has an Uzi when the
-    /// extra random(4) gives 0. Before day 10, with another gun or the switch off there is no mark and no extra draw.
+    /// Insert #16242 part 3 (mod burst) and #16608 part 2: an enemy of level (+0x192) 3 or higher who has a Beretta
+    /// after the equipment roll has an Uzi when the extra random(4) gives 0, on day 1 and day 30. Level 2 or 1, with
+    /// another gun or the switch off there is no mark and no extra draw.
     #[test]
     fn enemies_get_uzis_from_day_10() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -4494,18 +4685,20 @@ mod tests {
         let m = crate::guns::UZI_MARK;
         // flag 0 and supplies 0: the gun of the template stays. The log of the last draws tells the extra one.
         let mut base = 0;
-        for (on, day, gun, last, want, more) in [
-            (false, 10, 3u8, 0, 0u8, 0),
-            (true, 10, 3, 0, m, 1),
-            (true, 10, 3, 1, 0, 1),
-            (true, 10, 3, 3, 0, 1),
-            (true, 30, 3, 0, m, 1),
-            (true, 9, 3, 0, 0, 0),
-            (true, 10, 4, 0, 0, 0),
+        for (on, day, level, gun, last, want, more) in [
+            (false, 1, 3u8, 3u8, 0, 0u8, 0),
+            (true, 1, 3, 3, 0, m, 1),
+            (true, 1, 3, 3, 1, 0, 1),
+            (true, 1, 3, 3, 3, 0, 1),
+            (true, 30, 3, 3, 0, m, 1),
+            (true, 1, 2, 3, 0, 0, 0),
+            (true, 30, 2, 3, 0, 0, 0),
+            (true, 30, 1, 3, 0, 0, 0),
+            (true, 1, 3, 4, 0, 0, 0),
         ] {
             crate::fanfix::extra_set(if on { 1 << (crate::guns::BURST - 1) } else { 0 });
             let mut sold = vec![0u8; SLOTS * REC];
-            (sold[40 * REC], sold[40 * REC + 1], sold[40 * REC + 2]) = (gun, 15, 100);
+            (sold[40 * REC], sold[40 * REC + 1], sold[40 * REC + 2], sold[40 * REC + 0x192]) = (gun, 15, 100, level);
             let mut it = vec![0u8; ITEM_TYPES * 12];
             (it[12 * gun as usize + 5], it[12 * gun as usize + 6]) = (15, 1);
             let mut w = world(&mut sold, &it);
@@ -4521,12 +4714,45 @@ mod tests {
             if !on {
                 base = n;
             }
-            let case = format!("on {on}, day {day}, gun {gun}, draw {last}");
+            let case = format!("on {on}, day {day}, level {level}, gun {gun}, draw {last}");
             assert_eq!((sold[40 * REC], sold[40 * REC + 8]), (gun, want), "{case}");
             assert_eq!(n, base + more, "{case}: draws");
             assert!(more == 0 || r.borrow().log[base] == 4, "{case}");
         }
         crate::fanfix::extra_set(old);
+    }
+
+    /// Insert #16608 part 2: an enemy who walks in on day 1 has level 1 outside sector 0 (at most (day + 2) / 3), so
+    /// he keeps the retail gun: no mark for 20000 seeds, with the switches on.
+    #[test]
+    fn walk_in_day_1_keeps_the_retail_gun() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::fanfix::extra_mask();
+        crate::fanfix::extra_set(1u64 << (crate::guns::BURST - 1) | 1 << (crate::guns::GUN_ROLES - 1) | 1 << (crate::guns::MORE_GUNS - 1));
+        let mut it = vec![0u8; ITEM_TYPES * 12];
+        for g in 1..15 {
+            (it[12 * g + 5], it[12 * g + 6]) = (15, 1);
+        }
+        let mut sold = vec![0u8; SLOTS * REC];
+        let mut m = map();
+        let mut w = world2(&mut sold, &it, &mut m);
+        w.day = 1;
+        w.cur_sector = 5;
+        let mut levels = 0;
+        for seed in 1..20000u32 {
+            let mut x = seed.wrapping_mul(2654435761) | 1;
+            let r = rng((0..80).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; (x >> 8) as i32 }).collect());
+            assert_eq!(ja1_enemy_walk_in(&mut w, &host(&r), 40, 1), 1, "seed {seed}");
+            let s = &sold[40 * REC..41 * REC];
+            assert!(s[0x192] <= 1, "seed {seed}: level {}", s[0x192]);
+            levels += (s[0x192] == 1) as i32;
+            assert_eq!(s[8], 0, "seed {seed}: gun {} mark {:#x}", s[0], s[8]);
+            for t in 0..3136 {
+                m.tiles[t * 8 + 5] = 0x40;
+            }
+        }
+        crate::fanfix::extra_set(old);
+        assert!(levels > 0, "no enemy walked in with a level");
     }
 
     /// Insert #16326 part 4: the gun that a dead enemy drops is the gun from his hand. Step 10 copies the hand gun to
@@ -4541,10 +4767,11 @@ mod tests {
         for g in 1..15 {
             (it[12 * g + 5], it[12 * g + 6]) = (15, 1);
         }
-        // a new enemy (flag 1) on day 10: his record and the draws
+        // a new enemy (flag 1) of level 3 on day 10: his record and the draws
         let equip = |mask: u64, seed: u32| {
             crate::fanfix::extra_set(mask);
             let mut sold = vec![0u8; SLOTS * REC];
+            sold[40 * REC + 0x192] = 3;
             let mut w = world(&mut sold, &it);
             w.day = 10;
             let mut x = seed.wrapping_mul(2654435761) | 1;
@@ -4690,6 +4917,33 @@ mod tests {
         assert_eq!(secs[4 * 0xB1 + 0xB0], 3);
     }
 
+    /// Insert #16591 part 4: the mine clean-up (ground blast of 0x11) leaves a tripwire tile and counts no mine for it.
+    #[test]
+    fn ground_blast_leaves_wires() {
+        let mut sold = vec![0u8; SLOTS * REC];
+        let it = vec![0u8; ITEM_TYPES * 12];
+        let mut m = map();
+        blast_map(&mut m);
+        let mut gi = vec![0u8; GROUND * 12];
+        let mut secs = vec![0u8; 60 * 0xB1];
+        gi[..12].copy_from_slice(&crate::ai::wires::entry(1));
+        gi[12..24].copy_from_slice(&crate::ai::wires::entry(1)[..8].iter().chain(&[0u8; 4]).copied().collect::<Vec<_>>());
+        m.tiles[300 * 8 + 6] = 0;
+        m.tiles[400 * 8 + 6] = 1;
+        let mut w = world2(&mut sold, &it, &mut m);
+        w.ground_items = gi.as_mut_ptr();
+        w.sectors = secs.as_mut_ptr();
+        w.cur_sector = 4;
+        secs[4 * 0xB1 + 0xB0] = 5;
+        let r = rng(vec![]);
+        let mut h = host(&r);
+        h.host_ops |= 1 << 63;
+        ja1_ground_blast(&mut w, &h, 0x11, 0, 50, 9, 0);
+        assert_eq!((m.tiles[300 * 8 + 6], gi[0]), (0, 0x11), "the wire stays");
+        assert_eq!(m.tiles[400 * 8 + 6], 0xFF, "the plain mine goes");
+        assert_eq!(secs[4 * 0xB1 + 0xB0], 4, "one mine counted");
+    }
+
     // ---- batch 8 ----
     #[test]
     fn setup_sector_call_order() {
@@ -4745,6 +4999,410 @@ mod tests {
         assert_eq!(w.alarm, 1);
         let ops: Vec<i32> = r.borrow().calls.iter().map(|e| e.0).collect();
         assert_eq!(ops, vec![93, 92, 33, 95]);
+    }
+
+    /// Insert #16608 part 1: a load computes its tier from the XRA templates as read (start tile < 3136). A low load
+    /// keeps the retail ground marks (0) and no map Uzi; a mid load gives today's guns and the Uzi of sector 17; a high
+    /// load gives new guns too; an owned load has no tier and no marks.
+    #[test]
+    fn setup_sector_tier_for_ground_guns() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = (crate::fanfix::extra_mask(), crate::guns::campaign());
+        let on = 1u64 << (crate::guns::GUN_ROLES - 1)
+            | 1 << (crate::guns::MORE_GUNS - 1)
+            | 1 << (crate::guns::BURST - 1);
+        crate::fanfix::extra_set(on);
+        // 16 templates: `active` of them have start tile < 3136 with `level`; the rest have start tile 3136, level 9.
+        let stream = |active: usize, level: u8| -> Vec<u8> {
+            let mut s = vec![0u8; 16 * REC];
+            for k in 0..16 {
+                let start = if k < active { 10 + k as u16 } else { 3136u16 };
+                s[k * REC + 0x114..k * REC + 0x116].copy_from_slice(&start.to_le_bytes());
+                s[k * REC + 0x192] = if k < active { level } else { 9 };
+            }
+            s.extend(vec![0xFFu8; 3136]);
+            let mut items = vec![0u8; 50 * 12];
+            for (i, g) in [2u8, 3, 4].into_iter().enumerate() {
+                items[12 * i] = g;
+                items[12 * i + 1] = 1;
+                items[12 * i + 2] = 100;
+            }
+            s.extend(items);
+            s
+        };
+        let load = |cur: usize, active: usize, level: u8, owned: bool, seed: u32| -> [u8; 3] {
+            crate::guns::campaign_set(seed);
+            let mut sold = vec![0u8; SLOTS * REC];
+            let it = vec![0u8; ITEM_TYPES * 12];
+            let mut m = map();
+            blast_map(&mut m);
+            let mut gi = vec![0u8; GROUND * 12];
+            let mut secs = vec![0u8; 60 * 0xB1];
+            let mut state = vec![0u8; 80 * 9];
+            if owned {
+                state[9 * cur] = 1;
+            }
+            let mut calls = vec![0u8; 8];
+            let mut blast = vec![0u8; 60];
+            let mut text = vec![0u8; 128];
+            let mut mc = vec![0u8; 3136 * 2];
+            let mut w = world2(&mut sold, &it, &mut m);
+            w.ground_items = gi.as_mut_ptr();
+            w.sectors = secs.as_mut_ptr();
+            w.sector_state = state.as_mut_ptr();
+            w.calls = calls.as_mut_ptr();
+            w.blast_list = blast.as_mut_ptr();
+            w.text_buf = text.as_mut_ptr();
+            w.move_codes = mc.as_mut_ptr();
+            w.cur_sector = cur as u8;
+            let r = rng(vec![]);
+            r.borrow_mut().open = -1;
+            r.borrow_mut().stream = stream(active, level);
+            let h = host(&r);
+            ja1_setup_sector(&mut w, &h, 0x63C, 2);
+            [gi[8], gi[12 + 8], gi[24 + 8]]
+        };
+        // Low (level 1): all retail marks 0, for seeds 0 to 99. Inactive high templates do not count.
+        for seed in 0..100 {
+            assert_eq!(load(48, 16, 1, false, seed), [0, 0, 0], "low seed {seed}");
+        }
+        assert_eq!(load(48, 10, 1, false, 0), [0, 0, 0], "inactive templates");
+        // Mid (level 3, sector 17 cur_sector 16): the Uzi of the Beretta and today's new guns.
+        let mut any = false;
+        for seed in 0..100 {
+            crate::guns::campaign_set(seed);
+            let place = |i: usize| crate::guns::map_place(16, i);
+            let want = [
+                crate::guns::placed_gun(place(0), 2, crate::guns::Tier::Mid).unwrap_or(0),
+                crate::guns::UZI_MARK,
+                crate::guns::placed_gun(place(2), 4, crate::guns::Tier::Mid).unwrap_or(0),
+            ];
+            assert_eq!(load(16, 16, 3, false, seed), want, "mid seed {seed}");
+            any |= want[0] != 0 || want[2] != 0;
+        }
+        assert!(any, "a mid load gives new guns");
+        // High (level 6): new guns too, same draw rule as mid.
+        let mut any_high = false;
+        for seed in 0..100 {
+            crate::guns::campaign_set(seed);
+            let place = |i: usize| crate::guns::map_place(48, i);
+            let want = [
+                crate::guns::placed_gun(place(0), 2, crate::guns::Tier::High).unwrap_or(0),
+                crate::guns::placed_gun(place(1), 3, crate::guns::Tier::High).unwrap_or(0),
+                crate::guns::placed_gun(place(2), 4, crate::guns::Tier::High).unwrap_or(0),
+            ];
+            assert_eq!(load(48, 16, 6, false, seed), want, "high seed {seed}");
+            any_high |= want.iter().any(|&m| m != 0);
+        }
+        assert!(any_high, "a high load gives new guns");
+        // Owned: no XRA load, no tier, marks stay 0.
+        assert_eq!(load(48, 16, 6, true, 7), [0, 0, 0], "owned");
+        crate::fanfix::extra_set(old.0);
+        crate::guns::campaign_set(old.1);
+    }
+
+    /// Insert #16616 part 1: the cache gun in `setup_sector`. A mid load with 3 empty closed containers A, B, C;
+    /// D holds an XRA item, E has no straight neighbour to stand on, F is a story item tile and G stands in water:
+    /// the cache lies on one of A, B, C with byte 6 = 0xFF, the base type, the clip, the condition and the mark.
+    /// The game random draws and host calls equal the run with the switch off. A tmp file, a low load, a crate drop
+    /// sector, a plant sector, an owned sector, 0x8E in sector 0xB and a full ground table add nothing.
+    #[test]
+    fn setup_sector_cache_gun() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = (crate::fanfix::extra_mask(), crate::guns::campaign());
+        let on = 1u64 << (crate::guns::GUN_ROLES - 1) | 1 << (crate::guns::MORE_GUNS - 1) | 1 << (crate::guns::BURST - 1);
+        const A: i32 = 600;
+        const B: i32 = 700;
+        const C: i32 = 800;
+        const D: i32 = 900;
+        const E: i32 = 1800;
+        const F: i32 = 2400;
+        const G: i32 = 3000;
+        #[derive(Clone, Copy)]
+        struct Cfg {
+            cur: usize, level: u8, mask: u64, seed: u32, many: bool, prefill: bool, crates: bool, plants: bool,
+            owned: bool, tmp: bool, story: bool, a_obj: u8, only_a: bool, single: bool, pair: bool,
+            prefill_one_free: bool,
+        }
+        let base = Cfg { cur: 33, level: 3, mask: on, seed: 0, many: false, prefill: false, crates: false, plants: false,
+                         owned: false, tmp: false, story: true, a_obj: 0x9A, only_a: false, single: false, pair: false,
+                         prefill_one_free: false };
+        let objs = |c: Cfg| -> Vec<(i32, u8)> {
+            if c.only_a { vec![(A, 0x8E)] }
+            else if c.single { vec![(A, 0x9A)] }
+            else if c.pair { vec![(A, c.a_obj), (B, 0x9C)] }
+            else { vec![(A, c.a_obj), (B, 0x9C), (C, 0xA0), (D, 0x9A), (E, 0x9A), (F, 0x9A), (G, 0x9A)] }
+        };
+        let stream = |level: u8, many: bool| -> Vec<u8> {
+            let mut s = vec![0u8; 16 * REC];
+            for k in 0..16 {
+                s[k * REC + 0x114..k * REC + 0x116].copy_from_slice(&(10 + k as u16).to_le_bytes());
+                s[k * REC + 0x192] = level;
+            }
+            let mut t6 = vec![0xFFu8; 3136];
+            t6[(3135 - D) as usize] = 7;
+            s.extend(t6);
+            let mut items = vec![0u8; 50 * 12];
+            if many {
+                for i in 0..50 {
+                    items[12 * i..12 * i + 3].copy_from_slice(&[0x21, 1, 100]);
+                }
+            } else {
+                items[12 * 7..12 * 7 + 3].copy_from_slice(&[0x21, 1, 100]);
+            }
+            s.extend(items);
+            s
+        };
+        let run = |c: Cfg| -> (Vec<u8>, Vec<u8>, usize, usize) {
+            crate::fanfix::extra_set(c.mask);
+            crate::guns::campaign_set(c.seed);
+            let mut sold = vec![0u8; SLOTS * REC];
+            let mut it = vec![0u8; ITEM_TYPES * 12];
+            for t in 0..15 {
+                (it[12 * t + 5], it[12 * t + 6]) = (10, 1);
+            }
+            let mut m = map();
+            blast_map(&mut m);
+            m.t0c[0] = 1;
+            m.t0c[0x80] = 8;
+            for (t, o) in objs(c) {
+                m.tiles[t as usize * 8 + 1] = o;
+            }
+            for n in [E - 56, E + 56, E - 1, E + 1] {
+                m.tiles[n as usize * 8 + 1] = 0x84;
+            }
+            for n in [G - 56, G + 56, G - 1, G + 1] {
+                m.tiles[n as usize * 8] = 0x80;
+            }
+            let mut gi = vec![0u8; GROUND * 12];
+            if c.prefill {
+                for i in 0..GROUND {
+                    gi[12 * i] = 1;
+                }
+            }
+            if c.prefill_one_free {
+                for i in 50..GROUND - 1 {
+                    gi[12 * i] = 1;
+                }
+            }
+            let mut secs = vec![0u8; 60 * 0xB1];
+            if c.story {
+                secs[c.cur * 0xB1 + 0x8C..c.cur * 0xB1 + 0x8E].copy_from_slice(&(F as u16).to_le_bytes());
+            }
+            let mut state = vec![0u8; 80 * 9];
+            if c.owned {
+                state[9 * c.cur] = 1;
+            }
+            let mut calls = vec![0u8; 8];
+            let mut blast = vec![0u8; 60];
+            let mut text = vec![0u8; 128];
+            let mut notes = vec![0u8; 30];
+            let mut mc = vec![0u8; 3136 * 2];
+            let mut crates = vec![0u8; 16];
+            if c.crates {
+                crates[0] = c.cur as u8;
+            }
+            let mut plants = vec![0u8; 48];
+            if c.plants {
+                plants[16..20].copy_from_slice(&(c.cur as u32).to_le_bytes());
+            }
+            let mut w = world2(&mut sold, &it, &mut m);
+            w.ground_items = gi.as_mut_ptr();
+            w.sectors = secs.as_mut_ptr();
+            w.sector_state = state.as_mut_ptr();
+            w.calls = calls.as_mut_ptr();
+            w.blast_list = blast.as_mut_ptr();
+            w.text_buf = text.as_mut_ptr();
+            w.notes = notes.as_mut_ptr();
+            w.move_codes = mc.as_mut_ptr();
+            w.crates = crates.as_ptr();
+            w.plants = plants.as_mut_ptr();
+            w.cur_sector = c.cur as u8;
+            if c.crates {
+                w.day = 50;
+            }
+            let r = rng(vec![]);
+            r.borrow_mut().open = if c.tmp { 0 } else { -1 };
+            let mut st = stream(c.level, c.many);
+            if c.tmp {
+                let templates = st[..16 * REC].to_vec();
+                let mut ts = vec![0u8; 3136 * 5];
+                for (t, o) in objs(c) {
+                    ts[t as usize * 5] = o;
+                    ts[t as usize * 5 + 4] = 0xFF;
+                }
+                st = ts;
+                st.extend(vec![0u8; GROUND * 12]);
+                st.extend(templates);
+            }
+            r.borrow_mut().stream = st;
+            let h = host(&r);
+            ja1_setup_sector(&mut w, &h, 0x63C, 2);
+            let n = r.borrow();
+            (gi.clone(), m.tiles.clone(), n.log.len(), n.calls.len())
+        };
+        let any_mark = |gi: &[u8]| (0..GROUND).any(|i| gi[12 * i] != 0 && (101..=154).contains(&gi[12 * i + 8]));
+        let hit = |tiles: &[u8]| -> Vec<i32> {
+            [A, B, C, D, E, F, G].into_iter().filter(|&t| tiles[t as usize * 8 + 6] == 0).collect()
+        };
+        crate::fanfix::extra_set(on);
+        let mut hits = 0;
+        for seed in 0..100u32 {
+            crate::guns::campaign_set(seed);
+            let want = crate::guns::cache_gun(33, crate::guns::Tier::Mid);
+            let (gi, tiles, _, _) = run(Cfg { seed, ..base });
+            match want {
+                Some((id, cond)) => {
+                    hits += 1;
+                    let k = crate::guns::campaign_draw(seed, crate::guns::cache_place(33, 1), 3) as usize;
+                    assert_eq!(hit(&tiles), vec![[A, B, C][k]], "seed {seed}");
+                    let base_type = crate::guns::base_of(id).unwrap();
+                    let mark = crate::guns::mark_of(id, false);
+                    assert_eq!(&gi[0..12], &[base_type, 10, cond, 0, 0, 0, 0xFF, 0, mark, 0, 0, 0], "seed {seed}");
+                    assert_eq!(&gi[12 * 7..12 * 7 + 3], &[0x21, 1, 100], "seed {seed}: the XRA item changed");
+                    // Part 2: the ammo box is in the nearest other candidate (A=600, B=700, C=800: B, A, B).
+                    let tile = [A, B, C][k];
+                    let (box_tile, want_box) = match tile {
+                        t if t == A => (B, crate::micky::box_of(base_type).unwrap()),
+                        t if t == B => (A, crate::micky::box_of(base_type).unwrap()),
+                        _ => (B, crate::micky::box_of(base_type).unwrap()),
+                    };
+                    assert_eq!(tiles[box_tile as usize * 8 + 6], 1, "seed {seed}: box tile");
+                    assert_eq!(&gi[12..24], &[want_box, 1, cond, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0], "seed {seed}: box");
+                }
+                None => assert!(hit(&tiles).is_empty() && !any_mark(&gi), "seed {seed}: a cache with no draw"),
+            }
+        }
+        assert!(hits > 30 && hits < 70, "hits {hits} of 100");
+        // The same load with the switch off: no cache, the same game random draws and the same host calls.
+        let seed = (0..100u32).find(|&s| { crate::guns::campaign_set(s); crate::guns::cache_gun(33, crate::guns::Tier::Mid).is_some() }).unwrap();
+        let (_, _, d_on, c_on) = run(Cfg { seed, ..base });
+        let (gi, tiles, d_off, c_off) = run(Cfg { seed, mask: 1 << (crate::guns::GUN_ROLES - 1), ..base });
+        assert_eq!((d_on, c_on), (d_off, c_off), "game random draws or host calls changed");
+        assert!(!any_mark(&gi) && hit(&tiles).is_empty(), "switch off: a cache");
+        // Low load, tmp file, crate drop sector, plant sector, owned sector: no cache.
+        for (case, c) in [("low", Cfg { level: 1, ..base }), ("tmp", Cfg { tmp: true, ..base }),
+                          ("crates", Cfg { crates: true, ..base }), ("plants", Cfg { plants: true, ..base }),
+                          ("owned", Cfg { owned: true, ..base })] {
+            for s in 0..30u32 {
+                let (gi, tiles, _, _) = run(Cfg { seed: s, ..c });
+                assert!(!any_mark(&gi) && hit(&tiles).is_empty(), "{case} seed {s}: a cache, hit {:?} mark {}", hit(&tiles), any_mark(&gi));
+            }
+        }
+        // Sector 0xB: 0x8E is never a candidate; only 0x9A may hold the cache.
+        for s in 0..100u32 {
+            let (gi, tiles, _, _) = run(Cfg { cur: 11, a_obj: 0x8E, seed: s, ..base });
+            assert!(!hit(&tiles).contains(&A), "sector 0xB seed {s}: the safe 0x8E");
+            assert_eq!(hit(&tiles).is_empty(), !any_mark(&gi), "sector 0xB seed {s}");
+        }
+        for s in 0..100u32 {
+            let (gi, tiles, _, _) = run(Cfg { cur: 11, only_a: true, seed: s, ..base });
+            assert!(!any_mark(&gi) && hit(&tiles).is_empty(), "sector 0xB only 0x8E seed {s}: a cache");
+        }
+        // A full ground table: no cache and no tile byte written.
+        let (gi, tiles, _, _) = run(Cfg { prefill: true, many: true, seed, ..base });
+        assert!(!any_mark(&gi) && tiles[A as usize * 8 + 6] == 0xFF && hit(&tiles).is_empty(), "full table: a cache");
+        // Part 2, one candidate: a gun and no box.
+        for s in 0..30u32 {
+            crate::fanfix::extra_set(on);
+            crate::guns::campaign_set(s);
+            let Some((id, cond)) = crate::guns::cache_gun(33, crate::guns::Tier::Mid) else { continue };
+            let (gi, tiles, d_on, c_on) = run(Cfg { seed: s, single: true, ..base });
+            let base_type = crate::guns::base_of(id).unwrap();
+            let mark = crate::guns::mark_of(id, false);
+            assert_eq!(&gi[0..12], &[base_type, 10, cond, 0, 0, 0, 0xFF, 0, mark, 0, 0, 0], "single seed {s}");
+            assert_eq!(tiles[A as usize * 8 + 6], 0, "single seed {s}: gun tile");
+            assert!(gi[12..24].iter().all(|&b| b == 0), "single seed {s}: a box with one candidate");
+            let (_, _, d_off, c_off) = run(Cfg { seed: s, single: true, mask: 1 << (crate::guns::GUN_ROLES - 1), ..base });
+            assert_eq!((d_on, c_on), (d_off, c_off), "single seed {s}: game draws changed");
+        }
+        // Part 2, two candidates (A and B): the box in the other one, typed by the base of the gun, for every gun
+        // of the mid and high lists (Sharps .38, Thompson .45, MP5 / Uzi 9mm, FN FAL / Remington 700 M14, Steyr M16).
+        let want_box = |base_type: u8| -> u8 {
+            match base_type {
+                1 => 0x36,  // .38: Sharps, Winchester 66
+                2 => 0x37,  // .45: Thompson
+                3 => 0x38,  // 9mm: MP5, Uzi
+                10 => 0x3C, // M14: FN FAL, Remington 700
+                11 => 0x3D, // M16: Steyr AUG
+                _ => panic!("unexpected base {base_type}"),
+            }
+        };
+        for (level, tier, nbase) in [(3u8, crate::guns::Tier::Mid, 3usize), (6, crate::guns::Tier::High, 4)] {
+            let mut seen = std::collections::BTreeSet::new();
+            for s in 0..500u32 {
+                crate::fanfix::extra_set(on);
+                crate::guns::campaign_set(s);
+                let Some((id, cond)) = crate::guns::cache_gun(33, tier) else { continue };
+                let (gi, tiles, _, _) = run(Cfg { seed: s, level, pair: true, ..base });
+                let base_type = crate::guns::base_of(id).unwrap();
+                let k = crate::guns::campaign_draw(s, crate::guns::cache_place(33, 1), 2) as usize;
+                let (tile, box_tile) = if k == 0 { (A, B) } else { (B, A) };
+                assert_eq!(tiles[tile as usize * 8 + 6], 0, "pair seed {s}: gun tile");
+                assert_eq!(tiles[box_tile as usize * 8 + 6], 1, "pair seed {s}: box tile");
+                assert_eq!(&gi[0..3], &[base_type, 10, cond], "pair seed {s}");
+                assert_eq!(gi[12], want_box(base_type), "pair seed {s}: gun {id} base {base_type} box type");
+                assert_eq!(gi[12], crate::micky::box_of(base_type).unwrap(), "pair seed {s}: not box_of(base)");
+                assert_eq!(&gi[12..24], &[want_box(base_type), 1, cond, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0], "pair seed {s}: box");
+                seen.insert(base_type);
+                if seen.len() == nbase { break; }
+            }
+            assert_eq!(seen.len(), nbase, "{tier:?}: bases seen {seen:?}");
+        }
+        // Part 2, one free ground entry: the gun takes it, the box has no entry.
+        crate::fanfix::extra_set(on);
+        let s = (0..100u32).find(|&s| { crate::guns::campaign_set(s); crate::guns::cache_gun(33, crate::guns::Tier::Mid).is_some() }).unwrap();
+        crate::guns::campaign_set(s);
+        let (id, cond) = crate::guns::cache_gun(33, crate::guns::Tier::Mid).unwrap();
+        let (gi, tiles, _, _) = run(Cfg { seed: s, many: true, prefill_one_free: true, pair: true, ..base });
+        let base_type = crate::guns::base_of(id).unwrap();
+        let k = crate::guns::campaign_draw(s, crate::guns::cache_place(33, 1), 2) as usize;
+        let (tile, box_tile) = if k == 0 { (A, B) } else { (B, A) };
+        assert_eq!(tiles[tile as usize * 8 + 6], 199, "one free: gun tile");
+        assert_eq!(&gi[12 * 199..12 * 199 + 3], &[base_type, 10, cond], "one free: gun in the last entry");
+        assert_eq!(tiles[box_tile as usize * 8 + 6], 0xFF, "one free: a box with no free entry");
+        let boxes = (0..GROUND).filter(|&i| i != 199 && gi[12 * i] == crate::micky::box_of(base_type).unwrap()).count();
+        assert_eq!(boxes, 0, "one free: box entries");
+        crate::fanfix::extra_set(old.0);
+        crate::guns::campaign_set(old.1);
+    }
+
+    #[test]
+    fn cache_tiles_skips_blight_quest_containers() {
+        let mut sold = vec![0u8; SLOTS * REC];
+        let it = vec![0u8; ITEM_TYPES * 12];
+        let mut m = map();
+        blast_map(&mut m);
+        m.t0c[0] = 1;
+        for &(_, tile) in &QUEST_CACHE_SKIP {
+            m.tiles[tile as usize * 8 + 1] = 0xA4;
+        }
+        let mut secs = vec![0u8; 60 * 0xB1];
+        for s in 0..60 {
+            for k in 0..10 {
+                secs[s * 0xB1 + 0x82 + 2 * k..s * 0xB1 + 0x84 + 2 * k].copy_from_slice(&NONE.to_le_bytes());
+            }
+        }
+        let mut mc = vec![1u8; 3136 * 2];
+        for t in 0..3136 {
+            mc[2 * t..2 * t + 2].copy_from_slice(&1u16.to_le_bytes());
+        }
+        let mut w = world2(&mut sold, &it, &mut m);
+        w.sectors = secs.as_mut_ptr();
+        w.move_codes = mc.as_mut_ptr();
+        let r = rng(vec![]);
+        let h = host(&r);
+        for &(cur, tile) in &QUEST_CACHE_SKIP {
+            w.cur_sector = cur;
+            let c = Ctx::new(&mut w, &h).unwrap();
+            assert!(!c.cache_tiles().contains(&tile), "cur_sector {cur} included Blight tile {tile}");
+        }
+        w.cur_sector = 33;
+        let c = Ctx::new(&mut w, &h).unwrap();
+        let got = c.cache_tiles();
+        for &(_, tile) in &QUEST_CACHE_SKIP {
+            assert!(got.contains(&tile), "cur_sector 33 excluded tile {tile}");
+        }
     }
 
     #[test]
@@ -4870,7 +5528,7 @@ mod guard_world_tests {
         let mut sold = vec![0u8; SLOTS * REC];
         let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
         w.soldiers = sold.as_mut_ptr();
-        let c = Ctx { w: &mut *w, h: std::ptr::null() };
+        let c = Ctx { w: &mut *w, h: std::ptr::null(), tier: std::cell::Cell::new(crate::guns::Tier::Low) };
         unsafe { *(*c.w).soldiers.add(0x17A) = 47 };
         assert_eq!(c.self_rec(0), Some(47));
         unsafe { *(*c.w).soldiers.add(0x17A) = 48 };

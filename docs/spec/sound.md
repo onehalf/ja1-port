@@ -180,6 +180,15 @@ sample, nearest byte), limited to −32768 .. 32767. Each tick of the play loop 
 sound; ticks are counted while the tactical view plays (the cue times of op 210 count in the same ticks). While the
 end-of-day screen is open, each of its frames (op 207, 70 per second) and each of its waits (ops 37 and 57, the
 given milliseconds) adds its time to the mix in the same 10 ms ticks (the remainder carries over).
+Sound quality (#130, front-end rule, not the original's): the Setup row Sound quality (`sound_quality`, `JA1_SOUND_QUALITY`) is Clean by default; Clean reads each channel's sample
+through a band-limited filter instead of the nearest byte: a sinc with its cutoff at half of the channel rate (11025 Hz
+at most), Kaiser window (beta 8), 48 taps, 256 table points per byte with a straight line between them. The filter sits
+on the channel position (no delay), and the position, the step and the last output sample stay those of the nearest-byte
+read, so speech_left, the lip times and the end of each sound do not move. It reads the start of the sample after the
+end while another pass follows and the end before the start after a loop, else silence. A sample at 22050 Hz (speech,
+the sector frame sound) stays a straight copy. Classic (`classic`, the 1.13b value; every test script sets it) = the nearest byte, the original's mix. Proof: sound.rs
+tests clean_sound_removes_the_false_tones (92 effects of the 5 FX archives: 6.5-11 kHz relative to 0-5.5 kHz, median /
+max Classic -15.7 / -6.9 dB, Clean -90.7 / -73.6 dB; 0-4.5 kHz within 0.01 dB of the file) and clean_sound_keeps_the_timing.
 The window sends each new part of the mix to the sound device at once; when more than 150 ms of older sound still
 waits there (the window was held up), the older sound is thrown away first, so a click's sound never comes late
 (front-end rule, not the original's; #20 H). Proof: smoke window_audio (SDL's dummy audio driver, the window

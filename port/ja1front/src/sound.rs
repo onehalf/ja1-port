@@ -279,12 +279,98 @@ struct Chan {
     loops: i32,
     /// `speech_stall`: the channel stays silent at this position (16.16) and stays busy.
     stall_at: Option<u64>,
+    /// #130 Clean: read the sample through the band-limited filter (`clean_value`), not the nearest byte.
+    clean: bool,
+    /// The channel started its sample again once (Clean reads the end of the sample before position 0).
+    looped: bool,
+}
+
+/// #130 sound quality, front-end rule (not the original's): Classic = the nearest byte (the original's mix), Clean = a
+/// windowed sinc that removes the false tones of the byte repeat. Setup row `sound_quality` (JA1_SOUND_QUALITY),
+/// default Clean; `classic` = Classic. Read once. The unit tests keep Classic unless the variable says `clean` (the
+/// test scripts set `classic`, Insert #16557 part 2).
+pub fn clean_sound() -> bool {
+    static CLEAN: OnceLock<bool> = OnceLock::new();
+    *CLEAN.get_or_init(|| {
+        let v = std::env::var("JA1_SOUND_QUALITY").ok();
+        if cfg!(test) && v.is_none() {
+            return false;
+        }
+        crate::config::index_of(&crate::config::OPTS[crate::config::SOUND_QUALITY], v.as_deref()) == 1
+    })
+}
+
+/// Half the taps of the Clean filter (48 taps in all), in sample bytes.
+const SINC_HALF: usize = 24;
+/// Table points per sample byte; a value between two points is a straight line between them.
+const SINC_PHASES: usize = 256;
+
+/// The Clean filter: sinc with its cutoff at half of the sample rate, Kaiser window (beta 8), over -SINC_HALF ..
+/// SINC_HALF bytes, at 1 / SINC_PHASES steps.
+fn sinc_table() -> &'static [f32] {
+    static T: OnceLock<Vec<f32>> = OnceLock::new();
+    T.get_or_init(|| {
+        fn i0(x: f64) -> f64 {
+            let (mut sum, mut term, mut k) = (1.0, 1.0, 1.0);
+            while term > sum * 1e-12 {
+                term *= (x / (2.0 * k)) * (x / (2.0 * k));
+                sum += term;
+                k += 1.0;
+            }
+            sum
+        }
+        let beta = 8.0;
+        let n = 2 * SINC_HALF * SINC_PHASES;
+        (0..=n)
+            .map(|i| {
+                let x = i as f64 / SINC_PHASES as f64 - SINC_HALF as f64;
+                let sinc = if x == 0.0 { 1.0 } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) };
+                let r = x / SINC_HALF as f64;
+                let w = i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0(beta);
+                (sinc * w) as f32
+            })
+            .collect()
+    })
 }
 
 impl Chan {
     fn new(s: Sample, rate: i32, vol: i32, loops: i32) -> Chan {
         let step = ((rate.max(0) as u64) << 16) / RATE as u64;
-        Chan { s, pos: 0, step, vol: vol.clamp(0, 127), loops, stall_at: None }
+        Chan { s, pos: 0, step, vol: vol.clamp(0, 127), loops, stall_at: None, clean: clean_sound(), looped: false }
+    }
+    /// The sample value at the fractional position `self.pos` through the Clean filter, as a byte - 128 (#130). The
+    /// filter sits on the position (no delay), so the channel ends at the same output sample as Classic. It reads
+    /// across the loop point: the start of the sample after the end while another pass follows, the end of the
+    /// sample before the start after a loop; else silence. A rate above 22050 widens the filter (cutoff at 11025 Hz).
+    fn clean_value(&self) -> f32 {
+        let d = &self.s.data;
+        let len = d.len() as i64;
+        let t = sinc_table();
+        let r = (self.step as f64 / 65536.0).max(1.0);
+        let p = self.pos as f64 / 65536.0;
+        let reach = (SINC_HALF as f64 * r).floor() as i64;
+        let c = p.floor() as i64;
+        let more = self.loops != 1;
+        let mut acc = 0.0f64;
+        for n in c - reach..=c + reach + 1 {
+            let x = (p - n as f64) / r;
+            if x.abs() >= SINC_HALF as f64 {
+                continue;
+            }
+            let b = if (0..len).contains(&n) {
+                d[n as usize]
+            } else if (n >= len && more) || (n < 0 && self.looped) {
+                d[n.rem_euclid(len) as usize]
+            } else {
+                continue;
+            };
+            let f = (x + SINC_HALF as f64) * SINC_PHASES as f64;
+            let i = (f.floor() as usize).min(t.len() - 2);
+            let fr = (f - i as f64) as f32;
+            let k = t[i] + (t[i + 1] - t[i]) * fr;
+            acc += (b as i32 - 128) as f64 * k as f64;
+        }
+        (acc / r) as f32
     }
     /// The next output value; None when the channel ended.
     fn next(&mut self) -> Option<i32> {
@@ -303,6 +389,12 @@ impl Chan {
                 self.loops -= 1;
             }
             self.pos = 0;
+            self.looped = true;
+        }
+        if self.clean && self.step != 1 << 16 {
+            let v = self.clean_value();
+            self.pos += self.step;
+            return Some((v * scaled_volume(self.vol, digital_master()) as f32 * 256.0 / 127.0).round() as i32);
         }
         let b = self.s.data[(self.pos >> 16) as usize] as i32;
         self.pos += self.step;
@@ -2037,6 +2129,170 @@ mod tests {
         fn drop(&mut self) {
             super::set_digital_master(self.0);
         }
+    }
+
+    /// A channel with the Classic or Clean read (#130), whatever JA1_SOUND_QUALITY says.
+    fn chan_mode(s: Sample, rate: i32, loops: i32, clean: bool) -> Chan {
+        let mut c = Chan::new(s, rate, 127, loops);
+        c.clean = clean;
+        c
+    }
+
+    /// Every value and position of a channel until it ends (at most `cap` values).
+    fn run_chan(c: &mut Chan, cap: usize) -> (Vec<i32>, Vec<u64>) {
+        let (mut v, mut p) = (Vec::new(), Vec::new());
+        while v.len() < cap {
+            p.push(c.pos);
+            match c.next() {
+                Some(x) => v.push(x),
+                None => break,
+            }
+        }
+        (v, p)
+    }
+
+    /// Band energy (mean power, Hann window over the whole signal) of `x` at `rate` between `lo` and `hi` Hz.
+    fn band_power(x: &[f64], rate: f64, lo: f64, hi: f64) -> f64 {
+        let n = x.len();
+        let m = n.next_power_of_two();
+        let mut re: Vec<f64> = (0..m)
+            .map(|i| if i < n { x[i] * (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos()) } else { 0.0 })
+            .collect();
+        let mut im = vec![0.0; m];
+        // iterative radix-2 FFT
+        let mut j = 0;
+        for i in 1..m {
+            let mut bit = m >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j |= bit;
+            if i < j {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let mut len = 2;
+        while len <= m {
+            let a = -2.0 * std::f64::consts::PI / len as f64;
+            for st in (0..m).step_by(len) {
+                for k in 0..len / 2 {
+                    let (wr, wi) = ((a * k as f64).cos(), (a * k as f64).sin());
+                    let (ur, ui) = (re[st + k], im[st + k]);
+                    let (vr, vi) = (re[st + k + len / 2] * wr - im[st + k + len / 2] * wi, re[st + k + len / 2] * wi + im[st + k + len / 2] * wr);
+                    re[st + k] = ur + vr;
+                    im[st + k] = ui + vi;
+                    re[st + k + len / 2] = ur - vr;
+                    im[st + k + len / 2] = ui - vi;
+                }
+            }
+            len <<= 1;
+        }
+        let mut e = 0.0;
+        for k in 1..m / 2 {
+            let f = k as f64 * rate / m as f64;
+            if f >= lo && f < hi {
+                e += 2.0 * (re[k] * re[k] + im[k] * im[k]);
+            }
+        }
+        e / (m as f64 * n as f64)
+    }
+
+    /// #130 checks 3 and 4 over the effects of the 5 FX archives (92 different members of 256 bytes or more): Clean
+    /// leaves at most -60 dB in 6.5-11 kHz (relative to 0-5.5 kHz) and keeps 0-4.5 kHz of the file within 1 dB.
+    #[test]
+    fn clean_sound_removes_the_false_tones() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let _lock = super::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let master = super::digital_master();
+        super::set_digital_master(127);
+        let _back = Restore(master);
+        let snd = super::Sound::with_files(iso.to_str().unwrap(), exe.to_str().unwrap());
+        let mut seen = std::collections::HashSet::new();
+        let (mut classic, mut clean, mut keep) = (Vec::new(), Vec::new(), Vec::new());
+        for a in ["BATTLE", "ENEMIES", "DOORS", "MAINSND", "OVERHEAD"] {
+            let arc = snd.archive("FX", a).expect("FX archive");
+            let count = u32::from_le_bytes(arc[0x14..0x18].try_into().unwrap()) as usize;
+            for i in 1..count {
+                let e = &arc[0x20 * i..0x20 * i + 0x20];
+                let name: String = e[..16].iter().take_while(|&&b| b != 0).map(|&b| b as char).collect();
+                let (off, size) = (u32::from_le_bytes(e[16..20].try_into().unwrap()) as usize, u32::from_le_bytes(e[20..24].try_into().unwrap()) as usize);
+                if !name.ends_with(".8") || size < 256 || !seen.insert(arc[off..off + size].to_vec()) {
+                    continue;
+                }
+                let s = Sample { name: name.clone(), data: Arc::new(arc[off..off + size].to_vec()) };
+                let src: Vec<f64> = s.data.iter().map(|&b| b as f64 - 128.0).collect();
+                let out = |clean: bool| -> Vec<f64> {
+                    run_chan(&mut chan_mode(s.clone(), 11025, 1, clean), usize::MAX).0.iter().map(|&v| v as f64 / 256.0).collect()
+                };
+                let (o_old, o_new) = (out(false), out(true));
+                let db = |a: f64, b: f64| 10.0 * (a / b).log10();
+                classic.push(db(band_power(&o_old, 22050.0, 6500.0, 11025.0), band_power(&o_old, 22050.0, 0.0, 5500.0)));
+                let img = db(band_power(&o_new, 22050.0, 6500.0, 11025.0), band_power(&o_new, 22050.0, 0.0, 5500.0));
+                let low = db(band_power(&o_new, 22050.0, 0.0, 4500.0), band_power(&src, 11025.0, 0.0, 4500.0));
+                assert!(img <= -60.0, "{}/{}: {:.1} dB in 6.5-11 kHz", a, name, img);
+                assert!(low.abs() < 1.0, "{}/{}: 0-4.5 kHz moved {:.2} dB", a, name, low);
+                clean.push(img);
+                keep.push(low.abs());
+            }
+        }
+        let stat = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            (v[v.len() / 2], v[v.len() - 1])
+        };
+        let (n, c, k) = (classic.len(), stat(&mut classic), stat(&mut clean));
+        let kk = stat(&mut keep);
+        eprintln!("clean_sound: {} effects; 6.5-11 kHz median/max Classic {:.1}/{:.1} dB, Clean {:.1}/{:.1} dB; 0-4.5 kHz max move {:.2} dB", n, c.0, c.1, k.0, k.1, kk.1);
+        assert!(n >= 90, "only {} effects", n);
+    }
+
+    /// #130 checks 5 and 6: Clean keeps the positions and the end of Classic for any rate and loop count, and a
+    /// 22050 Hz sample (speech) stays a straight copy.
+    #[test]
+    fn clean_sound_keeps_the_timing() {
+        let _lock = super::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let master = super::digital_master();
+        super::set_digital_master(127);
+        let _back = Restore(master);
+        let data: Vec<u8> = (0..1000u32).map(|i| (128.0 + 90.0 * (i as f64 * 0.37).sin()) as u8).collect();
+        let s = Sample { name: "T".into(), data: Arc::new(data) };
+        for rate in [11025, 10800, 22050] {
+            for loops in [1, 2, 0] {
+                let (a, pa) = run_chan(&mut chan_mode(s.clone(), rate, loops, false), 5000);
+                let (b, pb) = run_chan(&mut chan_mode(s.clone(), rate, loops, true), 5000);
+                assert_eq!((a.len(), &pa), (b.len(), &pb), "rate {} loops {}", rate, loops);
+                // #130 check 1: Classic stays the nearest byte of the 1.13b mix, also at a step that is not whole
+                // (10800 Hz) and across the loop point (the position goes back to 0 at the sample end).
+                let len = s.data.len() as u64;
+                for (k, (v, p)) in a.iter().zip(&pa).enumerate() {
+                    let q = if p >> 16 >= len { 0 } else { *p };
+                    let want = (s.data[(q >> 16) as usize] as i32 - 128) * 256;
+                    assert_eq!(*v, want, "Classic value {} rate {} loops {}", k, rate, loops);
+                }
+                if rate == 22050 {
+                    assert_eq!(a, b, "a 22050 Hz sample is a straight copy");
+                } else {
+                    assert_ne!(a, b);
+                }
+            }
+        }
+        // the filter reads across the loop point: the second pass starts near the end value, not at silence
+        let ramp = Sample { name: "R".into(), data: Arc::new(vec![228; 200]) };
+        let (one, _) = run_chan(&mut chan_mode(ramp.clone(), 11025, 1, true), 1000);
+        let (two, _) = run_chan(&mut chan_mode(ramp, 11025, 2, true), 1000);
+        assert_eq!(two.len(), 2 * one.len());
+        // a half position next to the edge reads outside the sample: silence there on the first and last pass (a
+        // step: the value is not the full one), the other end of the sample at the loop point (the full value)
+        let (full, k) = (100 * 256, one.len());
+        assert!((one[1] - full).abs() > full / 20, "first pass starts from silence: {}", one[1]);
+        assert!((one[k - 1] - full).abs() > full / 20, "last pass ends in silence: {}", one[k - 1]);
+        assert!((two[k + 1] - full).abs() < full / 50, "loop start reads the end: {}", two[k + 1]);
+        assert!((two[k - 1] - full).abs() < full / 50, "loop end reads the start: {}", two[k - 1]);
     }
 
     #[test]

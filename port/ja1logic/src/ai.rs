@@ -16,16 +16,16 @@ mod strength;
 #[path = "positions.rs"]
 mod positions;
 #[path = "attack.rs"]
-mod attack;
+pub(crate) mod attack;
 #[path = "fire.rs"]
 mod fire;
 #[path = "sight.rs"]
 pub mod sight;
 #[path = "anim.rs"]
-mod anim;
+pub(crate) mod anim;
 pub use anim::set_keep_anim_loop;
 #[path = "update.rs"]
-mod update;
+pub(crate) mod update;
 #[path = "turns.rs"]
 pub(crate) mod turns;
 #[path = "shoot.rs"]
@@ -130,6 +130,10 @@ pub(crate) mod explode;
 pub mod barrels;
 #[path = "gates.rs"]
 pub mod gates;
+#[path = "cracks.rs"]
+pub mod cracks;
+#[path = "wires.rs"]
+pub mod wires;
 #[cfg(test)]
 #[path = "null_rules.rs"]
 mod null_rules;
@@ -4058,7 +4062,7 @@ mod tests {
     #[test]
     fn connected_home_library() {
         let mut e = Env::new();
-        let mut ch = |e: &mut Env, c: i32| e.run(|w, _| home::ja1_connected_home(w, std::ptr::null(), c));
+        let ch = |e: &mut Env, c: i32| e.run(|w, _| home::ja1_connected_home(w, std::ptr::null(), c));
         assert_eq!(ch(&mut e, 59), 1);
         assert_eq!(ch(&mut e, 60), 0);
         assert_eq!(ch(&mut e, 0x13B), 1); // low byte 59
@@ -5349,7 +5353,7 @@ mod tests {
             Ai::new(w, h, 0).unwrap().step_cost(104, 0, 0, 0)
         });
         let plain_found = crate::perks::found(crate::perks::RAFFI) & crate::perks::FOUND_MOD;
-        let mut kit = |e: &mut Env, o: usize, t: u8| {
+        let kit = |e: &mut Env, o: usize, t: u8| {
             for x in [0x18usize, 0x3C, 0x48] {
                 e.set(0, x, 0);
             }

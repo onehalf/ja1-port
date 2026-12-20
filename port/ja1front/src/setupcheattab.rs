@@ -697,7 +697,7 @@ mod tests {
             let mut bare = s.buf.clone();
             part(&mut bare, &sw, 0, 0, 282, 200, 0, 0);
             blank_slot(&mut bare, 10 + r);
-            let (x, y) = switchbox::place(10 + r);
+            let (_, y) = switchbox::place(10 + r);
             let (bx, by, ..) = slider_box(r);
             assert_eq!(by, y);
             for i in 0..4 {

@@ -169,16 +169,56 @@ pub fn idx_rt(key: &str) -> usize {
     OPTS.iter().position(|o| o.key == key).expect("no such option key")
 }
 
+pub const FULLSCREEN: usize = idx("fullscreen");
+pub const SOFT_PIXELS: usize = idx("soft_pixels");
+pub const SCANLINES: usize = idx("scanlines");
 pub const MOUSE: usize = idx("capture_mouse");
+pub const MUSIC: usize = idx("music");
+pub const SOUND_QUALITY: usize = idx("sound_quality");
+pub const MUTE_WHEN_AWAY: usize = idx("mute_when_away");
+pub const SUBTITLES: usize = idx("subtitles");
+pub const TITLE_FILMS: usize = idx("title_films");
+pub const INTRO: usize = idx("intro");
 pub const UI_REVAMP: usize = idx("ui_revamp");
 pub const MENU_BAR: usize = idx("menu_bar");
 pub const START_SETUP: usize = idx("start_setup");
 pub const ENEMY_ROW: usize = idx("enemy_row");
 pub const POINTER_SPEED: usize = idx("pointer_speed");
 pub const FIXES: usize = idx("fixes");
+pub const QOL_KEYS: usize = idx("qol_keys");
+pub const MIDDLE_CLICK: usize = idx("middle_click");
+pub const TURN_WARN: usize = idx("turn_warn");
+pub const TURN_WARN_RESERVE: usize = idx("turn_warn_reserve");
+pub const ITEM_HAND: usize = idx("item_hand");
+pub const QUIET_PICKUP: usize = idx("quiet_pickup");
+pub const HELP_CARD: usize = idx("help_card");
+pub const SECTOR_INTEL: usize = idx("sector_intel");
+pub const EDGE_SCROLL: usize = idx("edge_scroll");
+pub const MIDDLE_BUTTON: usize = idx("middle_button");
+pub const VIEW_SCROLL: usize = idx("view_scroll");
+pub const MINI_MAP: usize = idx("mini_map");
+pub const ACT_BAR: usize = idx("act_bar");
+pub const ENEMY_MARKS: usize = idx("enemy_marks");
+pub const SPOTTED_EYE: usize = idx("spotted_eye");
+pub const MARKS_PLACE: usize = idx("marks_place");
+pub const MARKS_SHOWN: usize = idx("marks_shown");
+pub const HIDDEN_SPOTTER: usize = idx("hidden_spotter");
 pub const AIM_BROWSER: usize = idx("aim_browser");
 pub const AIM_CHANCE: usize = idx("aim_chance");
+pub const ITEM_PING: usize = idx("item_ping");
+pub const EVENT_LOG: usize = idx("event_log");
+pub const LOG_WINDOW: usize = idx("log_window");
+pub const NOISE_MSGS: usize = idx("noise_msgs");
 pub const STAT_TIPS: usize = idx("stat_tips");
+pub const STAT_PROGRESS: usize = idx("stat_progress");
+pub const ITEM_STATS: usize = idx("item_stats");
+pub const SHORT_TEXT: usize = idx("short_text");
+pub const ITEM_VOICE: usize = idx("item_voice");
+pub const ACTION_CHANCE: usize = idx("action_chance");
+pub const COVER: usize = idx("cover");
+pub const MERC_PERKS: usize = idx("merc_perks");
+pub const JOKE_TRAITS: usize = idx("joke_traits");
+pub const PERK_DISPLAY: usize = idx("perk_display");
 pub const DG_MERCS: usize = idx("dg_mercs");
 pub const DG_VOICES: usize = idx("dg_voices");
 pub const DG_FACES: usize = idx("dg_faces");
@@ -202,7 +242,7 @@ const GUN_PICTURES: [&str; 2] = ["gun_art", "ammo_art"];
 
 /// The variables that `guns` = `v` (JA1_GUNS) gives: each part that `is_set` does not report, on; nothing with the mod off.
 pub fn guns_pairs(v: Option<&str>, is_set: impl Fn(&str) -> bool) -> Vec<(&'static str, &'static str)> {
-    if !read::guns(v) {
+    if index_of(&OPTS[GUNS], v) != 1 {
         return vec![];
     }
     GUN_PARTS.iter().filter(|(_, e)| !is_set(e)).map(|&(_, e)| (e, "1")).collect()
@@ -215,7 +255,7 @@ pub fn guns_into_env() {
     }
 }
 
-pub const OPTS: [Opt; 67] = [
+pub const OPTS: [Opt; 68] = [
     // ---- tab SETUP ----
     Opt { key: "fullscreen", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_FULLSCREEN", values: ONOFF, default: 0,
           label: "Fullscreen", help: "ON: the whole screen; the picture keeps its shape. OFF: a window." },
@@ -233,6 +273,11 @@ pub const OPTS: [Opt; 67] = [
           label: "Speed", help: "Pointer speed. Same = as in DOS." },
     Opt { key: "music", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_MUSIC", values: ONOFF, default: 1,
           label: "Music", help: "ON: the music starts on. OFF: it starts off (the Control Panel switches it)." },
+    // #130 (Insert #16557 part 2): Clean = the band-limited read of the samples (sound.rs `clean_sound`), Classic = the
+    // nearest byte of 1.13b.
+    Opt { key: "sound_quality", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_SOUND_QUALITY",
+          values: &[("classic", "classic", "DOS"), ("clean", "clean", "Clean")], default: 1,
+          label: "Sound", help: "CLEAN: smooth effects, no false high tones. DOS: as in the DOS game." },
     Opt { key: "mute_when_away", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_MUTE_UNFOCUSED", values: ONOFF, default: 1,
           label: "Mute away", help: "No sound while another window has the focus." },
     Opt { key: "subtitles", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_SUBTITLES", values: ONOFF, default: 0,
@@ -518,8 +563,7 @@ pub fn dg_missing(key: &str, dir: &std::path::Path) -> Option<&'static str> {
 
 /// The #43 `dg_faces` setting (JA1_DG_FACES = 1), read once per process.
 pub fn dg_faces_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| read::dg_faces(std::env::var("JA1_DG_FACES").ok().as_deref()))
+    on(DG_FACES)
 }
 
 /// The MAIN.DAT that holds the faces in the game folder `dir`: DAT/DGFACES.DAT (a copy of MAIN.DAT with the 8 Deadly
@@ -920,12 +964,13 @@ pub fn index_of(o: &Opt, v: Option<&str>) -> u8 {
     v.and_then(|v| o.values.iter().position(|x| x.1 == v)).unwrap_or(o.default) as u8
 }
 
-/// The value index of option `i` (an `idx` const): the first read takes `init`, every later read the table.
-fn val_or(i: usize, init: impl FnOnce() -> u8) -> u8 {
+/// The value index of option `i` (`config::val(config::UI_REVAMP)`): one atomic load after the first read, no
+/// environment lock per frame.
+pub fn val(i: usize) -> u8 {
     use std::sync::atomic::Ordering;
     match VAL[i].load(Ordering::Relaxed) {
         UNREAD => {
-            let v = init();
+            let v = index_of(&OPTS[i], std::env::var(OPTS[i].env).ok().as_deref());
             let _ = VAL[i].compare_exchange(UNREAD, v, Ordering::Relaxed, Ordering::Relaxed);
             VAL[i].load(Ordering::Relaxed)
         }
@@ -933,10 +978,10 @@ fn val_or(i: usize, init: impl FnOnce() -> u8) -> u8 {
     }
 }
 
-/// The value index of option `i` (`config::val(config::UI_REVAMP)`): one atomic load after the first read, no
-/// environment lock per frame. Gates move here when a commit touches their file anyway.
-pub fn val(i: usize) -> u8 {
-    val_or(i, || index_of(&OPTS[i], std::env::var(OPTS[i].env).ok().as_deref()))
+/// Whether 2-value option `i` (`0 = off, 1 = on`) is on; multi-value or index-0-active options (such as
+/// `TURN_WARN_RESERVE`) use `val(i)`.
+pub fn on(i: usize) -> bool {
+    val(i) == 1
 }
 
 pub mod live {
@@ -952,18 +997,6 @@ pub mod live {
     /// Whether option `key` is live (the MODS page flips it); every other option needs the setup screen.
     pub fn is_live(key: &str) -> bool {
         OPTS.iter().any(|o| o.live && o.key == key)
-    }
-
-    /// The value of live switch `key`; the first read takes `init` (the variable / file value).
-    pub fn get(key: &str, init: impl FnOnce() -> bool) -> bool {
-        value(key, || init() as u8) == 1
-    }
-
-    /// The value index of live option `key` (Insert #14531 item 7: marks_place has 3 values); `init` reads it the
-    /// first time.
-    pub fn value(key: &str, init: impl FnOnce() -> u8) -> u8 {
-        assert!(is_live(key), "a live key");
-        super::val_or(idx_rt(key), init)
     }
 
     /// Sets live switch `key`. The file gets the new value unless the user's environment set the switch (then the
@@ -1008,7 +1041,7 @@ pub fn start_setup_on() -> bool {
         let v = parse(&std::fs::read_to_string(path()).unwrap_or_default(), &mut vec![]);
         Some(OPTS[START_SETUP].values[v[START_SETUP]].1.to_string())
     });
-    read::start_setup(v.as_deref())
+    index_of(&OPTS[START_SETUP], v.as_deref()) == 1
 }
 
 /// The game start: reads the file (if any) and sets the variables it gives; stderr gets one line per bad entry.
@@ -1027,249 +1060,28 @@ pub fn load_into_env() {
     crate::elog!("config {} read", p.display());
 }
 
-/// The readers of the option variables (Inserts #13553, #13554): each takes the variable's value (None = not set) and
-/// gives what the program uses. With no variable set a reader gives what the option's default value gives (test
-/// readers_default_to_the_config_default), so a run with no ja1.cfg behaves as the setup screen says.
+/// Readers for free-form and non-table option variables; discrete `OPTS` options use `config::val` / `config::on`.
 pub mod read {
     pub fn var(env: &str) -> Option<String> {
         std::env::var(env).ok()
     }
-    /// capture_mouse (JA1_MOUSE): true = the DOS mouse (grabbed).
-    pub fn capture_mouse(v: Option<&str>) -> bool { v.map_or(true, |v| v != "desktop") }
     /// pointer_speed (JA1_POINTER_SPEED): the factor, 0.25..4.
     pub fn pointer_speed(v: Option<&str>) -> f32 {
         v.and_then(|v| v.parse().ok()).filter(|f: &f32| (0.25..=4.0).contains(f)).unwrap_or(1.0)
     }
-    pub fn fullscreen(v: Option<&str>) -> bool { v == Some("1") }
     /// window_size (JA1_WINDOW_SCALE): 1..8.
     pub fn window_size(v: Option<&str>) -> u32 { v.and_then(|v| v.parse().ok()).filter(|s| (1..=8).contains(s)).unwrap_or(4) }
-    pub fn soft_pixels(v: Option<&str>) -> bool { v == Some("smooth") }
-    pub fn scanlines(v: Option<&str>) -> bool { v == Some("1") }
-    pub fn music(v: Option<&str>) -> bool { v != Some("0") }
-    /// mute_when_away (JA1_MUTE_UNFOCUSED): default on (Insert #13554 item 2; the old reader `== "1"` was off).
-    pub fn mute_when_away(v: Option<&str>) -> bool { v != Some("0") }
-    pub fn subtitles(v: Option<&str>) -> bool { v == Some("1") }
-    pub fn title_films(v: Option<&str>) -> bool { v != Some("0") }
-    /// intro (JA1_INTRO) in the window. A play script plays the intro only with JA1_INTRO=1 (main.rs; its runs would
-    /// take ~5 s more each), so both paths agree whenever the variable is set (ja1.cfg sets it).
-    pub fn intro(v: Option<&str>) -> bool { v != Some("0") }
-    /// start_setup (JA1_START_SETUP): a plain start opens the setup screen (default on).
-    pub fn start_setup(v: Option<&str>) -> bool { v != Some("0") }
     pub fn fixes(v: Option<&str>) -> String { v.unwrap_or("off").to_string() }
-    pub fn aim_browser(v: Option<&str>) -> bool { v == Some("1") }
-    pub fn aim_chance(v: Option<&str>) -> bool { v == Some("1") }
-    /// #73 stat_tips (JA1_STAT_TIPS): the quick card's penalty rows (setup page 2).
-    pub fn stat_tips(v: Option<&str>) -> bool { v == Some("1") }
-    /// #95 stat_progress (JA1_STAT_PROGRESS): the progress view of the inventory stat box (default off).
-    pub fn stat_progress(v: Option<&str>) -> bool { v == Some("1") }
-    /// #43 dg_mercs (JA1_DG_MERCS): the Deadly Games mercs as profiles 67..76 (setup page 2, slot 10).
-    pub fn dg_mercs(v: Option<&str>) -> bool { v == Some("1") }
-    /// #43 dg_voices (JA1_DG_VOICES): the Deadly Games alternate lines of mercs 0..59 (setup page 2, slot 11).
-    pub fn dg_voices(v: Option<&str>) -> bool { v == Some("1") }
-    /// #43 dg_faces (JA1_DG_FACES): the 8 Deadly Games faces (setup page 2, slot 12).
-    pub fn dg_faces(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14004 extra X01 gear (JA1_GEAR), setup page 3.
-    pub fn gear(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14004 extra X02 inv (JA1_INV), setup page 3.
-    pub fn inv(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14004 extra X03 aim (JA1_AIM), setup page 3.
-    pub fn aim(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14004 extra X04 impact (JA1_IMPACT), setup page 3.
-    pub fn impact(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14004 extra X05 air (JA1_AIR), setup page 3.
-    pub fn air(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14004 extra X06 healthy (JA1_HEALTHY), setup page 3.
-    pub fn healthy(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14004 extra X07 rating (JA1_RATING), setup page 3.
-    pub fn rating(v: Option<&str>) -> bool { v == Some("1") }
-    /// #123 guns (JA1_GUNS), setup CAMPAIGN tab: the whole gun and ammo mod (GUN_PARTS).
-    pub fn guns(v: Option<&str>) -> bool { v == Some("1") }
-    /// #123 sweep (JA1_SWEEP), extra X13, setup RULES tab.
-    pub fn sweep(v: Option<&str>) -> bool { v == Some("1") }
-    /// #123 Insert #16295 sweep_story (JA1_SWEEP_STORY), extra X14, setup RULES tab under Sweep.
-    pub fn sweep_story(v: Option<&str>) -> bool { v == Some("1") }
     /// #123 ammo_art (JA1_AMMO_ART), a part of `guns`: the new .38 box picture.
     pub fn ammo_art(v: Option<&str>) -> bool { v == Some("1") }
     /// #123 gun_art (JA1_GUN_ART), a part of `guns`: the redrawn pictures of the retail guns.
     pub fn gun_art(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14004 extra X08 arrows (JA1_ARROWS), setup page 3.
-    pub fn arrows(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14004 extra X09 goahead (JA1_GOAHEAD), setup page 3.
-    pub fn goahead(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14169 qol_keys (JA1_QOL_KEYS): default on, setup page 1 slot 15.
-    pub fn qol_keys(v: Option<&str>) -> bool { v != Some("0") }
-    /// #79 spotted_eye (JA1_SPOTTED_EYE): the marks on the faces, setup page 2 slot 3.
-    pub fn spotted_eye(v: Option<&str>) -> bool { v == Some("1") }
-    /// #79 Insert #14397 todo 3.4 hidden_spotter (JA1_HIDDEN_SPOTTER): default on.
-    pub fn hidden_spotter(v: Option<&str>) -> bool { v != Some("0") }
-    /// #79 marks_place (JA1_MARKS_PLACE): 0 = A corners, 1 = B row beside the face, 2 = C card only (key B).
-    pub fn marks_place(v: Option<&str>) -> u8 {
-        match v {
-            Some("1") => 1,
-            Some("2") => 2,
-            _ => 0,
-        }
-    }
-    /// #79 marks_shown (JA1_MARKS_SHOWN): default on (Shift+B).
-    pub fn marks_shown(v: Option<&str>) -> bool { v != Some("0") }
     /// #80 hold_hint (JA1_HOLD_HINT): the right hold hint box; no setup row since Insert #14397 todo 5 (tests only).
     pub fn hold_hint(v: Option<&str>) -> bool { v == Some("1") }
     /// #80 hold_actions (JA1_HOLD_ACTIONS): the Up / Right release actions; no setup row since Insert #14531 item 5 (tests only).
     pub fn hold_actions(v: Option<&str>) -> bool { v == Some("1") }
-    /// #81 item_ping (JA1_ITEM_PING): key R rings the seen ground items, setup page 2 slot 6.
-    pub fn item_ping(v: Option<&str>) -> bool { v == Some("1") }
-    /// #82 help_card (JA1_HELP_CARD): default on, setup page 1 slot 16.
-    pub fn help_card(v: Option<&str>) -> bool { v != Some("0") }
-    /// Insert #14242 quiet_pickup (JA1_QUIET_PICKUP): default off (1.13b; v1.2 release defaults), setup page 2 slot 13.
-    pub fn quiet_pickup(v: Option<&str>) -> bool { v == Some("1") }
-    /// #83 enemy_row (JA1_ENEMY_ROW): default off, setup page 2 slot 14.
-    pub fn enemy_row(v: Option<&str>) -> bool { v == Some("1") }
-    /// #97 menu_bar (JA1_MENU_BAR): default off, Tactical tab under Item ping.
-    pub fn menu_bar(v: Option<&str>) -> bool { v == Some("1") }
-    /// #98 ui_revamp (JA1_UI_REVAMP): default off, Tactical tab under Menu bar.
-    pub fn ui_revamp(v: Option<&str>) -> bool { v == Some("1") }
-    /// #98 edge_scroll (JA1_EDGE_SCROLL): default on; acts only with ui_revamp.
-    pub fn edge_scroll(v: Option<&str>) -> bool { v != Some("0") }
-    /// #98 middle_button (JA1_MIDDLE_BUTTON): false = drag (default), true = autoscroll; acts only with ui_revamp.
-    pub fn middle_button(v: Option<&str>) -> bool { v == Some("1") }
-    /// #98 view_scroll (JA1_VIEW_SCROLL): false = tile (default), true = smooth; acts only with ui_revamp.
-    pub fn view_scroll(v: Option<&str>) -> bool { v == Some("1") }
     /// #98 ui_scale (JA1_UI_SCALE): None = auto (default), Some(2..=8) = the picked canvas scale.
     pub fn ui_scale(v: Option<&str>) -> Option<u32> { v.and_then(|v| v.parse().ok()).filter(|s| (2..=8).contains(s)) }
-    /// #103 sector_intel (JA1_SECTOR_INTEL): default off; acts only with ui_revamp (guard window SECTOR mode).
-    pub fn sector_intel(v: Option<&str>) -> bool { v == Some("1") }
-    /// #107 event_log (JA1_EVENT_LOG): default off.
-    pub fn event_log(v: Option<&str>) -> bool { v == Some("1") }
-    /// #107 log_window (JA1_LOG_WINDOW): default off (key J).
-    pub fn log_window(v: Option<&str>) -> bool { v == Some("1") }
-    /// #98 mini_map (JA1_MINI_MAP): default off (the MAP tab).
-    pub fn mini_map(v: Option<&str>) -> bool { v == Some("1") }
-    /// #98 act_bar (JA1_ACT_BAR): default off (the ACT tab).
-    pub fn act_bar(v: Option<&str>) -> bool { v == Some("1") }
-    /// #83 enemy_marks (JA1_ENEMY_MARKS): default off, no setup row.
-    pub fn enemy_marks(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14269 extra X10 fixed_perks (JA1_FIXED_PERKS), setup page 3 slot 7, default off.
-    pub fn fixed_perks(v: Option<&str>) -> bool { v == Some("1") }
-    /// #85 short_text (JA1_SHORT_TEXT): default off, setup page 2 slot 7.
-    pub fn short_text(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14610 item_voice (JA1_ITEM_VOICE): default on (1.13b).
-    pub fn item_voice(v: Option<&str>) -> bool { v != Some("0") }
-    /// #85 item_stats (JA1_ITEM_STATS): default off, setup page 2 slot 15.
-    pub fn item_stats(v: Option<&str>) -> bool { v == Some("1") }
-    /// #76 Insert #15182 cover (JA1_COVER): default off, RULES tab under Traits.
-    pub fn cover(v: Option<&str>) -> bool { v == Some("1") }
-    /// #76 Insert #15349 joke_traits (JA1_JOKE_TRAITS): default off, RULES tab under Traits.
-    pub fn joke_traits(v: Option<&str>) -> bool { v == Some("1") }
-    /// #92 Insert #15217 turn_warn (JA1_TURN_WARN): default off, CONTROLS tab.
-    pub fn turn_warn(v: Option<&str>) -> bool { v == Some("1") }
-    /// #76 merc_perks (JA1_MERC_PERKS): default off, setup page 3 slot 12.
-    pub fn merc_perks(v: Option<&str>) -> bool { v == Some("1") }
-    /// #76 perk_display (JA1_PERK_DISPLAY): 0 = show (default), 1 = discover, 2 = off; setup page 3 slot 13.
-    pub fn perk_display(v: Option<&str>) -> u8 {
-        match v {
-            Some("1") => 1,
-            Some("2") => 2,
-            _ => 0,
-        }
-    }
-    /// Insert #14362 middle_click (JA1_MIDDLE_CLICK): false = select + center (default), true = center only.
-    pub fn middle_click(v: Option<&str>) -> bool { v == Some("1") }
-    /// #86 action_chance (JA1_ACTION_CHANCE): default off, setup page 2 slot 16.
-    pub fn action_chance(v: Option<&str>) -> bool { v == Some("1") }
-    /// Insert #14260 item_hand (JA1_ITEM_HAND): 0 = 1.13b (default; v1.2 release defaults), 1 = slow, 2 = off.
-    pub fn item_hand(v: Option<&str>) -> u8 {
-        match v {
-            Some("1") => 1,
-            Some("2") => 2,
-            _ => 0,
-        }
-    }
-
-    /// Insert #15649 part 2 T1 turn_warn_reserve (JA1_TURN_WARN_RESERVE): true = keep the reserve (default), false = spend.
-    pub fn turn_warn_reserve(v: Option<&str>) -> bool { v != Some("1") }
-
-    /// #109 Insert #15515 part 12 noise_msgs (JA1_NOISE_MSGS): 0 = box (1.13b, default), 1 = view line, 2 = log only.
-    pub fn noise_msgs(v: Option<&str>) -> u8 {
-        match v {
-            Some("1") => 1,
-            Some("2") => 2,
-            _ => 0,
-        }
-    }
-
-    /// The reader of option `key` as text (for the guard test).
-    pub fn show(key: &str, v: Option<&str>) -> String {
-        match key {
-            "capture_mouse" => capture_mouse(v).to_string(),
-            "pointer_speed" => pointer_speed(v).to_string(),
-            "fullscreen" => fullscreen(v).to_string(),
-            "window_size" => window_size(v).to_string(),
-            "soft_pixels" => soft_pixels(v).to_string(),
-            "scanlines" => scanlines(v).to_string(),
-            "music" => music(v).to_string(),
-            "mute_when_away" => mute_when_away(v).to_string(),
-            "subtitles" => subtitles(v).to_string(),
-            "title_films" => title_films(v).to_string(),
-            "intro" => intro(v).to_string(),
-            "fixes" => fixes(v),
-            "aim_browser" => aim_browser(v).to_string(),
-            "aim_chance" => aim_chance(v).to_string(),
-            "stat_tips" => stat_tips(v).to_string(),
-            "stat_progress" => stat_progress(v).to_string(),
-            "dg_mercs" => dg_mercs(v).to_string(),
-            "dg_voices" => dg_voices(v).to_string(),
-            "dg_faces" => dg_faces(v).to_string(),
-            "gear" => gear(v).to_string(),
-            "inv" => inv(v).to_string(),
-            "aim" => aim(v).to_string(),
-            "impact" => impact(v).to_string(),
-            "air" => air(v).to_string(),
-            "healthy" => healthy(v).to_string(),
-            "rating" => rating(v).to_string(),
-            "guns" => guns(v).to_string(),
-            "sweep" => sweep(v).to_string(),
-            "sweep_story" => sweep_story(v).to_string(),
-            "arrows" => arrows(v).to_string(),
-            "goahead" => goahead(v).to_string(),
-            "qol_keys" => qol_keys(v).to_string(),
-            "spotted_eye" => spotted_eye(v).to_string(),
-            "marks_place" => marks_place(v).to_string(),
-            "marks_shown" => marks_shown(v).to_string(),
-            "hidden_spotter" => hidden_spotter(v).to_string(),
-            "item_ping" => item_ping(v).to_string(),
-            "help_card" => help_card(v).to_string(),
-            "quiet_pickup" => quiet_pickup(v).to_string(),
-            "enemy_row" => enemy_row(v).to_string(),
-            "menu_bar" => menu_bar(v).to_string(),
-            "ui_revamp" => ui_revamp(v).to_string(),
-            "edge_scroll" => edge_scroll(v).to_string(),
-            "middle_button" => middle_button(v).to_string(),
-            "view_scroll" => view_scroll(v).to_string(),
-            "ui_scale" => format!("{:?}", ui_scale(v)),
-            "sector_intel" => sector_intel(v).to_string(),
-            "event_log" => event_log(v).to_string(),
-            "log_window" => log_window(v).to_string(),
-            "mini_map" => mini_map(v).to_string(),
-            "act_bar" => act_bar(v).to_string(),
-            "enemy_marks" => enemy_marks(v).to_string(),
-            "fixed_perks" => fixed_perks(v).to_string(),
-            "short_text" => short_text(v).to_string(),
-            "item_stats" => item_stats(v).to_string(),
-            "item_voice" => item_voice(v).to_string(),
-            "item_hand" => item_hand(v).to_string(),
-            "merc_perks" => merc_perks(v).to_string(),
-            "perk_display" => perk_display(v).to_string(),
-            "cover" => cover(v).to_string(),
-            "joke_traits" => joke_traits(v).to_string(),
-            "turn_warn" => turn_warn(v).to_string(),
-            "turn_warn_reserve" => turn_warn_reserve(v).to_string(),
-            "noise_msgs" => noise_msgs(v).to_string(),
-            "action_chance" => action_chance(v).to_string(),
-            "middle_click" => middle_click(v).to_string(),
-            "start_setup" => start_setup(v).to_string(),
-            _ => panic!("no reader for option {key}"),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1356,6 +1168,26 @@ mod tests {
 
     /// Insert #14391 (#87): every option has one tab; a parent is an option of the same tab that comes before its
     /// child in OPTS, and is no child itself; SETUP holds exactly the 12 game settings of #87.
+    /// #130 check 7 (Insert #16557 part 2): the Sound row is Clean by default, ja1.cfg keeps it, the variable wins
+    /// over the file, and `classic` is the 1.13b value.
+    #[test]
+    fn sound_quality_row() {
+        let k = idx_rt("sound_quality");
+        let mut v = OPTS.each_ref().map(|o| o.default);
+        assert_eq!(v[k], 1);
+        assert!(write(&v).contains("\nsound_quality = clean\n"));
+        v[k] = 0;
+        let t = write(&v);
+        assert!(t.contains("\nsound_quality = classic\n"));
+        assert_eq!(parse(&t, &mut vec![])[k], 0);
+        assert_eq!(parse("sound_quality = clean\n", &mut vec![])[k], 1);
+        let d = OPTS.each_ref().map(|o| o.default);
+        assert!(env_pairs(&d, |_| false).contains(&("JA1_SOUND_QUALITY", "clean")));
+        assert!(!env_pairs(&d, |e| e == "JA1_SOUND_QUALITY").iter().any(|p| p.0 == "JA1_SOUND_QUALITY"));
+        assert_eq!(OPTS[k].values[OPTS[k].b113].1, "classic");
+        assert!(index_of(&OPTS[k], None) == 1 && index_of(&OPTS[k], Some("clean")) == 1 && index_of(&OPTS[k], Some("classic")) == 0);
+    }
+
     #[test]
     fn tabs_and_parents() {
         for (i, o) in OPTS.iter().enumerate() {
@@ -1369,7 +1201,7 @@ mod tests {
         let mut setup: Vec<&str> = OPTS.iter().filter(|o| o.cat == Cat::Setup).map(|o| o.key).collect();
         setup.sort();
         assert_eq!(setup, ["capture_mouse", "fullscreen", "intro", "music", "mute_when_away", "pointer_speed",
-                           "scanlines", "soft_pixels", "start_setup", "subtitles", "title_films", "window_size"]);
+                           "scanlines", "soft_pixels", "sound_quality", "start_setup", "subtitles", "title_films", "window_size"]);
         // OPTS order = row order: the rows of one tab stand together, the tabs in strip order.
         assert!(OPTS.windows(2).all(|w| w[0].cat as u8 <= w[1].cat as u8), "OPTS not in tab order");
         let n = |c| OPTS.iter().filter(|o| o.cat == c).count();
@@ -1390,23 +1222,21 @@ mod tests {
     }
 
     /// Insert #15947 part 3: index_of gives the default with no variable or a strange value, else the value's index;
-    /// the 3 cached gates read as their read:: readers did; val() of each option = index_of its variable.
+    /// val() / on() of non-live discrete options match index_of of their environment variable.
     #[test]
     fn cached_values_match_the_readers() {
-        for o in OPTS.iter() {
+        for (i, o) in OPTS.iter().enumerate() {
             assert_eq!(index_of(o, None) as usize, o.default, "{}", o.key);
             assert_eq!(index_of(o, Some("no such value")) as usize, o.default, "{}", o.key);
             for (j, v) in o.values.iter().enumerate() {
                 assert_eq!(index_of(o, Some(v.1)) as usize, j, "{} {}", o.key, v.1);
             }
-        }
-        type Reader = fn(Option<&str>) -> bool;
-        let gates: [(usize, Reader); 3] = [(UI_REVAMP, read::ui_revamp), (MENU_BAR, read::menu_bar), (ENEMY_ROW, read::enemy_row)];
-        for (i, r) in gates {
-            for v in [None, Some("0"), Some("1"), Some("on"), Some("")] {
-                assert_eq!(index_of(&OPTS[i], v) == 1, r(v), "{} {:?}", OPTS[i].key, v);
+            if !o.live && !matches!(o.key, "window_size" | "pointer_speed" | "ui_scale" | "fixes") {
+                assert_eq!(val(i), index_of(o, std::env::var(o.env).ok().as_deref()), "{}", o.key);
+                if o.values.len() == 2 {
+                    assert_eq!(on(i), val(i) == 1, "{}", o.key);
+                }
             }
-            assert_eq!(val(i), index_of(&OPTS[i], std::env::var(OPTS[i].env).ok().as_deref()), "{}", OPTS[i].key);
         }
     }
 
@@ -1417,7 +1247,7 @@ mod tests {
         assert!(live::is_live("middle_click"));
         assert_eq!((o.values[0].0, o.values[1].0, o.default), ("select", "center", 0));
         assert_eq!(parse("middle_click = centre", &mut vec![])[OPTS.iter().position(|o| o.key == "middle_click").unwrap()], 1);
-        assert_eq!((read::middle_click(Some("1")), read::middle_click(Some("0")), read::middle_click(None)), (true, false, false));
+        assert_eq!((index_of(o, Some("1")) == 1, index_of(o, Some("0")) == 1, index_of(o, None) == 1), (true, false, false));
     }
 
     #[test]
@@ -1590,15 +1420,25 @@ mod tests {
         }
     }
 
-    /// Insert #13554 item 3: for each option with a variable, its reader with no variable set gives what the option's
-    /// default value gives.
+    /// Insert #13554 item 3: for each option with a variable, index_of (and the 4 free-form readers) with no variable
+    /// set gives what the option's default value gives, and each listed value maps distinctly.
     #[test]
     fn readers_default_to_the_config_default() {
         for o in OPTS.iter().filter(|o| !o.env.is_empty()) {
-            assert_eq!(read::show(o.key, None), read::show(o.key, Some(o.values[o.default].1)), "{}", o.key);
-            let got: std::collections::BTreeSet<String> = o.values.iter().map(|(_, v, _)| read::show(o.key, Some(v))).collect();
+            assert_eq!(index_of(o, None) as usize, o.default, "{}", o.key);
+            let got: std::collections::BTreeSet<u8> = o.values.iter().map(|(_, v, _)| index_of(o, Some(v))).collect();
             assert_eq!(got.len(), o.values.len(), "{}: two values read the same", o.key);
         }
+        let check_free = |key: &str, f: &dyn Fn(Option<&str>) -> String| {
+            let o = &OPTS[idx_rt(key)];
+            assert_eq!(f(None), f(Some(o.values[o.default].1)), "{key}");
+            let got: std::collections::BTreeSet<String> = o.values.iter().map(|(_, v, _)| f(Some(v))).collect();
+            assert_eq!(got.len(), o.values.len(), "{key}: two values read the same");
+        };
+        check_free("window_size", &|v| read::window_size(v).to_string());
+        check_free("pointer_speed", &|v| read::pointer_speed(v).to_string());
+        check_free("ui_scale", &|v| format!("{:?}", read::ui_scale(v)));
+        check_free("fixes", &read::fixes);
     }
 
     /// The tab strip texts (#87 mock): names, heads and idle questions in strip order.
@@ -1629,17 +1469,66 @@ mod tests {
         assert!(!row(&[("off", "0", "Off"), ("on", "1", "On"), ("all", "2", "All")]).lever(), "three values");
     }
 
-    /// Each lever reader: the file value "off" reads as false and "on" as true (a reversed reader would flip the
-    /// setting the player chose; the default test above cannot see that).
+    /// Each lever: the file value "off" reads as index 0 and "on" as index 1 (a reversed reader would flip the setting
+    /// the player chose; the default test above cannot see that).
     #[test]
     fn lever_readers_read_on_as_on() {
         for o in OPTS.iter().filter(|o| !o.env.is_empty() && o.lever()) {
-            assert_eq!(read::show(o.key, Some(o.values[0].1)), "false", "{} off", o.key);
-            assert_eq!(read::show(o.key, Some(o.values[1].1)), "true", "{} on", o.key);
+            assert_eq!(index_of(o, Some(o.values[0].1)), 0, "{} off", o.key);
+            assert_eq!(index_of(o, Some(o.values[1].1)), 1, "{} on", o.key);
         }
-        assert_eq!((read::marks_place(Some("1")), read::marks_place(Some("2")), read::marks_place(None)), (1, 2, 0));
+        assert_eq!((index_of(&OPTS[MARKS_PLACE], Some("1")), index_of(&OPTS[MARKS_PLACE], Some("2")), index_of(&OPTS[MARKS_PLACE], None)), (1, 2, 0));
         assert_eq!((read::hold_hint(Some("1")), read::hold_hint(None)), (true, false));
         assert_eq!((read::hold_actions(Some("1")), read::hold_actions(None)), (true, false));
+        assert_eq!((read::ammo_art(Some("1")), read::ammo_art(None)), (true, false));
+        assert_eq!((read::gun_art(Some("1")), read::gun_art(None)), (true, false));
+    }
+
+    /// Guard against regressions back to raw `std::env::var` reads for discrete `OPTS` options (Section 4.3).
+    #[test]
+    fn no_raw_env_var_for_discrete_opts() {
+        let discrete: std::collections::BTreeSet<&str> = OPTS.iter()
+            .filter(|o| !o.env.is_empty() && !matches!(o.key, "window_size" | "pointer_speed" | "ui_scale" | "fixes"))
+            .map(|o| o.env)
+            .collect();
+        let allow = [
+            ("sound.rs", "JA1_SOUND_QUALITY"),
+            ("setupwin.rs", "JA1_MOUSE"),
+            ("app/script.rs", "JA1_INTRO"),
+            ("main.rs", "JA1_DG_MERCS"),
+            ("main.rs", "JA1_DG_VOICES"),
+            ("main.rs", "JA1_DG_FACES"),
+        ];
+        fn visit(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for ent in std::fs::read_dir(dir).unwrap() {
+                let p = ent.unwrap().path();
+                if p.is_dir() {
+                    visit(&p, out);
+                } else if p.extension().and_then(|e| e.to_str()) == Some("rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![];
+        visit(&src, &mut files);
+        for p in files {
+            let rel = p.strip_prefix(&src).unwrap().to_str().unwrap().replace('\\', "/");
+            if rel == "config.rs" {
+                continue;
+            }
+            for (n, line) in std::fs::read_to_string(&p).unwrap().lines().enumerate() {
+                if !line.contains("env::var(") && !line.contains("env::var_os(") {
+                    continue;
+                }
+                for env in &discrete {
+                    let quoted = format!("\"{env}\"");
+                    if line.contains(&quoted) {
+                        assert!(allow.contains(&(rel.as_str(), *env)), "{rel}:{} reads {env} directly instead of config::val/on", n + 1);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

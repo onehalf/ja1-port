@@ -101,11 +101,6 @@ pub fn all_sheets() -> Vec<(usize, usize)> {
     (0..Cat::ALL.len()).flat_map(|t| (0..sheets(t)).map(move |k| (t, k))).collect()
 }
 
-/// The index of option i's parent.
-fn parent_of(i: usize) -> Option<usize> {
-    crate::config::parent_index(i)
-}
-
 /// The row width that a click hits (lever + name).
 const ROW_W: i32 = 104;
 /// The widest row label that fits its field (text at slot x + 30, the field ends 75 pixels on, 2 pixels room).
@@ -1530,7 +1525,7 @@ pub(crate) mod tests {
             sheet_order(t, 0).into_iter().filter(|&i| places()[i].slot / 10 == c).map(|i| OPTS[i].key).collect()
         };
         assert_eq!(col(0, 0), ["fullscreen", "window_size", "soft_pixels", "scanlines", "capture_mouse", "pointer_speed"]);
-        assert_eq!(col(0, 1), ["music", "mute_when_away", "subtitles", "title_films", "intro", "start_setup"]);
+        assert_eq!(col(0, 1), ["music", "sound_quality", "mute_when_away", "subtitles", "title_films", "intro", "start_setup"]);
         // the maintainer 2026-12-16: 5 tabs; VIEW + INFO = DISPLAY, the gun mod = one row, UI revamp and Scale have no row (hold),
         // Item voice only on the H card.
         assert_eq!(col(1, 0), ["qol_keys", "arrows", "turn_warn"]);
@@ -1544,7 +1539,7 @@ pub(crate) mod tests {
         assert_eq!(col(4, 1), ["dg_mercs", "dg_voices", "dg_faces"]);
         assert!((0..Cat::ALL.len()).all(|t| sheets(t) == 1) && all_sheets().len() == 5, "a tab needs a second sheet");
         for i in (0..N).filter(|&i| places()[i].tab != HIDDEN) {
-            let (p, q) = (places()[i], parent_of(i).map(|j| places()[j]));
+            let (p, q) = (places()[i], crate::config::parent_index(i).map(|j| places()[j]));
             if let Some(q) = q {
                 assert!(q.tab == p.tab && q.sheet == p.sheet && q.slot / 10 == p.slot / 10 && q.slot < p.slot, "{}", OPTS[i].key);
             }
@@ -2260,7 +2255,7 @@ pub(crate) mod tests {
         assert!(!steps.iter().any(|st| matches!(st, Step::Sfx(..))));
         s.v[grab] = 0;
         assert!(s.help(speed).starts_with("Needs Grab mouse on. "), "the parent lead first: {}", s.help(speed));
-        assert_eq!(parent_of(key_idx("healthy")), Some(key_idx("fixes")));
+        assert_eq!(crate::config::parent_index(key_idx("healthy")), Some(key_idx("fixes")));
         s.v[key_idx("fixes")] = 0;
         assert!(s.row_dim(key_idx("healthy")) && s.help(key_idx("healthy")).starts_with("Needs Fixes on. "));
         s.v[key_idx("fixes")] = 1;

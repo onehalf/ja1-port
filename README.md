@@ -63,6 +63,7 @@ The screen has 5 tabs: SETUP, CONTROLS, DISPLAY, RULES and CAMPAIGN. The SETUP t
 | Fullscreen, Window | full screen with black bars, or a window at 2x to 5x (640 x 400 to 1600 x 1000) |
 | Soft pixels, Scanlines | smooth scaling; dark lines as on an old monitor |
 | Music, Mute away | music on or off; no sound while another window has the focus |
+| Sound | smooth sound effects (Clean, default), or DOS for the original 1.13b mix |
 | Subtitles | always show the text of speech |
 | Title films, Intro film | Sir-tech logo, title and credits at the start; the island film at a new game |
 

@@ -18,8 +18,7 @@ static ALT: Mutex<Option<HashMap<(PathBuf, usize), Vec<u8>>>> = Mutex::new(None)
 
 /// The switch: env JA1_DG_VOICES = "1" (ja1.cfg `dg_voices`, setup page 2 slot 11), read once.
 pub fn on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("JA1_DG_VOICES").ok().as_deref() == Some("1"))
+    crate::config::on(crate::config::DG_VOICES)
 }
 
 /// The game folder `dir` holds the converter's alternates.

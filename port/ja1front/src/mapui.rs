@@ -1,27 +1,20 @@
 //! The island map view of the --play window (docs/spec/strategic.md "Sector click on the island map" and "Mouse
 //! over the island map"): the picture, the frame of the sector under the mouse, the map mode, the click, the start
 //! key and the status line.
-use crate::host::{Ja1Host, Ja1World, Rng};
+use crate::host::{Ja1Host, Ja1World, Ja1WorldExt, Rng};
 use crate::island;
 use crate::mappanel;
 use crate::msgbox;
 use crate::question;
 use crate::panel::{self, Painter};
 use crate::world::World;
+use ja1logic::ffi::{
+    ja1_calc_ledger_all, ja1_fire_merc, ja1_fire_merc_core, ja1_map_click, ja1_map_start, ja1_new_game,
+    ja1_team_compact, ja1_worker_pool,
+};
 use std::ffi::c_void;
 
 pub mod guard;
-
-extern "C" {
-    fn ja1_map_click(w: *mut Ja1World, h: *const Ja1Host, sector: i32, mode: i32, buttons: i32, warned: *mut u8) -> i32;
-    fn ja1_map_start(w: *const Ja1World, button: i32, hinted: *mut u8) -> i32;
-    fn ja1_worker_pool(w: *mut Ja1World, h: *const Ja1Host);
-    fn ja1_calc_ledger_all(w: *mut Ja1World, h: *const Ja1Host);
-    fn ja1_new_game(w: *mut Ja1World, h: *const Ja1Host);
-    fn ja1_fire_merc(w: *mut Ja1World, h: *const Ja1Host, slot: i32, x: i32);
-    fn ja1_team_compact(w: *mut Ja1World, h: *const Ja1Host, redraw: i32);
-    fn ja1_fire_merc_core(w: *mut Ja1World, h: *const Ja1Host, slot: i32, x: i32, y: i32);
-}
 
 /// The code of a kept Alt-X in `MapUi::take_kept` (no letter key has it).
 pub const KEPT_ALT_X: u8 = 0xFF;
@@ -136,9 +129,8 @@ fn fire_question_parts(soldiers: &[u8], k: usize) -> (Vec<u8>, u8, &[u8]) {
 pub fn count_accounts(w: &mut World) {
     let mut host = MapHost { rng: Rng::new(0), stash: Vec::new(), last_quote: [0; 6], said: Vec::new(), voice_later: false };
     let mut cw = Ja1World::view(w);
-    let h = Ja1Host { ctx: &mut host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call, host_ops: 0 };
-    // SAFETY: `cw` views `w` and `host` lives for the call.
-    unsafe { ja1_calc_ledger_all(&mut cw, &h) };
+    let h = Ja1Host { ctx: &mut host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call), host_ops: 0 };
+    ja1_calc_ledger_all(&mut cw, &h);
     cw.store(w);
 }
 
@@ -146,9 +138,8 @@ pub fn count_accounts(w: &mut World) {
 pub fn new_game_finish(w: &mut World) {
     let mut host = MapHost { rng: Rng::new(0), stash: Vec::new(), last_quote: [0; 6], said: Vec::new(), voice_later: false };
     let mut cw = Ja1World::view(w);
-    let h = Ja1Host { ctx: &mut host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call, host_ops: 0 };
-    // SAFETY: `cw` views `w` and `host` lives for the call.
-    unsafe { ja1_new_game(&mut cw, &h) };
+    let h = Ja1Host { ctx: &mut host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call), host_ops: 0 };
+    ja1_new_game(&mut cw, &h);
     cw.store(w);
 }
 
@@ -798,12 +789,9 @@ impl MapUi {
     /// Worker pool, then All accounts (after a native wage change).
     fn recount(&mut self, w: &mut World) {
         let mut cw = Ja1World::view(w);
-        let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call, host_ops: 0 };
-        // SAFETY: as in `click`.
-        unsafe {
-            ja1_worker_pool(&mut cw, &h);
-            ja1_calc_ledger_all(&mut cw, &h);
-        }
+        let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call), host_ops: 0 };
+        ja1_worker_pool(&mut cw, &h);
+        ja1_calc_ledger_all(&mut cw, &h);
         cw.store(w);
     }
 
@@ -1040,10 +1028,9 @@ impl MapUi {
             return Ok(());
         }
         let mut cw = Ja1World::view(w);
-        let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call, host_ops: 0 };
-        // SAFETY: the pointers of `cw` point into `w`, which does not move during the call.
+        let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call), host_ops: 0 };
         self.host.last_quote = w.last_quote;
-        let n = unsafe { ja1_map_click(&mut cw, &h, self.cur, self.mode, buttons, &mut self.warned) };
+        let n = ja1_map_click(&mut cw, &h, self.cur, self.mode, buttons, &mut self.warned);
         cw.store(w);
         w.last_quote = self.host.last_quote;
         self.last_click_msg = n;
@@ -1424,7 +1411,7 @@ impl MapUi {
                 let cw = Ja1World::view(w);
                 // SAFETY: as in `click`.
                 let mut hinted = w.hinted;
-                let n = unsafe { ja1_map_start(&cw, 0, &mut hinted) };
+                let n = ja1_map_start(&cw, 0, &mut hinted);
                 w.hinted = hinted;
                 if n == 0 {
                     self.open = false;
@@ -1873,10 +1860,9 @@ impl MapUi {
         }
         if crate::assign::choose(&mut w.soldiers, k, ch) {
             let mut cw = Ja1World::view(w);
-            let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call,
+            let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call),
                               host_ops: 0 };
-            // SAFETY: as in `click`.
-            unsafe { ja1_calc_ledger_all(&mut cw, &h) };
+            ja1_calc_ledger_all(&mut cw, &h);
             cw.store(w);
         }
         // The whole picture: all 200 rows of the panel buffer to the screen.
@@ -1895,14 +1881,11 @@ impl MapUi {
             self.fire_base = Some(self.img.clone());
             let mut cw = Ja1World::view(w);
             self.host.stash = std::mem::take(&mut w.stash_records);
-            let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call,
+            let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call),
                               host_ops: 0 };
-            // SAFETY: cw points into `w`, which stays in place for the calls; the host outlives them.
-            unsafe {
-                ja1_fire_merc(&mut cw, &h, k as i32, 11 + 37 * k as i32);
-                ja1_team_compact(&mut cw, &h, 0);
-                ja1_calc_ledger_all(&mut cw, &h);
-            }
+            ja1_fire_merc(&mut cw, &h, k as i32, 11 + 37 * k as i32);
+            ja1_team_compact(&mut cw, &h, 0);
+            ja1_calc_ledger_all(&mut cw, &h);
             cw.store(w);
             w.stash_records = std::mem::take(&mut self.host.stash);
         }
@@ -1934,10 +1917,9 @@ impl MapUi {
                 self.mouse = m;
             }
             let mut cw = Ja1World::view(w);
-            let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call,
+            let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call),
                               host_ops: 0 };
-            // SAFETY: as in `click`.
-            unsafe { ja1_calc_ledger_all(&mut cw, &h) };
+            ja1_calc_ledger_all(&mut cw, &h);
             cw.store(w);
         }
         if w.team_on_duty > 0 {
@@ -2219,13 +2201,10 @@ impl MapUi {
         self.host.said.clear();
         let mut cw = Ja1World::view(w);
         self.host.stash = std::mem::take(&mut w.stash_records);
-        let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call,
+        let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call),
                           host_ops: 0 };
-        // SAFETY: cw points into `w`, which stays in place for the calls; the host outlives them.
-        unsafe {
-            ja1_fire_merc_core(&mut cw, &h, slot, x, y);
-            ja1_team_compact(&mut cw, &h, 0);
-        }
+        ja1_fire_merc_core(&mut cw, &h, slot, x, y);
+        ja1_team_compact(&mut cw, &h, 0);
         cw.store(w);
         w.stash_records = std::mem::take(&mut self.host.stash);
         let said = std::mem::take(&mut self.host.said);
@@ -2337,7 +2316,7 @@ impl MapUi {
         let cw = Ja1World::view(w);
         // SAFETY: as in `click`.
         let mut hinted = w.hinted;
-        let n = unsafe { ja1_map_start(&cw, 1, &mut hinted) };
+        let n = ja1_map_start(&cw, 1, &mut hinted);
         w.hinted = hinted;
         Ok(n)
     }

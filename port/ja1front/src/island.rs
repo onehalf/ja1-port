@@ -5,9 +5,9 @@ use crate::panel;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// 0x229D8C: the guards sent per sector at the last guard screen. DrawSectorMarkers? 0x419BC adds them on every map picture. Only
-/// the opening of the next guard screen clears them (after its first picture): a load or a new game keeps them, so this
-/// is program state and not world state. A quick save holds them (#2).
+// 0x229D8C: the guards sent per sector at the last guard screen. DrawSectorMarkers? 0x419BC adds them on every map picture. Only
+// the opening of the next guard screen clears them (after its first picture): a load or a new game keeps them, so this
+// is program state and not world state. A quick save holds them (#2).
 thread_local! {
     static GUARD_MARKS: std::cell::Cell<[i8; 60]> = const { std::cell::Cell::new([0; 60]) };
 }

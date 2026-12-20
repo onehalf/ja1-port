@@ -999,18 +999,10 @@ pub fn can_open(soldiers: &[u8], selected: u8, combat: u8, screen_drawn: u8) -> 
     s[0x138] != 0 && (combat == 0 || screen_drawn != 0) && s[0x183] as i8 >= 15 && s[0x188] != 1
 }
 
-extern "C" {
-    fn ja1_sight_line(w: *mut Ja1World, h: *const Ja1Host, slot: i32, x: i32, y: i32, tile: i32, tx: i32, ty: i32, flag: i32,
-                      range: i32, seen: i32) -> i32;
-    fn ja1_rest(w: *mut Ja1World, h: *const Ja1Host, slot: i32, amount: i32, redraw: i32);
-    fn ja1_select_soldier(w: *mut Ja1World, h: *const Ja1Host, slot: i32, show: i32, quote: i32) -> i32;
-    fn ja1_pick_up(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, cursor: i32);
-    fn ja1_put_item(w: *mut Ja1World, h: *const Ja1Host, tile: i32, item: *const u8, b6: i32, exact: i32, note: i32,
-                    near: i32);
-    fn ja1_reserve_ap(w: *mut Ja1World, h: *const Ja1Host, slot: i32);
-    fn ja1_max_ap(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> i32;
-    fn ja1_anim_step(w: *mut Ja1World, h: *const Ja1Host, slot: i32);
-}
+use ja1logic::ffi::{
+    ja1_anim_step, ja1_max_ap, ja1_pick_up, ja1_put_item, ja1_reserve_ap, ja1_rest, ja1_select_soldier,
+    ja1_sight_line,
+};
 
 /// #85 item_stats (Insert #14300): the band inputs for item `t` in the inventory of record `rec`. Op 231 passes no
 /// place: a mouse on place 0's right-click rect of the inventory table (59..100 x 108..123, inventory.md "Item rects")

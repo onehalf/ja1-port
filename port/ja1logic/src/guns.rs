@@ -497,32 +497,67 @@ pub fn kit_marks(p: i32, kit: &[u8; 10]) -> [u8; 10] {
     m
 }
 
-/// Supply of the Uzi (Insert #16242 part 3): 2 of the 5 Berettas that lie on the retail maps (sectors 17, 19, 28, 40
-/// and 47). These two (cur_sector 16 and 27) are more than one sector from the home sector.
-pub const MAP_UZIS: [usize; 2] = [16, 27];
-/// The crate of day 17 (MISC\ITEM17.BIN): an Uzi in place of its .357 Magnum, with the same rounds and condition.
+/// Supply of the Uzi (Insert #16242 part 3; Insert #16608 part 1): the Beretta of sector 17 (cur_sector 16), which is
+/// more than one sector from the home sector, becomes an Uzi in a mid or high load. Sector 28 (cur_sector 27) is low,
+/// so its Beretta stays a Beretta.
+pub const MAP_UZIS: [usize; 1] = [16];
+/// The crate of day 17: the file number is the sector, not the day (cur_sector 17 = sector 18, MISC\ITEM17.BIN). Its
+/// .357 Magnum becomes an Uzi in a mid or high load, with the same rounds and condition; a low load keeps the .357.
 pub const CRATE_UZI: i32 = 17;
 pub const MAGNUM: u8 = 4;
-/// From this day 1 in `UZI_ONE_IN` enemies with a Beretta has an Uzi.
-pub const UZI_DAY: i32 = 10;
+/// From this enemy level (+0x192) 1 in `UZI_ONE_IN` enemies has a new gun (or an Uzi with a Beretta, `burst`).
+pub const NEW_GUN_LEVEL: u8 = 3;
 pub const UZI_ONE_IN: i32 = 4;
 
-/// The ground entry (12 bytes each, as XRA.DAT gives them) that becomes an Uzi when `sector` loads for the first time.
-pub fn map_uzi(sector: usize, ground: impl Iterator<Item = u8>) -> Option<usize> {
-    let mut ground = ground;
-    if burst_on() && MAP_UZIS.contains(&sector) { ground.position(|t| t == BERETTA) } else { None }
+/// The value tier of a sector load (Insert #16608 part 1, rule of Insert #16600 part 2): the mean level (+0x192) of
+/// the enemy templates whose start tile (+0x114) is below 3136.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    Low,
+    Mid,
+    High,
 }
 
-/// An item record of a supply crate (`number` = the file number): the .357 Magnum of the day 17 crate becomes an Uzi.
-pub fn crate_uzi(number: i32, item: &mut [u8; 12]) {
-    if burst_on() && number == CRATE_UZI && item[0] == MAGNUM {
+/// `levels` = the level (+0x192) of each template with a start tile (+0x114) below 3136. Whole numbers: mean below
+/// 2.5 (2 x sum < 5 x n) = low, above 5 (sum > 5 x n) = high, else mid. No template = low.
+pub fn tier(levels: impl IntoIterator<Item = u8>) -> Tier {
+    let (mut sum, mut n) = (0u32, 0u32);
+    for l in levels {
+        sum += l as u32;
+        n += 1;
+    }
+    if n == 0 || 2 * sum < 5 * n {
+        Tier::Low
+    } else if sum > 5 * n {
+        Tier::High
+    } else {
+        Tier::Mid
+    }
+}
+
+/// The ground entry (12 bytes each, as XRA.DAT gives them) that becomes an Uzi when `sector` loads for the first time.
+/// A low load or the switch off: none.
+pub fn map_uzi(sector: usize, tier: Tier, ground: impl Iterator<Item = u8>) -> Option<usize> {
+    let mut ground = ground;
+    if burst_on() && tier != Tier::Low && MAP_UZIS.contains(&sector) {
+        ground.position(|t| t == BERETTA)
+    } else {
+        None
+    }
+}
+
+/// An item record of a supply crate (`number` = the file number = cur_sector, so `CRATE_UZI` 17 = sector 18, the crate
+/// of day 17): the .357 Magnum becomes an Uzi in a mid or high load. A low load or the switch off: unchanged.
+pub fn crate_uzi(number: i32, item: &mut [u8; 12], tier: Tier) {
+    if burst_on() && tier != Tier::Low && number == CRATE_UZI && item[0] == MAGNUM {
         (item[0], item[8]) = (BERETTA, UZI_MARK);
     }
 }
 
-/// Does the enemy who got `gun` on `day` have an Uzi? `random` is drawn only when the answer can be yes.
-pub fn enemy_uzi(day: i32, gun: u8, random: impl FnOnce(i32) -> i32) -> bool {
-    burst_on() && day >= UZI_DAY && gun == BERETTA && random(UZI_ONE_IN) == 0
+/// Does the enemy of `level` (+0x192) who got `gun` have an Uzi? Levels below `NEW_GUN_LEVEL` never do. `random` is
+/// drawn only when the answer can be yes.
+pub fn enemy_uzi(level: u8, gun: u8, random: impl FnOnce(i32) -> i32) -> bool {
+    burst_on() && level >= NEW_GUN_LEVEL && gun == BERETTA && random(UZI_ONE_IN) == 0
 }
 
 /// The campaign seed (Insert #16297 part 3): it picks which guns on the maps are new ones, so a reload changes nothing.
@@ -556,29 +591,74 @@ pub fn crate_place(n: i32, t: i32) -> u32 {
     (1 << 24) + ((n as u32) << 12) + t as u32
 }
 
+/// Insert #16616 part 1: the place of draw k of the cache of sector `s` (cur_sector): k 0 = does the sector get a
+/// cache, 1 = which candidate container (sector.rs `cache_tiles`: an empty closed container with a straight neighbour
+/// to stand on, no story tile), 2 = which gun, 3 = the condition, 4 = free (the ammo box tile of part 2, one box in
+/// the nearest other candidate, is deterministic). Above every map and crate place.
+pub fn cache_place(s: usize, k: u32) -> u32 {
+    (2 << 24) + (s as u32) * 16 + k
+}
+
+/// Insert #16616 part 1: 1 in CACHE_ONE_IN first visits of a mid or high sector gets a cache (about 6 or 7 in a
+/// retail campaign: only 13 retail sectors have an empty closed container to put it in).
+pub const CACHE_ONE_IN: u32 = 2;
+/// The condition of the cache gun (the retail guns on objects in mid and high sectors have 66 to 98).
+pub const CACHE_CONDITION: std::ops::RangeInclusive<u8> = 70..=90;
+/// The guns a mid / high cache can hold (the Uzi only when `burst` is on; no Python, no Sawed-off). The cache gun is
+/// hidden from the ground view (byte 6 = 0xFF): the hand on the container finds it, as a retail container item.
+const CACHE_MID: [u8; 5] = [ID_SHARPS, ID_WINCHESTER, ID_THOMPSON, ID_MP5, ID_UZI];
+const CACHE_HIGH: [u8; 6] = [ID_THOMPSON, ID_MP5, ID_UZI, ID_FAL, ID_REMINGTON, ID_STEYR];
+
+/// The gun id and condition (70..=90) of the cache that sector `s` (cur_sector) gets in this campaign: None with the
+/// switch off, in a low load, or when the 1-in-CACHE_ONE_IN draw is not 0. Uses `campaign_draw` only. Only the first
+/// visit adds it (sector.rs `setup_sector` step 4b, `tmp == 0`), and never in a supply drop or plant sector.
+pub fn cache_gun(s: usize, tier: Tier) -> Option<(u8, u8)> {
+    if !more_guns_on() || tier == Tier::Low || campaign_draw(campaign(), cache_place(s, 0), CACHE_ONE_IN) != 0 {
+        return None;
+    }
+    let list: Vec<u8> = (if tier == Tier::High { &CACHE_HIGH[..] } else { &CACHE_MID[..] })
+        .iter()
+        .copied()
+        .filter(|&id| id != ID_UZI || burst_on())
+        .collect();
+    let id = list[campaign_draw(campaign(), cache_place(s, 2), list.len() as u32) as usize];
+    let (lo, hi) = (*CACHE_CONDITION.start(), *CACHE_CONDITION.end());
+    let cond = lo + campaign_draw(campaign(), cache_place(s, 3), (hi - lo + 1) as u32) as u8;
+    Some((id, cond))
+}
+
+/// The base item type of gun `id` (None: no such gun).
+pub fn base_of(id: u8) -> Option<u8> {
+    GUNS.iter().find(|g| g.id == id).map(|g| g.base)
+}
+
 /// The new guns (not the Uzi, which has its own supply) whose base type is `gun`.
 fn siblings(gun: u8) -> impl Iterator<Item = &'static Gun> + Clone {
     GUNS.iter().filter(move |g| g.base == gun && g.id != ID_UZI)
 }
 
-/// Byte +8 of the gun at `place` when it is a new gun in this campaign.
-pub fn placed_gun(place: u32, gun: u8) -> Option<u8> {
+/// Byte +8 of the gun at `place` when it is a new gun in this campaign. A low load or the switch off: None (the
+/// retail gun stays). Mid and high: 2 in 5, the same draw for the same place.
+pub fn placed_gun(place: u32, gun: u8, tier: Tier) -> Option<u8> {
     let n = siblings(gun).count() as u32;
-    if !more_guns_on() || n == 0 || campaign_draw(campaign(), place, MAP_OF) >= MAP_NEW {
+    if !more_guns_on() || tier == Tier::Low || n == 0 || campaign_draw(campaign(), place, MAP_OF) >= MAP_NEW {
         return None;
     }
     siblings(gun).nth(campaign_draw(campaign(), place + (1 << 28), n) as usize).map(|g| mark_of(g.id, false))
 }
 
-/// Byte +8 of the gun of an enemy who got `gun` on `day` (None = the retail gun): an Uzi (`enemy_uzi`), or 1 time in
-/// `UZI_ONE_IN` a new gun for the same box. The guns with a burst, the Remington 700, the FN FAL and the Sawed-off (Insert #16427)
-/// come from `UZI_DAY`; the Short M16 is never an enemy's. `random` is drawn only when the answer can be yes.
-pub fn enemy_gun(day: i32, gun: u8, mut random: impl FnMut(i32) -> i32) -> Option<u8> {
-    if enemy_uzi(day, gun, &mut random) {
+/// Byte +8 of the gun of an enemy of `level` (+0x192) who got `gun` (None = the retail gun): an Uzi (`enemy_uzi`),
+/// or 1 time in `UZI_ONE_IN` a new gun for the same box, every gun of the box (the SMGs, the Remington 700, the FN FAL
+/// and the Sawed-off included). Levels below `NEW_GUN_LEVEL`: None, with no draw. The Steyr AUG is never an enemy's.
+/// `random` is drawn only when the answer can be yes.
+pub fn enemy_gun(level: u8, gun: u8, mut random: impl FnMut(i32) -> i32) -> Option<u8> {
+    if level < NEW_GUN_LEVEL {
+        return None;
+    }
+    if enemy_uzi(level, gun, &mut random) {
         return Some(UZI_MARK);
     }
-    let late = |g: &Gun| g.burst.is_some() || matches!(g.id, ID_REMINGTON | ID_FAL | ID_SAWED);
-    let fit = siblings(gun).filter(|g| g.id != ID_STEYR && (day >= UZI_DAY || !late(g)));
+    let fit = siblings(gun).filter(|g| g.id != ID_STEYR);
     let n = fit.clone().count() as i32;
     if !more_guns_on() || n == 0 || random(UZI_ONE_IN) != 0 {
         return None;
@@ -629,14 +709,14 @@ pub fn pose(item: u8, b8: u8) -> u8 {
     }
 }
 
-/// Slice 3 of part 4: an enemy with an Uzi fires a burst at this many tiles or less, from `UZI_DAY`, once per turn.
+/// Slice 3 of part 4: an enemy with an Uzi fires a burst at this many tiles or less, on every day, once per turn.
 pub const ENEMY_BURST_TILES: i32 = 5;
 
 /// May an enemy's shot be a burst? `own_turn` = the enemies' turn runs, not an interrupt; `ap` = his AP, `cost` = the AP
 /// of one shot. The AI plans a single shot with aim clicks; a burst takes the place of the aim.
-pub fn enemy_bursts(item: u8, count: u8, b8: u8, day: i32, own_turn: bool, tiles: i32, ap: i32, cost: i32) -> bool {
+pub fn enemy_bursts(item: u8, count: u8, b8: u8, own_turn: bool, tiles: i32, ap: i32, cost: i32) -> bool {
     let Some(b) = of(item, b8).and_then(|g| g.burst.as_ref()) else { return false };
-    count as i8 >= BURST_SHOTS as i8 && day >= UZI_DAY && own_turn && tiles <= ENEMY_BURST_TILES && ap >= cost + b.ap
+    count as i8 >= BURST_SHOTS as i8 && own_turn && tiles <= ENEMY_BURST_TILES && ap >= cost + b.ap
 }
 
 /// The new numbers of a gun: item type, damage, range, speed, extra AP (to raise the gun).
@@ -992,45 +1072,71 @@ mod tests {
         }
     }
 
-    /// Insert #16242 part 3: the first Beretta of sectors 17 and 28 (cur_sector 16, 27) is an Uzi; another sector, no
-    /// Beretta or the switch off: none.
+    /// Insert #16608 part 1: the tier from the level lists of sectors 49 (low), 17 (mid), 43 (high), 25 (15 templates)
+    /// and an empty list; the limits 2.5 and 5 are mid.
     #[test]
-    fn two_map_berettas_are_uzis() {
+    fn tier_from_levels() {
+        assert_eq!(tier([1u8; 16]), Tier::Low, "sector 49");
+        assert_eq!(tier([3, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 2]), Tier::Mid, "sector 17");
+        assert_eq!(tier([5, 6, 6, 6, 6, 5, 5, 5, 5, 6, 6, 6, 6, 5, 5, 5]), Tier::High, "sector 43");
+        assert_eq!(tier([3, 2, 1, 3, 2, 2, 3, 3, 2, 1, 3, 2, 2, 2, 3]), Tier::Low, "sector 25");
+        assert_eq!(tier([]), Tier::Low, "no template");
+        assert_eq!(tier([2, 3]), Tier::Mid, "mean 2.5");
+        assert_eq!(tier([5, 5]), Tier::Mid, "mean 5");
+        assert_eq!(tier([5, 6]), Tier::High, "mean 5.5");
+        assert_eq!(tier([2, 2, 3]), Tier::Low, "mean 2.33");
+        assert_eq!(tier([2, 3, 3]), Tier::Mid, "mean 2.67");
+    }
+
+    /// Insert #16242 part 3 and #16608 part 1: the first Beretta of sector 17 (cur_sector 16) is an Uzi in a mid or
+    /// high load; a low load, another sector, no Beretta or the switch off: none.
+    #[test]
+    fn one_map_beretta_is_an_uzi() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let old = crate::fanfix::extra_mask();
-        for (on, want) in [(true, vec![(16, 2), (27, 2)]), (false, vec![])] {
-            crate::fanfix::extra_set(if on { 1 << (BURST - 1) } else { 0 });
-            let got: Vec<_> = (0..60).filter_map(|s| map_uzi(s, [0u8, 4, 3, 3].into_iter()).map(|i| (s, i))).collect();
-            assert_eq!(got, want, "on {on}");
-            assert_eq!(map_uzi(16, [1u8, 4].into_iter()), None);
+        crate::fanfix::extra_set(1 << (BURST - 1));
+        for (tier, want) in [(Tier::Mid, vec![(16, 2)]), (Tier::High, vec![(16, 2)]), (Tier::Low, vec![])] {
+            let got: Vec<_> = (0..60)
+                .filter_map(|s| map_uzi(s, tier, [0u8, 4, 3, 3].into_iter()).map(|i| (s, i)))
+                .collect();
+            assert_eq!(got, want, "tier {tier:?}");
         }
+        assert_eq!(map_uzi(16, Tier::Mid, [1u8, 4].into_iter()), None);
+        crate::fanfix::extra_set(0);
+        assert_eq!(map_uzi(16, Tier::Mid, [0u8, 4, 3, 3].into_iter()), None, "switch off");
         crate::fanfix::extra_set(old);
     }
 
-    /// Insert #16297 part 3: a place gives the same gun for one seed; about 2 of 5 guns are new ones of the same box, each
-    /// new gun of a box comes up, another seed gives another map. A gun with no sibling, or the switch off: none.
+    /// Insert #16297 part 3 and #16608 part 1: a place gives the same gun for one seed; about 2 of 5 guns of a mid or
+    /// high load are new ones of the same box, each new gun of a box comes up, another seed gives another map. A low
+    /// load, a gun with no sibling, or the switch off: none.
     #[test]
     fn campaign_seed_picks_the_map_guns() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let old = (crate::fanfix::extra_mask(), campaign());
         crate::fanfix::extra_set(1 << (GUN_ROLES - 1) | 1 << (MORE_GUNS - 1));
-        let map = |seed: u32, gun: u8| {
+        let map = |seed: u32, gun: u8, tier| {
             campaign_set(seed);
-            (0..60).flat_map(|s| (0..50).map(move |i| map_place(s, i))).map(|p| placed_gun(p, gun)).collect::<Vec<_>>()
+            (0..60)
+                .flat_map(|s| (0..50).map(move |i| map_place(s, i)))
+                .map(|p| placed_gun(p, gun, tier))
+                .collect::<Vec<_>>()
         };
         for gun in 0..=15u8 {
             let want: std::collections::BTreeSet<u8> = GUNS.iter().filter(|g| g.base == gun && g.id != 5).map(|g| mark_of(g.id, false)).collect();
-            let a = map(1234, gun);
+            let a = map(1234, gun, Tier::Mid);
             let n = a.iter().flatten().count();
             assert_eq!(a.iter().flatten().copied().collect::<std::collections::BTreeSet<_>>(), want, "gun {gun}");
             assert!(if want.is_empty() { n == 0 } else { (1080..1320).contains(&n) }, "gun {gun}: {n} of 3000");
-            assert_eq!(a, map(1234, gun));
-            assert!(want.is_empty() || a != map(1235, gun), "gun {gun}");
+            assert_eq!(a, map(1234, gun, Tier::Mid));
+            assert_eq!(a, map(1234, gun, Tier::High), "high, gun {gun}");
+            assert!(want.is_empty() || a != map(1235, gun, Tier::Mid), "gun {gun}");
             assert!(a.iter().flatten().all(|&m| of(gun, m).is_some_and(|g| g.base == gun)));
+            assert!(map(1234, gun, Tier::Low).iter().all(Option::is_none), "low, gun {gun}");
         }
         for off in [1 << (GUN_ROLES - 1), 1 << (MORE_GUNS - 1), 0] {
             crate::fanfix::extra_set(off);
-            assert!((0..15).all(|g| map(1234, g).iter().all(Option::is_none)), "mask {off:#x}");
+            assert!((0..15).all(|g| map(1234, g, Tier::Mid).iter().all(Option::is_none)), "mask {off:#x}");
         }
         crate::fanfix::extra_set(old.0);
         campaign_set(old.1);
@@ -1038,6 +1144,7 @@ mod tests {
 
     /// Insert #16420: the FN FAL came in and the Snub went out, and the guns at the places of the other boxes stay: the
     /// sums (FNV of 3000 places) come from a1493792, before the change. Not in the list: the .38 (1) and the M14 (10).
+    /// Insert #16608 part 1: the tier is mid.
     #[test]
     fn the_other_boxes_keep_their_map_guns() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1046,7 +1153,9 @@ mod tests {
         let sum = |seed: u32, gun: u8| {
             campaign_set(seed);
             let places = (0..60).flat_map(|s| (0..50).map(move |i| map_place(s, i)));
-            places.fold(0xCBF2_9CE4_8422_2325u64, |h, p| (h ^ placed_gun(p, gun).unwrap_or(0) as u64).wrapping_mul(0x100_0000_01B3))
+            places.fold(0xCBF2_9CE4_8422_2325u64, |h, p| {
+                (h ^ placed_gun(p, gun, Tier::Mid).unwrap_or(0) as u64).wrapping_mul(0x100_0000_01B3)
+            })
         };
         let got = [2u8, 3, 4, 8, 9, 11].map(|g| (g, [7, 1234].map(|s| sum(s, g))));
         crate::fanfix::extra_set(old.0);
@@ -1062,36 +1171,97 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    /// Insert #16297 part 3: which guns enemies get, by day (pick 0, 1, .. after a first draw of 0).
+    /// Insert #16616 part 1: the cache gun of a sector. Low: none for seeds 0..999. Mid and high: only guns of the
+    /// list, each one comes up for some seed, the Uzi only with `burst`, about 1 in 2 sectors gets a cache, the same
+    /// seed and sector give the same answer; the switch off gives none. No cache place meets a map or crate place.
+    #[test]
+    fn cache_guns_follow_the_tier_and_the_campaign_seed() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = (crate::fanfix::extra_mask(), campaign());
+        let more = 1u64 << (GUN_ROLES - 1) | 1 << (MORE_GUNS - 1);
+        let set = |burst: bool| crate::fanfix::extra_set(more | if burst { 1 << (BURST - 1) } else { 0 });
+        let bset = |v: &[u8]| v.iter().copied().collect::<std::collections::BTreeSet<u8>>();
+        let mid = bset(&[ID_SHARPS, ID_WINCHESTER, ID_THOMPSON, ID_MP5, ID_UZI]);
+        let high = bset(&[ID_THOMPSON, ID_MP5, ID_UZI, ID_FAL, ID_REMINGTON, ID_STEYR]);
+        for (tier, burst, want) in [(Tier::Mid, true, mid.clone()), (Tier::Mid, false, mid.difference(&bset(&[ID_UZI])).copied().collect()),
+                                    (Tier::High, true, high.clone()), (Tier::High, false, high.difference(&bset(&[ID_UZI])).copied().collect())] {
+            set(burst);
+            let mut seen = std::collections::BTreeSet::new();
+            for seed in 0..1000 {
+                campaign_set(seed);
+                if let Some((id, cond)) = cache_gun(33, tier) {
+                    assert!(CACHE_CONDITION.contains(&cond), "{tier:?} {burst} seed {seed}: condition {cond}");
+                    seen.insert(id);
+                }
+            }
+            assert_eq!(seen, want, "{tier:?} burst {burst}");
+        }
+        set(true);
+        for seed in 0..1000 {
+            campaign_set(seed);
+            assert_eq!(cache_gun(33, Tier::Low), None, "low seed {seed}");
+        }
+        let n = (0..2000).filter(|&s| { campaign_set(s); cache_gun(33, Tier::Mid).is_some() }).count();
+        assert!((900..=1100).contains(&n), "cache share {n} of 2000");
+        campaign_set(1234);
+        let a = (cache_gun(33, Tier::Mid), cache_gun(33, Tier::High));
+        campaign_set(1234);
+        assert_eq!(a, (cache_gun(33, Tier::Mid), cache_gun(33, Tier::High)), "same seed, same answer");
+        assert!(a.0.is_some() || cache_gun(0, Tier::Mid).is_some(), "no cache in 2000 seeds");
+        for off in [1 << (GUN_ROLES - 1), 1 << (MORE_GUNS - 1), 0] {
+            crate::fanfix::extra_set(off);
+            assert!((0..200).all(|s| { campaign_set(s); cache_gun(33, Tier::High).is_none() }), "mask {off:#x}");
+        }
+        // Places: map (s < 60, i < 64), crate (n < 100, t < 3136) and cache (s < 60, k < 5), each and + (1 << 28).
+        let mut all = std::collections::BTreeSet::new();
+        for p in (0..60).flat_map(|s| (0..64).map(move |i| map_place(s, i)))
+            .chain((0..100).flat_map(|n| (0..3136).map(move |t| crate_place(n, t))))
+            .chain((0..60).flat_map(|s| (0..5).map(move |k| cache_place(s, k))))
+        {
+            let (a, b) = (all.insert(p), all.insert(p + (1 << 28)));
+            assert!(a && b, "place {p:#x} meets another");
+        }
+        crate::fanfix::extra_set(old.0);
+        campaign_set(old.1);
+    }
+
+    /// Insert #16297 part 3 and #16608 part 2: which guns enemies get, by level (+0x192) (pick 0, 1, .. after a first
+    /// draw of 0). Level 2: none and no draw for every gun. Level 3: every gun of the box except the Steyr AUG.
     #[test]
     fn enemies_get_new_guns() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let old = crate::fanfix::extra_mask();
         let more = 1u64 << (GUN_ROLES - 1) | 1 << (MORE_GUNS - 1);
-        let ids = |day: i32, gun: u8| -> Vec<u8> {
+        let ids = |level: u8, gun: u8| -> Vec<u8> {
             let mut v = vec![];
             for k in 0..8 {
                 let mut n = 0;
-                let m = enemy_gun(day, gun, |max| { n += 1; if n == 1 { 0 } else { k.min(max - 1) } });
+                let m = enemy_gun(level, gun, |max| { n += 1; if n == 1 { 0 } else { k.min(max - 1) } });
                 v.extend(m.map(|m| (m - MARK_FIRST) / 4));
             }
             v.dedup();
             v
         };
         crate::fanfix::extra_set(more);
-        for (day, want) in [(9, [&[1, 2, 3][..], &[], &[], &[3], &[], &[], &[], &[]]), (10, [&[1, 2, 3][..], &[4], &[6], &[3], &[7], &[], &[12, 8], &[]])] {
-            for (gun, w) in [1, 2, 3, 4, 8, 9, 10, 11].into_iter().zip(want) {
-                assert_eq!(ids(day, gun), w, "day {day}, gun {gun}");
-            }
+        let want3: [&[u8]; 8] = [&[1, 2, 3], &[4], &[6], &[3], &[7], &[], &[12, 8], &[]];
+        for (gun, w) in [1, 2, 3, 4, 8, 9, 10, 11].into_iter().zip(want3) {
+            assert_eq!(ids(3, gun), w, "level 3, gun {gun}");
+            assert_eq!(ids(2, gun), Vec::<u8>::new(), "level 2, gun {gun}");
+            assert_eq!(enemy_gun(2, gun, |_| panic!("a draw for a level 2 enemy, gun {gun}")), None, "level 2, gun {gun}");
+            assert_eq!(enemy_gun(1, gun, |_| panic!("a draw for a level 1 enemy, gun {gun}")), None, "level 1, gun {gun}");
         }
-        assert_eq!(enemy_gun(10, 1, |_| 1), None, "1 in 4");
-        // Insert #16427: the Sawed-off is the only new gun of the 12 gauge box, so on day 9 a Shotgun stays, with no draw
-        assert_eq!(enemy_gun(9, 8, |_| panic!("a draw for a Shotgun on day 9")), None);
-        assert_eq!(enemy_gun(10, 8, |_| 0), Some(mark_of(ID_SAWED, false)), "day 10");
+        assert_eq!(enemy_gun(3, 1, |_| 1), None, "1 in 4");
+        // Insert #16427 and #16608 part 2: the Sawed-off is the only new gun of the 12 gauge box at level 3 (no second
+        // draw); at level 2 a Shotgun stays, with no draw.
+        assert_eq!(enemy_gun(3, 8, |_| 0), Some(mark_of(ID_SAWED, false)), "level 3");
         crate::fanfix::extra_set(more | 1 << (BURST - 1));
-        assert_eq!(enemy_gun(10, 3, |_| 0), Some(UZI_MARK));
+        assert_eq!(enemy_gun(3, 3, |_| 0), Some(UZI_MARK), "level 3, Beretta, burst");
+        assert_eq!(enemy_gun(2, 3, |_| panic!("a draw for a level 2 Beretta")), None, "level 2, Beretta, burst");
         crate::fanfix::extra_set(1 << (GUN_ROLES - 1));
         assert_eq!(enemy_gun(20, 1, |_| panic!("a draw with the switch off")), None);
+        crate::fanfix::extra_set(1 << (BURST - 1));
+        assert_eq!(enemy_gun(20, 1, |_| panic!("a draw with more_guns off, burst on")), None, "burst alone");
+        assert_eq!(enemy_gun(3, 3, |_| 0), Some(UZI_MARK), "burst alone, Beretta");
         crate::fanfix::extra_set(old);
     }
 

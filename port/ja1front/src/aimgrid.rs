@@ -350,7 +350,7 @@ pub struct Grid {
 impl Grid {
     /// `aim_browser = on` (JA1_AIM_BROWSER = 1): A.I.M. opens on the grid.
     pub fn from_env() -> Option<Grid> {
-        crate::config::read::aim_browser(std::env::var("JA1_AIM_BROWSER").ok().as_deref()).then(Grid::new)
+        crate::config::on(crate::config::AIM_BROWSER).then(Grid::new)
     }
 
     pub fn new() -> Grid {

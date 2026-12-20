@@ -1,8 +1,8 @@
 //! Insert #15159 (#93): the local time zone for the quick save keeper's times (AUTO names, KEPT.TXT, the sheet
 //! help line). Port code, no crate: a TZif file (RFC 8536; version 1 32-bit or version 2+ 64-bit transitions, and the
 //! POSIX TZ footer for times after the last transition). Unix: `$TZ` (`:path`, a zone name under the zoneinfo
-//! folder, or a POSIX TZ string) else the system's localtime file. Other systems (the Windows build of #38): no zone,
-//! so UTC and the times say `UTC`. Read once per program start.
+//! folder, or a POSIX TZ string) else the system's localtime file. Windows (the build of #38): `$TZ` POSIX TZ
+//! rule if set, else `kernel32::GetTimeZoneInformation` (UTC on error). Other systems: UTC. Read once per start.
 
 use std::path::Path;
 
@@ -136,7 +136,7 @@ pub fn parse_rule(s: &str) -> Option<Rule> {
     }
     name(&mut i)?;
     let dst_off = if b.get(i).is_some_and(|c| c.is_ascii_digit() || *c == b'+' || *c == b'-') { -(num(&mut i)? as i32) } else { std + 3600 };
-    let mut when = |i: &mut usize| -> Option<When> {
+    let when = |i: &mut usize| -> Option<When> {
         if b.get(*i) != Some(&b',') || b.get(*i + 1) != Some(&b'M') {
             return None;
         }
@@ -244,15 +244,100 @@ pub fn zone_of(tz: Option<&str>, dir: &Path, local: &Path) -> Option<Zone> {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct WinSystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    millis: u16,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WinTimeZoneInformation {
+    bias: i32,
+    standard_name: [u16; 32],
+    standard_date: WinSystemTime,
+    standard_bias: i32,
+    daylight_name: [u16; 32],
+    daylight_date: WinSystemTime,
+    daylight_bias: i32,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn win_when(st: &WinSystemTime) -> Option<When> {
+    if st.year != 0 || !(1..=12).contains(&st.month) || !(1..=5).contains(&st.day) || st.day_of_week > 6
+        || st.hour > 23 || st.minute > 59 || st.second > 59
+    {
+        return None;
+    }
+    Some(When {
+        m: st.month as i64,
+        w: st.day as i64,
+        d: st.day_of_week as i64,
+        t: st.hour as i64 * 3600 + st.minute as i64 * 60 + st.second as i64,
+    })
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn rule_from_win_tzi(id: u32, tzi: &WinTimeZoneInformation) -> Option<Rule> {
+    // TIME_ZONE_ID_UNKNOWN = 0, TIME_ZONE_ID_STANDARD = 1, TIME_ZONE_ID_DAYLIGHT = 2, INVALID = u32::MAX
+    if id > 2 {
+        return None;
+    }
+    // MSDN: UTC = local + bias (minutes). StandardBias is ignored when StandardDate.wMonth == 0.
+    let std_min = if tzi.standard_date.month != 0 { tzi.bias.checked_add(tzi.standard_bias)? } else { tzi.bias };
+    let std = std_min.checked_mul(-60)?;
+    if id == 0 || tzi.standard_date.month == 0 || tzi.daylight_date.month == 0 {
+        return Some(Rule { std, dst: None });
+    }
+    let dst_min = tzi.bias.checked_add(tzi.daylight_bias)?;
+    let dst_off = dst_min.checked_mul(-60)?;
+    match (win_when(&tzi.daylight_date), win_when(&tzi.standard_date)) {
+        (Some(a), Some(z)) => Some(Rule { std, dst: Some((dst_off, a, z)) }),
+        _ => Some(Rule { std: if id == 2 { dst_off } else { std }, dst: None }),
+    }
+}
+
+#[cfg(windows)]
+fn windows_local() -> Option<Zone> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetTimeZoneInformation(info: *mut WinTimeZoneInformation) -> u32;
+    }
+    let mut tzi: WinTimeZoneInformation = unsafe { std::mem::zeroed() };
+    let id = unsafe { GetTimeZoneInformation(&mut tzi) };
+    rule_from_win_tzi(id, &tzi).map(Zone::of_rule)
+}
+
 /// The zone of this program run (read once).
 pub fn local() -> Option<&'static Zone> {
     static Z: std::sync::OnceLock<Option<Zone>> = std::sync::OnceLock::new();
     Z.get_or_init(|| {
-        if !cfg!(unix) {
-            return None;
+        #[cfg(unix)]
+        {
+            let root = Path::new("/");
+            zone_of(std::env::var("TZ").ok().as_deref(), &root.join("usr").join("share").join("zoneinfo"), &root.join("etc").join("localtime"))
         }
-        let root = Path::new("/");
-        zone_of(std::env::var("TZ").ok().as_deref(), &root.join("usr").join("share").join("zoneinfo"), &root.join("etc").join("localtime"))
+        #[cfg(windows)]
+        {
+            match std::env::var("TZ").ok().as_deref() {
+                Some("") => None,
+                Some(s) => parse_rule(s).map(Zone::of_rule).or_else(windows_local),
+                None => windows_local(),
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            None
+        }
     })
     .as_ref()
 }
@@ -313,5 +398,46 @@ mod tests {
         v1[4] = 0;
         let z1 = parse_tzif(&v1).unwrap();
         assert_eq!((z1.rule, z1.offset(1_796_084_975)), (None, -6 * 3600));
+    }
+
+    #[test]
+    fn windows_tzi_rules() {
+        assert_eq!(std::mem::size_of::<WinSystemTime>(), 16);
+        assert_eq!(std::mem::size_of::<WinTimeZoneInformation>(), 172);
+        let st = |year, month, day_of_week, day, hour| WinSystemTime {
+            year, month, day_of_week, day, hour, ..Default::default()
+        };
+        let tzi = |bias, standard_bias, daylight_bias, standard_date, daylight_date| WinTimeZoneInformation {
+            bias, standard_name: [0; 32], standard_date, standard_bias,
+            daylight_name: [0; 32], daylight_date, daylight_bias,
+        };
+        // US Central: CST6CDT,M3.2.0,M11.1.0
+        let central = tzi(360, 0, -60, st(0, 11, 0, 1, 2), st(0, 3, 0, 2, 2));
+        let r_central = rule_from_win_tzi(1, &central).unwrap();
+        assert_eq!(r_central, parse_rule("CST6CDT,M3.2.0,M11.1.0").unwrap());
+        let z_chi = chicago();
+        let mar = days_from_civil(2026, 3, 8) * 86400 + 8 * 3600;
+        let nov = days_from_civil(2026, 11, 1) * 86400 + 7 * 3600;
+        for t in [mar - 1, mar, nov - 1, nov] {
+            assert_eq!(r_central.offset(t), z_chi.offset(t), "{t}");
+        }
+        // Sydney Southern Hemisphere: AEST-10AEDT,M10.1.0,M4.1.0/3
+        let sydney = tzi(-600, 0, -60, st(0, 4, 0, 1, 3), st(0, 10, 0, 1, 2));
+        let r_syd = rule_from_win_tzi(2, &sydney).unwrap();
+        assert_eq!(r_syd, parse_rule("AEST-10AEDT,M10.1.0,M4.1.0/3").unwrap());
+        assert_eq!(r_syd.offset(days_from_civil(2026, 1, 15) * 86400), 11 * 3600);
+        assert_eq!(r_syd.offset(days_from_civil(2026, 7, 15) * 86400), 10 * 3600);
+        // Fixed-offset zones (month == 0 or id == 0)
+        let none = WinSystemTime::default();
+        assert_eq!(rule_from_win_tzi(0, &tzi(420, 0, 0, none, none)), Some(Rule { std: -7 * 3600, dst: None }));
+        assert_eq!(rule_from_win_tzi(0, &tzi(-540, 0, 0, none, none)), Some(Rule { std: 9 * 3600, dst: None }));
+        assert_eq!(rule_from_win_tzi(0, &tzi(0, 0, 0, none, none)), Some(Rule { std: 0, dst: None }));
+        // Fixed-year transition date fallback
+        let abs = tzi(360, 0, -60, st(2026, 11, 0, 1, 2), st(2026, 3, 0, 8, 2));
+        assert_eq!(rule_from_win_tzi(1, &abs), Some(Rule { std: -6 * 3600, dst: None }));
+        assert_eq!(rule_from_win_tzi(2, &abs), Some(Rule { std: -5 * 3600, dst: None }));
+        // Invalid status
+        assert_eq!(rule_from_win_tzi(u32::MAX, &central), None);
+        assert_eq!(rule_from_win_tzi(3, &central), None);
     }
 }

@@ -5,298 +5,18 @@ use crate::iso::Iso;
 use crate::world::World;
 use std::ffi::c_void;
 
-/// port_api.md `Ja1World`, field for field (include/ja1logic.h).
-#[repr(C)]
-pub struct Ja1World {
-    pub soldiers: *mut u8,
-    pub tiles: *mut u8,
-    pub item_types: *const u8,
-    pub anim_table: *const u8,
-    pub sector_state: *mut u8,
-    pub mission_done: *mut u8,
-    pub cur_sector: u8,
-    pub alarm: u8,
-    pub combat: u8,
-    pub difficulty: u8,
-    pub mission_step: i8,
-    pub mission_slot: u8,
-    pub mission_target: u16,
-    pub mission_spot: u16,
-    pub turn_based: i32,
-    pub busy: i32,
-    pub active_slot: u8,
-    pub santino_spoke: u8,
-    pub santino_timer: i16,
-    pub show_ai: u8,
-    pub santino_word: u32,
-    pub knowledge: *mut u8,
-    pub fresher: *const u8,
-    pub last_seen_m: *mut u8,
-    pub last_seen_e: *mut u8,
-    pub calls: *mut u8,
-    pub paths: *mut u8,
-    pub dir_steps: *const u8,
-    pub t0_class: *const u8,
-    pub t1_class: *const u8,
-    pub last_spotter: u8,
-    pub remember_m: *mut u8,
-    pub remember_e: *mut u8,
-    pub story: *mut u8,
-    pub plants: *mut u8,
-    pub crates: *const u8,
-    pub day: i32,
-    pub weapons: *const u8,
-    pub absorb: *const u8,
-    pub anim_rows: *const u8,
-    pub selected: u8,
-    pub anim_scripts: *const u8,
-    pub anim_free: *const u8,
-    pub anim_sounds: *const u8,
-    pub path_preview: i32,
-    pub anim_steps_tile: *const u8,
-    pub anim_turn_while: *const u8,
-    pub opt_sound: u8,
-    pub opt_onscreen: u8,
-    pub view_x: i32,
-    pub view_y: i32,
-    pub view_w: i32,
-    pub view_h: i32,
-    pub anim_signal: i32,
-    pub effect_tile: i16,
-    pub supplies: *mut u8,
-    pub equip_skill: *const u8,
-    pub attach: *const u8,
-    pub guard_skill: u8,
-    pub ground_items: *mut u8,
-    pub notes: *mut u8,
-    pub move_codes: *mut u8,
-    pub held: *mut u8,
-    pub blast_list: *mut u8,
-    pub listed: *const u8,
-    pub t2_class: *const u8,
-    pub enemy_watch: *mut u8,
-    pub text_buf: *mut u8,
-    pub item_buf: *mut u8,
-    pub crate_state: *mut u8,
-    pub crate_shown: *mut u8,
-    pub fixed_items: *const u8,
-    pub sectors: *mut u8,
-    pub bomb_count: i32,
-    pub scratch: *mut u8,
-    pub team_on_duty: i32,
-    pub purifier: u8,
-    pub safe_opened: u8,
-    // soldier update (soldier_update.md):
-    pub screen_drawn: u8,
-    pub interrupt_go: u8,
-    pub turn_moves: u8,
-    pub kept_merc: u8,
-    pub next_selected: u8,
-    pub quote_slot: u8,
-    pub quote_tile: u16,
-    pub quote_focus: u8,
-    pub quote_delay: i8,
-    pub quote_event: u8,
-    pub opt_half_delay: u8,
-    pub opt_follow: u8,
-    pub opt_reload_msg: u8,
-    pub alone_warned: u8,
-    pub follow_all: u8,
-    pub stop_timer: i32,
-    pub interrupted: u8,
-    pub walk_ap: i32,
-    pub ap_warned: *mut u8,
-    pub splash: *const u8,
-    pub spotted: i32,
-    pub opt_step_text: u8,
-    // move order (soldier_update.md):
-    pub key_shift: u8,
-    pub key_alt: u8,
-    pub opt_move_fx: u8,
-    // one frame and the timer tick (soldier_update.md):
-    pub seen_enemies: u16,
-    pub in_flight: u8,
-    pub merc_shown: u8,
-    pub interrupt_turn: u8,
-    pub fx_anims: *const u8,
-    pub tick_step: i32,
-    // merc view (soldier_update.md "Merc view"):
-    pub view_rays: *const u8,
-    pub obj_block: *const u8,
-    pub story_finder: u8,
-    pub spot_stop: u8,
-    // turns (turns.md):
-    pub itq: *mut u8,
-    pub itq_len: u8,
-    pub bled: *mut u8,
-    pub timed_fx: *mut u8,
-    pub new_round: u8,
-    pub turn_timer: i16,
-    pub turn_timer2: i16,
-    pub shown_slot: i32,
-    pub view_tile: i32,
-    pub focus_slot: u8,
-    pub turn_shown: u8,
-    pub merc_to_show: u8,
-    pub view_hold: u8,
-    // turns.md "Spend AP":
-    pub weather_tire: i32,
-    pub merc_tire: i8,
-    // new turn (turns.md "New turn"):
-    pub round_lock: u8,
-    pub round_lock2: u8,
-    pub handed_over: u8,
-    pub turn_flag: u8,
-    pub interrupter: u8,
-    pub speaker: u8,
-    pub speech_wait: u8,
-    pub stage: u8,
-    pub redraw_next: u8,
-    pub redraw_pending: i32,
-    pub turn_clock: i32,
-    pub show_timer: i32,
-    pub sector_spoken: *mut u8,
-    // shooting.md:
-    pub silencer: *const u8,
-    pub shot_sound: *const u8,
-    pub impact_noise: *const u8,
-    pub shot_range: *const u8,
-    pub busy_timer: i32,
-    pub replay_m: u8,
-    pub first_hit: u8,
-    pub fx_id: u8,
-    // shooting.md batch 2:
-    pub dmg_text: *mut u8,
-    pub marked_slot: u8,
-    pub knockdown: u8,
-    pub focus_last: u8,
-    pub hit_scale: u8,
-    // shooting.md batch 4 (death):
-    pub dead_mercs: i32,
-    pub dead_allies: i32,
-    pub dead_npc: i32,
-    pub enemy_deaths: i32,
-    pub squad_lost: u8,
-    pub last_killer: u8,
-    // shooting.md batch 5 (aiming), read-only:
-    pub posture: *const u8,
-    pub window: *const u8,
-    pub attack_sound: *const u8,
-    pub diff_mod: *const u8,
-    // click.md:
-    pub key_ctrl: u8,
-    // turns.md:
-    pub fast_timer: i32,
-    // select.md:
-    pub marks_shown: i32,
-    pub marks_n: i32,
-    pub marks: *mut u8,
-    pub opt_path_marks: u8,
-    pub sees_slot: u8,
-    pub preview_slot: u8,
-    // soldier_update.md Update end / Fuses / Timer tick:
-    pub ripple_timer: i32,
-    pub ripple_tile: i32,
-    pub ambient_t1: i32,
-    pub ambient_t2: i32,
-    pub ambient_count: u8,
-    pub opt_ambient: u8,
-    pub time_compress: u8,
-    pub enemies_warned: u8,
-    pub leave_reason: u8,
-    pub fuse_beep_timer: i32,
-    pub fuse_beep: u8,
-    // soldier_update.md Loop head:
-    pub turn_tick: i32,
-    // soldier_update.md Leaving the sector:
-    pub quit_tactical: u8,
-    // inventory.md (world_load.md section 8 "Inventory screen"):
-    pub inv_cursor: *mut u8,
-    pub inv_swap: *mut u8,
-    pub inv_picked: *mut u8,
-    pub inv_give: *mut u8,
-    pub item_rects: *const u8,
-    pub slot_rects: *const u8,
-    pub vest_owner: u8,
-    pub mouse_x: i32,
-    pub mouse_y: i32,
-    pub mouse_buttons: u8,
-    pub key_flags: u16,
-    pub tip_item: u8,
-    pub face_left: u8,
-    pub cursor_drop: u8,
-    pub drop_answer: i32,
-    pub panel_dy: i32,
-    pub voice_test: u8,
-    pub accounts: *mut u8,
-    pub prev_balance: i32,
-    pub sector_order: *mut u8,
-    pub profiles: *mut u8,
-    pub stash_counts: *mut u8,
-    pub stat_progress: *mut u8,
-    pub greed: *const u8,
-    pub stat_changed: *mut u8,
-    pub duty7_merc: u8,
-    pub sector_replay: *mut u8,
-    pub guide_queue: *mut u8,
-    pub clock_minute: u8,
-    pub clock_hour: u8,
-    pub day_hours: i8,
-    pub day_minutes: i32,
-    pub day_bar: i32,
-    pub hard_day: u8,
-    pub night_warned: u8,
-    pub guard_eta: *mut u8,
-    pub guard_rec: *mut u8,
-    pub guides_hired: u8,
-    pub guide_wait: u8,
-    pub idle_day: u8,
-    pub enemy_counter: u8,
-    pub start_trees: i32,
-    pub start_workable: i32,
-    pub start_tapped: i32,
-    pub start_sectors: i32,
-    pub start_cap: i32,
-    pub start_plants: i32,
-    pub item_told: *mut u8,
-    pub bonus_due: u8,
-    pub bonus: u16,
-    // combat.md Blast, exact steps:
-    pub blaster: u8,
-    pub gas_clouds: *mut u8,
-    pub tileset: u8,
-    pub no_break: *const u8,
-    // combat.md The listening device at a door, exact steps:
-    pub walter_said: *mut u8,
-    pub walter_next: *mut u8,
-    pub walter_sector: u8,
-    // panel.md Clicks on the bottom strip:
-    pub strip_box: u8,
-    // strategic.md The day replay: Day Replays (switch 12) and the carry.
-    pub opt_replays: u8,
-    pub replay_carry: u8,
-    // MoveMercTo 0x1C608 confirm: option byte, and the detector wait the library left (tile < 0 = none).
-    pub opt_confirm_move: u8,
-    pub detector_slot: u8,
-    pub detector_tile: i16,
-}
+pub use ja1logic::ffi::{CallFn, Ja1Host, Ja1World, RandomFn};
 
-pub type RandomFn = unsafe extern "C" fn(ctx: *mut c_void, n: i32) -> i32;
-pub type CallFn =
-    unsafe extern "C" fn(ctx: *mut c_void, op: i32, args: *const i32, nargs: i32, out: *mut u8, out_size: i32) -> u32;
-
-/// port_api.md `Ja1Host`.
-#[repr(C)]
-pub struct Ja1Host {
-    pub ctx: *mut c_void,
-    pub random: RandomFn,
-    pub call: CallFn,
-    pub host_ops: u64,
-}
-
-impl Ja1World {
+/// Front-end projection helpers between `World` and `ja1logic::ffi::Ja1World`.
+pub trait Ja1WorldExt {
     /// Scalars copied from `w`, buffer pointers into `w`'s buffers. Valid while `w` is not moved or resized.
-    pub fn view(w: &mut World) -> Ja1World {
+    fn view(w: &mut World) -> Self;
+    /// Writes scalars modified by the library back into `w`.
+    fn store(&self, w: &mut World);
+}
+
+impl Ja1WorldExt for Ja1World {
+    fn view(w: &mut World) -> Ja1World {
         Ja1World {
             soldiers: w.soldiers.as_mut_ptr(),
             tiles: w.tiles.as_mut_ptr(),
@@ -556,7 +276,7 @@ impl Ja1World {
     }
 
     /// Copies the scalars back into `w` (the buffers were changed in place).
-    pub fn store(&self, w: &mut World) {
+    fn store(&self, w: &mut World) {
         w.cur_sector = self.cur_sector;
         w.alarm = self.alarm;
         w.combat = self.combat;
@@ -877,18 +597,14 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
     }
 }
 
-extern "C" {
-    fn ja1_enter_sector(w: *mut Ja1World, h: *const Ja1Host, entry_tile: i32);
-    fn ja1_setup_sector(w: *mut Ja1World, h: *const Ja1Host, tile: i32, facing: i32);
-}
+use ja1logic::ffi::{ja1_enter_sector, ja1_setup_sector};
 
 /// Runs the library's `ja1_setup_sector (tile, facing)` on `w` with this host (host_ops = 0): the sector setup of a
 /// traverse (soldier_update.md "Traverse to a neighbour sector", the move step 2).
 pub fn setup_sector(w: &mut World, host: &mut EnterHost, tile: i32, facing: i32) {
     let mut cw = Ja1World::view(w);
-    let h = Ja1Host { ctx: host as *mut EnterHost as *mut c_void, random: cb_random, call: cb_call, host_ops: 0 };
-    // SAFETY: as in enter_sector.
-    unsafe { ja1_setup_sector(&mut cw, &h, tile, facing) };
+    let h = Ja1Host { ctx: host as *mut EnterHost as *mut c_void, random: Some(cb_random), call: Some(cb_call), host_ops: 0 };
+    ja1_setup_sector(&mut cw, &h, tile, facing);
     cw.store(w);
     crate::events::entered();
 }
@@ -896,10 +612,8 @@ pub fn setup_sector(w: &mut World, host: &mut EnterHost, tile: i32, facing: i32)
 /// Runs the library's `ja1_enter_sector` on `w` with this host (host_ops = 0).
 pub fn enter_sector(w: &mut World, host: &mut EnterHost, entry_tile: i32) {
     let mut cw = Ja1World::view(w);
-    let h = Ja1Host { ctx: host as *mut EnterHost as *mut c_void, random: cb_random, call: cb_call, host_ops: 0 };
-    // SAFETY: every pointer in `cw` points into a buffer of `w` at its full port_api.md size; `w` is borrowed
-    // mutably for the whole call, and the host callbacks do not touch it.
-    unsafe { ja1_enter_sector(&mut cw, &h, entry_tile) };
+    let h = Ja1Host { ctx: host as *mut EnterHost as *mut c_void, random: Some(cb_random), call: Some(cb_call), host_ops: 0 };
+    ja1_enter_sector(&mut cw, &h, entry_tile);
     crate::events::entered();
     cw.store(w);
 }

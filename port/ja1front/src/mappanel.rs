@@ -344,9 +344,7 @@ pub fn draw(iso: &str, exe: &str, acc: &[u8], on_duty: i32, mode: i32, what: Opt
     Ok(())
 }
 
-extern "C" {
-    fn ja1_connected_home(w: *mut Ja1World, h: *const crate::host::Ja1Host, sector: i32) -> i32;
-}
+use ja1logic::ffi::ja1_connected_home;
 
 /// Connected to home (strategic.md) of sector byte c over `sectors` (60 x 9 bytes), through ja1logic.
 pub fn connected_home(sectors: &[u8], c: u8) -> bool {

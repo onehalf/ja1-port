@@ -120,7 +120,7 @@ pub fn pays(t: u8, kind: u8) -> Option<i32> {
 }
 
 /// The ammo box of a retail gun type.
-fn box_of(gun: u8) -> Option<u8> {
+pub(crate) fn box_of(gun: u8) -> Option<u8> {
     Some(match gun {
         1 => 0x36,
         2 | 5 => 0x37,

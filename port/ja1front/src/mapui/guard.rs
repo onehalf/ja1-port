@@ -2,38 +2,14 @@
 //! open it. A child module of `mapui`: it uses the map view's picture, frames, message boxes and host. Close runs
 //! through play's Session (`Play::guard_close`).
 use super::{cb_call, cb_random, MapHost, MapUi};
-use crate::host::{Ja1Host, Ja1World};
+use crate::host::{Ja1Host, Ja1World, Ja1WorldExt};
 use crate::island;
 use crate::mappanel;
 use crate::panel::{self, Painter};
 use crate::world::World;
+use ja1logic::ffi::{ja1_guard_click, ja1_guard_exit, ja1_guard_hover, ja1_guard_open};
+pub use ja1logic::ffi::Ja1GuardScreen as GuardScreen;
 use std::ffi::c_void;
-
-/// The screen's own state (`Ja1GuardScreen`, 580 bytes).
-#[repr(C)]
-#[derive(Clone, PartialEq, Eq)]
-pub struct GuardScreen {
-    pub moves: [u8; 480],
-    pub moves_n: [i8; 60],
-    pub pick: i32,
-    pub pick_n: i32,
-    pub travel: i32,
-    pub pick_no: i32,
-    pub here: i32,
-    pub moving: i32,
-    pub all: i32,
-    pub hover: i32,
-    pub last: i32,
-    pub changed: u8,
-}
-
-extern "C" {
-    fn ja1_guard_open(w: *mut Ja1World, h: *const Ja1Host, g: *mut GuardScreen) -> i32;
-    fn ja1_guard_hover(w: *mut Ja1World, h: *const Ja1Host, g: *mut GuardScreen, sector: i32) -> i32;
-    fn ja1_guard_click(w: *mut Ja1World, h: *const Ja1Host, g: *mut GuardScreen, sector: i32, buttons: i32,
-                       ctrl: i32) -> i32;
-    fn ja1_guard_exit(w: *mut Ja1World, h: *const Ja1Host, g: *mut GuardScreen) -> i32;
-}
 
 /// The start button (button 7 of the button table).
 const START: (i32, i32, i32, i32) = (281, 176, 306, 191);
@@ -82,7 +58,7 @@ pub fn guard_cell(p: &mut Painter, n: i32, x0: i32, y0: i32) {
 
 impl MapUi {
     fn guard_host(&mut self) -> Ja1Host {
-        Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: cb_random, call: cb_call, host_ops: 0 }
+        Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call), host_ops: 0 }
     }
 
     /// Open: false when the screen does not open (`cur_sector` >= 90). The window moves the mouse to `warp`.
@@ -102,8 +78,7 @@ impl MapUi {
         let mut g: Box<GuardScreen> = Box::new(unsafe { std::mem::zeroed() });
         let mut cw = Ja1World::view(w);
         let h = self.guard_host();
-        // SAFETY: the pointers of `cw` point into `w`, which does not move during the call.
-        let r = unsafe { ja1_guard_open(&mut cw, &h, &mut *g) };
+        let r = ja1_guard_open(&mut cw, &h, &mut *g);
         cw.store(w);
         if r != 0 {
             return Ok(false);
@@ -170,7 +145,7 @@ impl MapUi {
 
     /// The picture: the island map with marks = moves_n, the frames, GUARDPAN.PCC, the panel numbers, field 15,
     /// the travel text, the picked numbers and a message box on top.
-    pub(super) fn guard_redraw(&mut self, w: &World) -> Result<(), i32> {
+    pub(super) fn guard_redraw(&mut self, _w: &World) -> Result<(), i32> {
         let Some(gd) = self.guard.as_ref() else { return Ok(()) };
         let (img, _) = island::island_map(&self.iso, &self.exe, &gd.open_state, &gd.shown)?;
         self.img = img;
@@ -235,8 +210,7 @@ impl MapUi {
         let h = self.guard_host();
         let Some(gd) = self.guard.as_mut() else { return Ok(false) };
         let (old_hover, old_last) = (gd.g.hover, gd.g.last);
-        // SAFETY: as in `guard_show`.
-        let r = unsafe { ja1_guard_hover(&mut cw, &h, &mut *gd.g, s) };
+        let r = ja1_guard_hover(&mut cw, &h, &mut *gd.g, s);
         cw.store(w);
         let mut changed = false;
         if s >= 60 {
@@ -328,8 +302,7 @@ impl MapUi {
         let mut cw = Ja1World::view(w);
         let h = self.guard_host();
         let Some(gd) = self.guard.as_mut() else { return Ok(()) };
-        // SAFETY: as in `guard_show`.
-        let n = unsafe { ja1_guard_exit(&mut cw, &h, &mut *gd.g) };
+        let n = ja1_guard_exit(&mut cw, &h, &mut *gd.g);
         if n == 0 {
             gd.closing = true;
             return Ok(());
@@ -355,8 +328,7 @@ impl MapUi {
         let ctrl = self.keys.1 as i32;
         let gd = self.guard.as_mut().unwrap();
         let before = gd.g.clone();
-        // SAFETY: as in `guard_show`.
-        let n = unsafe { ja1_guard_click(&mut cw, &h, &mut *gd.g, s, buttons, ctrl) };
+        let n = ja1_guard_click(&mut cw, &h, &mut *gd.g, s, buttons, ctrl);
         cw.store(w);
         let g = &gd.g;
         let sent = |m: &[i8]| m.iter().map(|&v| v as i32).sum::<i32>();

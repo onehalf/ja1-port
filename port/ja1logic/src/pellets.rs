@@ -35,9 +35,9 @@ impl Ai {
         if guns::burst_done(self.s) || self.hand_gun(self.s).is_none() || self.a_occupant(tile) >= NO_SLOT {
             return false;
         }
-        let (day, own) = unsafe { ((*self.w).day, (*self.w).combat != 0 && (*self.w).interrupt_turn != 0) };
+        let own = unsafe { (*self.w).combat != 0 && (*self.w).interrupt_turn != 0 };
         let tiles = self.call(op::TILE_DIST, &[tile, s16(self.rd16(0x114) as i32)]) as i32;
-        guns::enemy_bursts(self.rd8(0), self.rd8(1), self.rd8(8), day, own, tiles, self.s8(0x1A5), cost)
+        guns::enemy_bursts(self.rd8(0), self.rd8(1), self.rd8(8), own, tiles, self.s8(0x1A5), cost)
     }
 
     /// An enemy won an interrupt against a merc (`selected` = who has the turn): no burst until his next own turn.
@@ -953,15 +953,15 @@ mod tests {
         }
     }
 
-    /// An enemy with an Uzi bursts at 5 tiles or less, from day 10, in the enemies' turn, with 3 rounds and 2 AP to spare:
-    /// 2 AP more, the aim clicks of the AI fall away. In every other case one aimed shot, also when the gun holds the mark
-    /// of a player's burst mode; a guard never bursts.
+    /// An enemy with an Uzi bursts at 5 tiles or less on every day, in the enemies' turn, with 3 rounds and 2 AP to
+    /// spare: 2 AP more, the aim clicks of the AI fall away. In every other case one aimed shot, also when the gun holds
+    /// the mark of a player's burst mode; a guard never bursts.
     #[test]
     fn enemy_bursts_close_and_late() {
         let (_g, old) = burst_only();
         let (burst, single) = ((2, 2), (0, 4));
         type Change = fn(&mut Foe);
-        let cases: [(&str, usize, usize, Change, (usize, i32)); 15] = [
+        let cases: [(&str, usize, usize, Change, (usize, i32)); 14] = [
             ("5 tiles", EN, 5, |_| {}, burst),
             ("1 tile", EN, 1, |_| {}, burst),
             ("slot 40", 40, 5, |_| {}, burst),
@@ -969,7 +969,6 @@ mod tests {
             ("player's mark", EN, 5, |f| f.byte(8, guns::BURST_MARK), burst),
             ("6 tiles", EN, 6, |_| {}, single),
             ("6 tiles, player's mark", EN, 6, |f| f.byte(8, guns::BURST_MARK), single),
-            ("day 9", EN, 5, |f| f.s.w.day = 9, single),
             ("mercs' turn", EN, 5, |f| f.s.w.interrupt_turn = 0, single),
             ("no combat", EN, 5, |f| f.s.w.combat = 0, single),
             ("2 rounds", EN, 5, |f| f.byte(1, 2), single),

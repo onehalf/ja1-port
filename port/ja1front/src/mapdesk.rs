@@ -1703,11 +1703,7 @@ mod tests {
         assert_eq!(lines.iter().map(|l| l.sector).collect::<Vec<_>>(), [60, 1, 1]);
     }
 
-    extern "C" {
-        fn ja1_worker_pool(w: *mut crate::host::Ja1World, h: *const crate::host::Ja1Host);
-        fn ja1_map_click(w: *mut crate::host::Ja1World, h: *const crate::host::Ja1Host, sector: i32, mode: i32, buttons: i32,
-                         warned: *mut u8) -> i32;
-    }
+    use ja1logic::ffi::{ja1_map_click, ja1_worker_pool};
 
     /// Insert #15075 tests, click parity: for random worlds, each SECTOR plate - / + wood gives the same world and
     /// message as the retail map click of its mode (1 TAPPERS, 2 GUARDS; + = left, - = right) on its sector: the wood

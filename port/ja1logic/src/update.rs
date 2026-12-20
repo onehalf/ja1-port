@@ -2104,6 +2104,7 @@ impl Ai {
                     if n == t {
                         break;
                     }
+                    let from = t;
                     t = n;
                     // c.
                     let g = self.tb(t, 6);
@@ -2152,6 +2153,11 @@ impl Ai {
                     };
                     let da = dirs.get(a as usize).copied().unwrap_or(0);
                     let mut blk = self.u_obj_block(t, da, side) as i8 as i32;
+                    // Insert #16591 part 3: a crack seen from the tile right south of it is a window (port only, by
+                    // record). Only for the merc next to it (k = 0): from 2 tiles a window shows the tile behind too.
+                    if let Some(v) = super::cracks::window(self.w, t, from).filter(|_| k == 0) {
+                        blk = v as i32;
+                    }
                     // e.
                     if blk == 0xB && k < 2 {
                         if k == 0 {

@@ -2,18 +2,13 @@
 //! "The item store", "The vest map"): the item store records the host keeps and the host ops of
 //! `ja1_assign_item_press` (port_api.md).
 use crate::assign::{self, Store, ITEM_PLACES, SOLDIER};
-use crate::host::{Ja1Host, Ja1World};
+use crate::host::{Ja1Host, Ja1World, Ja1WorldExt};
 use crate::invdraw::{self, InvData};
 use crate::panel::Painter;
+pub use ja1logic::ffi::{ja1_assign_item_press, ja1_assign_key_e, ja1_assign_right_press};
+use ja1logic::ffi::ja1_max_ap;
 use std::collections::VecDeque;
 use std::ffi::c_void;
-
-extern "C" {
-    pub fn ja1_assign_item_press(w: *mut Ja1World, h: *const Ja1Host, slot: i32, armour: *mut i32) -> i32;
-    pub fn ja1_assign_key_e(w: *mut Ja1World, h: *const Ja1Host, slot: i32);
-    pub fn ja1_assign_right_press(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> i32;
-    fn ja1_max_ap(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> i32;
-}
 
 /// "No current record" (any index past the records).
 pub const NONE: usize = 1 << 20;
@@ -377,7 +372,7 @@ unsafe extern "C" fn host_random(c: *mut c_void, _n: i32) -> i32 {
 
 /// A Ja1Host over `h` (valid while `h` is not moved).
 pub fn ja1_host(h: &mut AssignHost) -> Ja1Host {
-    Ja1Host { ctx: h as *mut AssignHost as *mut c_void, random: host_random, call: host_call, host_ops: 0 }
+    Ja1Host { ctx: h as *mut AssignHost as *mut c_void, random: Some(host_random), call: Some(host_call), host_ops: 0 }
 }
 
 /// The item places table of the assignment screen as the library reads it (i16 x, y per place).
@@ -492,19 +487,16 @@ pub fn window_press(pp: Painter, sp: Painter, inv: &InvData, faces: &[u8], w: &m
     let jh = ja1_host(&mut h);
     if crate::iteminfo::item_stats_on() && k < 8 {
         // SAFETY: h.world and jh point to live values for this call; max AP only reads the records.
-        let ap = unsafe { ja1_max_ap(h.world, &jh, k as i32) };
+        let ap = ja1_max_ap(h.world, &jh, k as i32);
         h.band = Some((k, crate::iteminfo::merc_of(&w.soldiers[k * SOLDIER..(k + 1) * SOLDIER], ap)));
     }
-    // SAFETY: jw points into `w`, which stays in place for the call; h outlives the call.
-    unsafe {
-        match press_way(x, right) {
-            PressWay::KeyE => ja1_assign_key_e(h.world, &jh, k as i32),
-            PressWay::Right => {
-                ja1_assign_right_press(h.world, &jh, k as i32);
-            }
-            PressWay::Left => {
-                ja1_assign_item_press(h.world, &jh, k as i32, armour);
-            }
+    match press_way(x, right) {
+        PressWay::KeyE => ja1_assign_key_e(h.world, &jh, k as i32),
+        PressWay::Right => {
+            ja1_assign_right_press(h.world, &jh, k as i32);
+        }
+        PressWay::Left => {
+            ja1_assign_item_press(h.world, &jh, k as i32, armour);
         }
     }
     let mut under = h.info_under.take();

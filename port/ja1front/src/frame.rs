@@ -425,10 +425,6 @@ pub fn set_canvas_pic(on: bool) {
     CANVAS_PIC.with(|c| c.set(on));
 }
 
-/// Insert #15732 B20: a wide source is set (the next tactical picture shows on the canvas).
-pub fn has_wide_src() -> bool {
-    WIDE_SRC.with(|c| c.borrow().is_some())
-}
 thread_local! {
     /// Insert #15513 part 2 (fault a): the held item picture (`pointer::HELD_W` x `HELD_H`, 0 = clear) that the wide
     /// canvas draws at the pointer's canvas pixel (None: no held item, or it is gone in a hold).
@@ -783,11 +779,6 @@ pub fn mini_tile_at(w: u32, h: u32, x: i32, y: i32) -> Option<(i32, i32)> {
     ja1front::uirevamp::mini_tile(&wd.l, (x - ox).div_euclid(s), (y - oy).div_euclid(s))
 }
 
-/// Insert #15263 part 2c: whether the shown canvas has a hole surface (a tab, a card, the log window).
-pub fn wide_has_hole() -> bool {
-    WIDE.with(|c| c.get()).is_some_and(|wd| wd.l.surfaces.iter().flatten().any(|s| s.kind.hole()))
-}
-
 /// The canvas RGB of a 320 x 200 frame `idx` with palette `pal` (8-bit), when a wide source is set.
 pub fn wide_blit(idx: &[u8], pal: &[u8; 768]) {
     WIDE_SRC.with(|c| {
@@ -904,13 +895,13 @@ pub struct Look {
 pub fn look() -> &'static Look {
     static L: std::sync::OnceLock<Look> = std::sync::OnceLock::new();
     L.get_or_init(|| {
-        use ja1front::config::read as r;
+        use ja1front::config::{self as cfg, read as r};
         let var = |k: &str| std::env::var(k).ok();
         Look {
             scale: r::window_size(var("JA1_WINDOW_SCALE").as_deref()),
-            fullscreen: r::fullscreen(var("JA1_FULLSCREEN").as_deref()),
-            smooth: r::soft_pixels(var("JA1_PIXELS").as_deref()),
-            scanlines: r::scanlines(var("JA1_SCANLINES").as_deref()),
+            fullscreen: cfg::on(cfg::FULLSCREEN),
+            smooth: cfg::on(cfg::SOFT_PIXELS),
+            scanlines: cfg::on(cfg::SCANLINES),
             pointer: r::pointer_speed(var("JA1_POINTER_SPEED").as_deref()),
         }
     })
@@ -932,9 +923,8 @@ pub fn scanline_rects(fx: i32, fy: i32, fw: u32, fh: u32, rows: u32) -> Vec<sys:
 /// The DOS mouse mode of #64 (captured mouse, half a game pixel per count, the pointer drawn into the picture) is the
 /// game window's default; JA1_MOUSE=desktop gives the desktop pointer (the window tests, which move it with XTEST).
 pub fn dos_mode() -> bool {
-    static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // #98 ui_revamp rule 8: the mod uses the absolute mouse (no DOS mickey pin).
-    *M.get_or_init(|| ja1front::config::read::capture_mouse(std::env::var("JA1_MOUSE").ok().as_deref()) && !ja1front::uirevamp::on()) || DOS_TEST.load(std::sync::atomic::Ordering::Relaxed)
+    (ja1front::config::on(ja1front::config::MOUSE) && !ja1front::uirevamp::on()) || DOS_TEST.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The game window starts the DOS mouse mode (after its pointer shapes): the mouse is captured.
@@ -1228,16 +1218,89 @@ unsafe extern "C" fn input_watch(_: *mut std::ffi::c_void, ev: *mut sys::SDL_Eve
     1
 }
 
+/// Rate-limited deduplication state for transient SDL render/texture errors so a window minimize or GPU reset
+/// logs once on entry, suppresses identical repeats, and logs recovery instead of flooding `crashlog`.
+struct SdlErrLog {
+    last: Option<(String, String)>,
+    suppressed: u64,
+}
+
+impl SdlErrLog {
+    const fn new() -> Self {
+        SdlErrLog { last: None, suppressed: 0 }
+    }
+
+    fn on_err(&mut self, what: &str, err: &str) -> Option<String> {
+        if self.last.as_ref().is_some_and(|(w, e)| w == what && e == err) {
+            self.suppressed += 1;
+            return None;
+        }
+        let prev = self.last.replace((what.to_string(), err.to_string()));
+        let sup = std::mem::replace(&mut self.suppressed, 0);
+        match prev {
+            Some((pw, _)) if sup > 0 => Some(format!("SDL {}: {} ({} earlier {} errors suppressed)", what, err, sup, pw)),
+            _ => Some(format!("SDL {}: {}", what, err)),
+        }
+    }
+
+    fn on_ok(&mut self, what: &str) -> Option<String> {
+        if !self.last.as_ref().is_some_and(|(w, _)| w == what) {
+            return None;
+        }
+        self.last = None;
+        let sup = std::mem::replace(&mut self.suppressed, 0);
+        if sup > 0 {
+            Some(format!("SDL {}: recovered after {} failed frames", what, sup + 1))
+        } else {
+            None
+        }
+    }
+}
+
+static SDL_ERR_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SDL_ERR_LOG: std::sync::Mutex<SdlErrLog> = std::sync::Mutex::new(SdlErrLog::new());
+
+/// Logs a transient SDL error with rate-limiting via `SdlErrLog`.
+pub fn sdl_err(what: &str, err: &dyn std::fmt::Display) {
+    let text = err.to_string();
+    let msg = {
+        let mut g = SDL_ERR_LOG.lock().unwrap_or_else(|e| e.into_inner());
+        SDL_ERR_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+        g.on_err(what, &text)
+    };
+    if let Some(m) = msg {
+        ja1front::elog!("{}", m);
+    }
+}
+
+/// Clears any matching active SDL error and logs recovery if frames were suppressed.
+pub fn sdl_ok(what: &str) {
+    if !SDL_ERR_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let msg = {
+        let mut g = SDL_ERR_LOG.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.on_ok(what);
+        if g.last.is_none() {
+            SDL_ERR_ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        m
+    };
+    if let Some(m) = msg {
+        ja1front::elog!("{}", m);
+    }
+}
+
 impl Frame {
     /// A resizable window of a `sw` x `sh` picture. The X11 hint comes after the renderer, because SDL can make the
     /// X window again for its renderer.
-    pub fn new(b: &mut WindowBuilder, sw: u32, sh: u32) -> Frame {
+    pub fn new(b: &mut WindowBuilder, sw: u32, sh: u32) -> Result<Frame, String> {
         static INPUT: std::sync::Once = std::sync::Once::new();
         INPUT.call_once(input_start);
         b.resizable();
-        let window = b.build().expect("window");
+        let window = b.build().map_err(|e| format!("SDL window: {}", e))?;
         let size = window.size();
-        let mut cv = window.into_canvas().build().expect("canvas");
+        let mut cv = window.into_canvas().build().map_err(|e| format!("SDL canvas: {}", e))?;
         cv.window_mut().set_minimum_size(sw, sh).ok();
         cv.set_draw_color(sdl2::pixels::Color::RGB(0, 0, 0));
         let (rw, rh) = reduced(sw, sh);
@@ -1259,20 +1322,23 @@ impl Frame {
         if std::env::var_os("JA1_FRAMES").is_some() {
             unsafe { sys::SDL_AddEventWatch(Some(input_watch), std::ptr::null_mut()) };
         }
-        Frame { cv, shape: (sw, sh), seen: size, last, wide_tex: (std::ptr::null_mut(), (0, 0)), ui_tex: (std::ptr::null_mut(), (0, 0)) }
+        Ok(Frame { cv, shape: (sw, sh), seen: size, last, wide_tex: (std::ptr::null_mut(), (0, 0)), ui_tex: (std::ptr::null_mut(), (0, 0)) })
     }
 
-    /// Every draw site shows a whole picture: it fills the frame rectangle, and the rest of the window is black.
-    /// Every draw site shows a whole picture: it fills the frame rectangle, and the rest of the window is black.
-    /// #98 ui_revamp: the canvas picture `tex` (wide.size()) at scale wide.s in the middle of the window, the rest
-    /// black. The mouse then maps through `wide` until the next `copy`.
-    pub fn copy_wide(&mut self, tex: &Texture, wide: ja1front::uirevamp::Wide) -> Result<(), String> {
-        DESK.with(|c| c.set(None));
-        WIDE.with(|c| c.set(Some(wide)));
-        let (ox, oy) = wide.origin(self.cv.window().size());
-        let (cw, ch) = wide.size();
-        self.cv.clear();
-        self.cv.copy(tex, None, Rect::new(ox, oy, cw * wide.s, ch * wide.s))
+    /// Presents `tex` on the frame and logs any transient SDL error without panicking.
+    pub fn draw(&mut self, tex: &Texture) {
+        match self.copy(tex, None, None) {
+            Ok(()) => sdl_ok("copy"),
+            Err(e) => sdl_err("copy", &e),
+        }
+    }
+
+    /// Presents the map desk / guard window texture `tex` and logs any transient SDL error without panicking.
+    pub fn draw_desk(&mut self, tex: &Texture, s: u32, cv: (i32, i32)) {
+        match self.copy_desk(tex, s, cv) {
+            Ok(()) => sdl_ok("copy_desk"),
+            Err(e) => sdl_err("copy_desk", &e),
+        }
     }
 
     /// #103 map desk: the canvas picture `tex` (`cv` game pixels, the desk centred on its ground) at scale `s` in the
@@ -2100,7 +2166,7 @@ pub(crate) mod dos_draw_tests {
     /// at the picture's scale; with the pointer off, the picture stays clean.
     pub(crate) fn the_pointer_is_drawn_into_the_picture(video: &sdl2::VideoSubsystem) {
         DOS_TEST.store(true, std::sync::atomic::Ordering::Relaxed);
-        let mut cv = Frame::new(video.window("dos", SW * 2, SH * 2).hidden(), SW, SH);
+        let mut cv = Frame::new(video.window("dos", SW * 2, SH * 2).hidden(), SW, SH).expect("frame");
         let tc = cv.texture_creator();
         let mut tex = tc.create_texture_streaming(sdl2::pixels::PixelFormatEnum::RGB24, SW, SH).expect("texture");
         tex.with_lock(None, |b: &mut [u8], _| b.fill(0)).expect("lock");
@@ -2234,9 +2300,6 @@ impl MouseNow {
     pub fn right(&self) -> bool {
         self.bits & 4 != 0
     }
-    pub fn to_sdl_state(&self) -> u32 {
-        self.bits
-    }
 }
 
 pub fn mouse_now() -> MouseNow {
@@ -2341,7 +2404,7 @@ unsafe fn input_act(frame: u64, act: &ja1front::testinput::Act) {
     }
     let ts = sys::SDL_GetTicks();
     // Insert #15513 part 1: `wmove` gives a window pixel (`gx` = -1 - window x), so a test reaches the ui_revamp band.
-    let mut mouse_to = |gx: i32, gy: i32| -> (i32, i32, u32) {
+    let mouse_to = |gx: i32, gy: i32| -> (i32, i32, u32) {
         let here = INJ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or((0, 0), |i| (i.x, i.y));
         let (wx, wy) = if gx == ja1front::testinput::HERE {
             here
@@ -2523,5 +2586,36 @@ mod input_line_tests {
         let a = super::record_ms();
         ja1front::dostime::pause(std::time::Duration::from_millis(15));
         assert!(super::record_ms() >= a + 10);
+    }
+}
+
+#[cfg(test)]
+mod sdl_err_log_tests {
+    use super::SdlErrLog;
+
+    #[test]
+    fn deduplicates_identical_errors_and_logs_recovery() {
+        let mut log = SdlErrLog::new();
+        assert_eq!(log.on_err("copy", "target lost").as_deref(), Some("SDL copy: target lost"));
+        assert_eq!(log.on_err("copy", "target lost"), None);
+        assert_eq!(log.on_err("copy", "target lost"), None);
+        // Unrelated healthy operation must not clear the ongoing error or its suppressed count.
+        assert_eq!(log.on_ok("texture lock"), None);
+        assert_eq!(log.on_err("copy", "target lost"), None);
+        // Different error logs with the prior suppressed count.
+        assert_eq!(
+            log.on_err("copy_desk", "reset").as_deref(),
+            Some("SDL copy_desk: reset (3 earlier copy errors suppressed)")
+        );
+        // Recovery after one failure only (suppressed == 0) clears quietly.
+        assert_eq!(log.on_ok("copy_desk"), None);
+        // Re-occurring error after recovery logs again.
+        assert_eq!(log.on_err("copy", "lost").as_deref(), Some("SDL copy: lost"));
+        assert_eq!(log.on_err("copy", "lost"), None);
+        assert_eq!(
+            log.on_ok("copy").as_deref(),
+            Some("SDL copy: recovered after 2 failed frames")
+        );
+        assert_eq!(log.on_err("copy", "lost").as_deref(), Some("SDL copy: lost"));
     }
 }

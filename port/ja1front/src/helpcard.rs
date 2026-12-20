@@ -25,8 +25,7 @@ const ROW: i32 = 9;
 
 /// Insert #14228 todo 1: `help_card` (JA1_HELP_CARD; setup page 1 slot 16, default on). Off = no change at all.
 pub fn help_card_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::config::read::help_card(std::env::var("JA1_HELP_CARD").ok().as_deref()))
+    crate::config::on(crate::config::HELP_CARD)
 }
 
 /// The switches that show rows (front-end switches; read once at start).
@@ -542,11 +541,6 @@ pub fn mod_opt(k: usize) -> &'static crate::config::Opt {
     crate::config::OPTS.iter().find(|o| o.key == key).expect("a config key")
 }
 
-/// The value index of option `o` for variable value `v` (None or an unknown value = the default).
-fn value_index(o: &crate::config::Opt, v: Option<&str>) -> usize {
-    v.and_then(|v| o.values.iter().position(|x| x.1 == v)).unwrap_or(o.default)
-}
-
 /// Insert #14733 part 4: the colour of a row's value word. Only an off / on lever shows its state by colour (YEL on,
 /// LABEL off, as the setup screen's lamp rule, setup.rs); a row with named values (Select / Look, Show / Find / Off,
 /// the fixes levels) draws every value in YEL. A dim row stays DIM.
@@ -560,15 +554,9 @@ fn value_colour(o: &crate::config::Opt, v: usize, dim: bool) -> u8 {
     }
 }
 
-/// The value index of option `o` now: a live switch from its runtime value, any other from its variable (the file
-/// value at the start, or the user's environment), else the default.
+/// The value index of option `o` now: from the cached runtime/env value table (`config::val`).
 pub fn value_now(o: &crate::config::Opt) -> usize {
-    let from_env = || value_index(o, std::env::var(o.env).ok().as_deref());
-    if crate::config::live::is_live(o.key) {
-        crate::config::live::value(o.key, || from_env() as u8) as usize
-    } else {
-        from_env()
-    }
+    crate::config::val(crate::config::idx_rt(o.key)) as usize
 }
 
 /// The MERCS page (Insert #14228 todo 3, mock #82 c14222): the selected merc's slot as the game drew it (copied from
@@ -658,7 +646,7 @@ const MIDDLE_CENTRE_WORDS: &str = "CENTER ON THE MERC";
 
 fn draw_mods(p: &mut Painter, sel: Option<usize>, hover: Option<usize>, sheet: usize) {
     for pl in mods_places().iter().filter(|pl| pl.sheet == sheet) {
-        let (x0, y0, x1, y1) = line_rect(pl.col, pl.line);
+        let (x0, y0, x1, _) = line_rect(pl.col, pl.line);
         match pl.what {
             Line::Head(g) => {
                 hline(p, y0 + 4, x0, x0 + 3);
@@ -2141,9 +2129,9 @@ mod tests {
         // a variable value picks its index; unknown or none = the default
         let o = crate::config::OPTS.iter().find(|o| o.values.len() >= 2 && !o.env.is_empty()).unwrap();
         let other = (o.default + 1) % o.values.len();
-        assert_eq!(value_index(o, Some(o.values[other].1)), other);
-        assert_eq!(value_index(o, Some("no such value")), o.default);
-        assert_eq!(value_index(o, None), o.default);
+        assert_eq!(crate::config::index_of(o, Some(o.values[other].1)) as usize, other);
+        assert_eq!(crate::config::index_of(o, Some("no such value")) as usize, o.default);
+        assert_eq!(crate::config::index_of(o, None) as usize, o.default);
         // the well wraps a line only past WELL_CHARS: exactly WELL_CHARS characters stay on one line
         let a = "a".repeat(WELL_CHARS - 2);
         assert_eq!(well_lines(&format!("{a} b")), vec![format!("{a} b")]);

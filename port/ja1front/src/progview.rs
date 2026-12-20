@@ -45,9 +45,7 @@ const FIELDS: [usize; 9] = [0x184, 0x18B, 0x18C, 0x18D, 0x18E, 0x18F, 0x190, 0x1
 
 /// The `stat_progress` switch (live: the MODS page flips it).
 pub fn on() -> bool {
-    crate::config::live::get("stat_progress", || {
-        crate::config::read::stat_progress(std::env::var("JA1_STAT_PROGRESS").ok().as_deref())
-    })
+    crate::config::on(crate::config::STAT_PROGRESS)
 }
 
 /// True when screen pixel (x, y) is in the click area.

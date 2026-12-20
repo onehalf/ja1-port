@@ -414,7 +414,7 @@ pub fn next_to_owned(sector_state: &[u8], s: i32) -> bool {
 
 /// Rule 8: the live switch `sector_intel` (JA1_SECTOR_INTEL, default off; the MODS page flips it).
 pub fn intel_on() -> bool {
-    crate::config::live::get("sector_intel", || crate::config::read::sector_intel(std::env::var("JA1_SECTOR_INTEL").ok().as_deref()))
+    crate::config::on(crate::config::SECTOR_INTEL)
 }
 
 /// Rule 8 band words of an enemy count (sector_state byte 1): NONE 0, FEW 1..2, SOME 3..5, MANY 6.. (8 at most).

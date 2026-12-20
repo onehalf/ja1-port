@@ -384,7 +384,7 @@ The pellets of one shot leave together in a cone of 8 degrees. Each pellet has i
 
 This part needs Deadly Games: the setup takes the picture and the sound from your own copy.
 
-The Uzi is a 9mm gun with a clip of 15, damage 22 and range 12. It takes a silencer and a scope like the Beretta. Two Berettas on the maps (sectors 17 and 28) are Uzis, and the supply crate of day 17 holds one in place of its .357 Magnum. From day 10, 1 in 4 enemies with a Beretta has an Uzi. A map or crate that the game already set up keeps its old guns.
+The Uzi is a 9mm gun with a clip of 15, damage 22 and range 12. It takes a silencer and a scope like the Beretta. One Beretta on the maps (sector 17) is an Uzi in a mid or high sector; sector 28 is low and keeps its Beretta. The supply crate of day 17 holds one in place of its .357 Magnum in a mid or high sector. An enemy of level 3 and up with a Beretta has an Uzi 1 time in 4. A low sector keeps the retail guns, and so does a map or crate that the game already set up.
 
 - **Key B** sets the Uzi in the hand of the selected merc to bursts, and back to single shots. A click on the lower right corner of the gun box does the same. Both also work while you aim: the target stays, and the AP number and the hit chances change. With too few AP for a burst the gun stays on single shots.
 - Three cartridges on the gun box mean burst. They are dark when fewer than 3 rounds are left, and then the gun fires one.
@@ -393,7 +393,7 @@ The Uzi is a 9mm gun with a clip of 15, damage 22 and range 12. It takes a silen
 - Each bullet rolls its own hit, also at the next tile. A single shot at the next tile always hits, as in 1.13b.
 - Each bullet can jam the gun. A jam ends the burst.
 - Each bullet of a burst has a light trail and a flash at the muzzle. A single shot looks as in 1.13b.
-- From day 10, an enemy with an Uzi fires a burst at range 5 or less. This happens once per turn, and never in an interrupt.
+- An enemy with an Uzi fires a burst at range 5 or less. This happens once per turn, and never in an interrupt.
 
 ## New guns (part of Guns & ammo)
 
@@ -411,10 +411,11 @@ Nine more guns use the ammo of the old guns:
 | FN FAL | M14 | 20 | 40 | 25 | faster than an M14 |
 | Steyr AUG | M16 | 20 | 30 | 18 | bursts |
 
-- On the maps and in the crates, 2 of 5 guns are a new gun with the same ammo. Each campaign picks other ones. The number of guns stays.
-- The maps have no .38 gun. So the Sharps and the Winchester 66 come only from A.I.M. mercs and from enemies.
+- In a mid or high sector, 2 of 5 guns on the map and in the crates are a new gun with the same ammo. Each campaign picks other ones. The number of guns stays. A low sector keeps the retail guns: no new gun lies on its ground or in its crates. The home sector and most of the east are low.
+- The retail maps hold no .38 gun. The Sharps and the Winchester 66 come from A.I.M. mercs, from enemies and from a cache.
+- Some empty crates and cabinets in mid and high sectors hold a cache. On the first visit to such a sector, 1 in 2 gets one extra gun in an empty closed container: Sharps, Winchester 66, Thompson, MP5 or Uzi in a mid sector; Thompson, MP5, Uzi, FN FAL, Remington 700 or Steyr AUG in a high one. It has 70 to 90 condition. The gun is not in view on the ground: put the hand on the container to search it. When the sector has a second empty container, it holds one box of ammo for the gun, also found by search. A low sector, a supply drop sector and a plant sector get no cache. A reload changes nothing.
 - 13 A.I.M. mercs bring a new gun in place of the old one, with the same ammo. For example, Kelly has the Remington 700 and Ivan has the Winchester 66. Mike has the Uzi when the Deadly Games files are there. The gear page at A.I.M. shows the gun. A merc who is on the team already keeps his gun.
-- 1 in 4 enemies has a new gun. The SMGs, the Remington 700, the FN FAL and the Sawed-off come from day 10. No enemy has a Steyr AUG.
+- 1 in 4 enemies of level 3 and up has a new gun. The SMGs, the Remington 700, the FN FAL and the Sawed-off are included. Enemies of level 1 and 2 keep the retail gun. No enemy has a Steyr AUG.
 - **Key B** sets a gun with bursts to bursts of 3, as for the Uzi. A burst costs 3 AP more than a shot, and 2 AP more with the Thompson.
 - The Sharps, the Winchester 66 and the two SMGs are held and fired as long guns. They keep the sound of the old gun.
 - Each new gun has its own picture, also on the ground. The Python needs the files of Jagged Alliance: Deadly Games for its picture; without them it shows the Mod. Ruger. The new guns take no steel barrel.

@@ -908,7 +908,7 @@ pub fn act_tab_rect(l: &Layout, open: bool) -> (i32, i32, i32, i32) {
 
 /// Whether the action bar shows (ui_revamp on and the ACT tab open: the live switch `act_bar`).
 pub fn act_bar_shown() -> bool {
-    on() && crate::config::live::get("act_bar", || crate::config::read::act_bar(std::env::var("JA1_ACT_BAR").ok().as_deref()))
+    on() && crate::config::on(crate::config::ACT_BAR)
 }
 
 /// The ACT tab press: open / close the action bar; the stderr line for the log.
@@ -1026,7 +1026,7 @@ pub fn log_rect(l: &Layout) -> (i32, i32, i32, i32) {
 
 /// Whether the minimap shows (ui_revamp on and the MAP tab open: the live switch `mini_map`).
 pub fn mini_map_shown() -> bool {
-    on() && crate::config::live::get("mini_map", || crate::config::read::mini_map(std::env::var("JA1_MINI_MAP").ok().as_deref()))
+    on() && crate::config::on(crate::config::MINI_MAP)
 }
 
 /// The MAP tab press: open / close the minimap; the stderr line for the log.
@@ -1494,7 +1494,7 @@ pub fn map_hit(l: &Layout, sv: (i32, i32, i32, i32), x: i32, y: i32) -> Hit {
 /// sets it).
 pub fn on() -> bool {
     // Insert #15947 part 3: the cached value index (one atomic load; was an environment read per call)
-    crate::config::val(crate::config::UI_REVAMP) == 1
+    crate::config::on(crate::config::UI_REVAMP)
 }
 
 /// Rule 1: the picked scale (setup row "Scale", JA1_UI_SCALE; None = auto).
@@ -1541,7 +1541,7 @@ pub fn outside_screen_window(r: (i32, i32, u32, u32), x: i32, y: i32) -> bool {
 /// Rule 7: the mouse-edge scroll is off (setup row "Edge scroll" OFF with the mod on; the 1.13b path always scrolls).
 pub fn edge_scroll_off() -> bool {
     // Insert #15806 part 1: a live switch (the MODS page flips it; read on each pass).
-    mod_and(on(), !crate::config::live::get("edge_scroll", || crate::config::read::edge_scroll(std::env::var("JA1_EDGE_SCROLL").ok().as_deref())))
+    mod_and(on(), !crate::config::on(crate::config::EDGE_SCROLL))
 }
 
 /// A ui_revamp sub-switch: true only with the mod on (unit tests: the mod switch is process-wide).
@@ -1552,7 +1552,7 @@ fn mod_and(on: bool, v: bool) -> bool {
 /// Rule 7: setup row "Pan" (`view_scroll`) = Smooth with the mod on.
 pub fn smooth_scroll() -> bool {
     // Insert #15806 part 1: a live switch, read on each pass.
-    mod_and(on(), crate::config::live::get("view_scroll", || crate::config::read::view_scroll(std::env::var("JA1_VIEW_SCROLL").ok().as_deref())))
+    mod_and(on(), crate::config::on(crate::config::VIEW_SCROLL))
 }
 
 /// Rule 7 smooth scroll: a pan lasts as long as the 1.13b scroll delay (70 ms), so a held arrow glides on.
@@ -2136,7 +2136,7 @@ pub enum Middle {
 /// Rule 7: the "Middle button" row in use.
 pub fn middle_mode() -> Middle {
     // Insert #15806 part 1: a live switch, read at each press.
-    let auto = crate::config::live::get("middle_button", || crate::config::read::middle_button(std::env::var("JA1_MIDDLE_BUTTON").ok().as_deref()));
+    let auto = crate::config::on(crate::config::MIDDLE_BUTTON);
     if auto { Middle::Autoscroll } else { Middle::Drag }
 }
 
@@ -2297,14 +2297,14 @@ mod tests {
     /// both axes; in: 8).
     #[test]
     fn zoom_limits_by_window() {
-        let lo = |win| ZOOMS.find(|&z| zoom_fits(win, z)).unwrap();
+        let lo = |win| ZOOMS.clone().find(|&z| zoom_fits(win, z)).unwrap();
         assert_eq!(lo((1280, 720)), 1, "z 1: 80 x 52 tiles, rows under the cap");
         assert_eq!(lo((1920, 1080)), 1, "z 1: 120 x 78 tiles; z 2 = 60 x 39 is under the cap");
         assert_eq!(lo((2560, 1440)), 1, "z 2 = 80 x 52: rows under the cap");
         assert_eq!(lo((3840, 2160)), 2, "z 2 = 120 x 78 is over the cap on both axes; z 3 = 80 x 52");
         for win in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
             let z0 = lo(win);
-            assert!(ZOOMS.filter(|&z| z >= z0).all(|z| zoom_fits(win, z)), "{win:?}: no hole");
+            assert!(ZOOMS.clone().filter(|&z| z >= z0).all(|z| zoom_fits(win, z)), "{win:?}: no hole");
             assert_eq!(zoom_step(win, z0, false), z0, "{win:?}: PgUp at the limit = no step");
             assert_eq!(zoom_step(win, 8, true), 8, "{win:?}: PgDn at 8 = no step");
             assert_eq!(zoom_step(win, z0, true), z0 + 1);

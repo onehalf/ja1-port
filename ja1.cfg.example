@@ -29,6 +29,9 @@ music = on
 # Mute away: No sound while another window has the focus. (off | on)
 mute_when_away = on
 
+# Sound: CLEAN: smooth effects, no false high tones. DOS: as in the DOS game. (classic | clean)
+sound_quality = clean
+
 # Subtitles: Always show the text of speech. (off | on)
 subtitles = off
 

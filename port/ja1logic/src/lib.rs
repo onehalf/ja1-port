@@ -2,6 +2,7 @@
 //! Slice 2b: `ai::search` (the search procedures, library ops of port_api.md).
 pub mod ai;
 pub mod fanfix;
+pub mod ffi;
 pub mod ammo;
 pub mod guns;
 pub mod micky;
@@ -380,6 +381,41 @@ pub extern "C" fn ja1_step_ap(move_code: u16, sneak: u8, byte177: u8, alt: u8) -
     step_ap(move_code, sneak, byte177, alt)
 }
 
+/// Insert #16608 part 3: the value tier of the template levels in `levels` (the Python tools' mapgen.tier for a
+/// sector): 0 = low, 1 = mid, 2 = high. No levels or a null pointer = low.
+#[no_mangle]
+pub extern "C" fn ja1_guns_tier(levels: *const u8, len: u32) -> i32 {
+    if levels.is_null() || len == 0 { return 0; }
+    let lv = unsafe { slice::from_raw_parts(levels, len as usize) };
+    match guns::tier(lv.iter().copied()) {
+        guns::Tier::Low => 0,
+        guns::Tier::Mid => 1,
+        guns::Tier::High => 2,
+    }
+}
+
+/// Insert #16616 part 3: the cache candidates and the cache place of one sector load (`sector::cache_probe`) for the
+/// Python mirror in validate/mapgen_port.py. out = 72 u16: [0] candidate count, [1..65] candidate tiles (rising, up
+/// to 64), [65] gun tile or 0xFFFF, [66] gun byte 0 (base), [67] byte 1 (clip), [68] byte 2 (condition), [69] byte 8
+/// (mark), [70] box tile or 0xFFFF, [71] box byte 0 (type). Returns the candidate count, or -1 on a bad pointer.
+#[no_mangle]
+pub extern "C" fn ja1_cache_probe(w: *mut ai::Ja1World, h: *const ai::Ja1Host, levels: *const u8, nlevels: u32,
+    seed: u32, mask: u64, out: *mut u16, out_len: i32) -> i32 {
+    catch_unwind(|| sector::cache_probe(w, h, levels, nlevels, seed, mask, out, out_len)).unwrap_or(-1)
+}
+
+/// The 12-byte XRA ground entry of tripwire slice `slice` (0 west, 1 middle, 2 east; `ai::wires::entry`).
+/// Writes 12 bytes to `out` and returns 1 when `slice < 3` and `out` is non-null, else 0.
+#[no_mangle]
+pub extern "C" fn ja1_wire_entry(slice: u8, out: *mut u8) -> i32 {
+    if slice >= 3 || out.is_null() {
+        return 0;
+    }
+    let e = ai::wires::entry(slice);
+    unsafe { slice::from_raw_parts_mut(out, 12).copy_from_slice(&e); }
+    1
+}
+
 #[no_mangle]
 pub extern "C" fn ja1_find_path(start: i32, dest: i32, move_codes: *const u16, ground: *const u8, occupant: *const u8,
     byte177: u8, byte_b9: u8, slot: u8, combat: u8, dirs_out: *mut u8, count_out: *mut u16) -> i32 {
@@ -459,5 +495,17 @@ mod tests {
         for y in 0..56 { codes[y * 56 + 1] = 25500; }
         let p = PathIn { codes: &codes, ground: &ground, occ: &occ, b177: 0, bb9: 0, slot: 0, combat: 0 };
         assert!(find_path(0, 3, &p).is_none());
+    }
+    #[test]
+    fn wire_entry_ffi() {
+        for k in 0..3u8 {
+            let mut buf = [0xAAu8; 12];
+            assert_eq!(ja1_wire_entry(k, buf.as_mut_ptr()), 1);
+            assert_eq!(buf, ai::wires::entry(k));
+        }
+        let mut buf = [0xAAu8; 12];
+        assert_eq!(ja1_wire_entry(3, buf.as_mut_ptr()), 0);
+        assert_eq!(buf, [0xAAu8; 12]);
+        assert_eq!(ja1_wire_entry(0, std::ptr::null_mut()), 0);
     }
 }

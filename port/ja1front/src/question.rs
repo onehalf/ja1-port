@@ -213,7 +213,7 @@ pub fn face_screens_chance(iso: &str, exe: &str, s: &[u8], profile: u8, nick: &[
 
 /// The `action_chance` setting (JA1_ACTION_CHANCE = 1; no MODS row, #87).
 pub fn action_chance_on() -> bool {
-    crate::config::read::action_chance(std::env::var("JA1_ACTION_CHANCE").ok().as_deref())
+    crate::config::on(crate::config::ACTION_CHANCE)
 }
 
 /// The label text of a raw chance: "CHANCE n%", n clamped to 0..100 (a raw 100 or more always passes, 0 or less

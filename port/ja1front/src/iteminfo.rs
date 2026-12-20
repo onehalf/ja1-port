@@ -12,7 +12,7 @@ pub const OPT_SUB: bool = false;
 
 /// Subtitles for the captions of speech (the listening device): OPT_SUB, or on when JA1_SUBTITLES=1.
 pub fn subtitles() -> bool {
-    OPT_SUB || crate::config::read::subtitles(std::env::var("JA1_SUBTITLES").ok().as_deref())
+    OPT_SUB || crate::config::on(crate::config::SUBTITLES)
 }
 
 /// The inputs of one box (host op 231 item_info without the mouse flag).
@@ -148,7 +148,7 @@ pub struct Merc {
 /// #85 item_stats (JA1_ITEM_STATS, setup page 2 slot 15).
 pub fn item_stats_on() -> bool {
     // Insert #14300: a live row on the H card MODS page.
-    crate::config::live::get("item_stats", || crate::config::read::item_stats(std::env::var("JA1_ITEM_STATS").ok().as_deref()))
+    crate::config::on(crate::config::ITEM_STATS)
 }
 
 /// Insert #14588 item 7 (mock 10 c14586, build5.py steel_preview): the band of gun `t2` = gun `t` after a STEEL merge
@@ -761,7 +761,7 @@ fn t3_free_row(rows: &[Row], k: usize) -> (i32, i32, i32) {
 /// #85 short_text (JA1_SHORT_TEXT, setup page 2 slot 7): the switch the window's callers put in `Info::short`.
 pub fn short_text_on() -> bool {
     // Insert #14300: a live row on the H card MODS page.
-    crate::config::live::get("short_text", || crate::config::read::short_text(std::env::var("JA1_SHORT_TEXT").ok().as_deref()))
+    crate::config::on(crate::config::SHORT_TEXT)
 }
 
 /// #85 docs/help/item_lines.tsv (Insert #14300): item, name, short line (every word from the item's INVQUOTE.EDT text;
@@ -1334,7 +1334,7 @@ pub fn inv_grade_name(base: &str, code: u8, v: i8) -> String {
 
 /// Insert #14610 switch `item_voice` (JA1_ITEM_VOICE, setup SCREENS tab + H card MODS row; default on = 1.13b).
 pub fn item_voice_on() -> bool {
-    crate::config::live::get("item_voice", || crate::config::read::item_voice(std::env::var("JA1_ITEM_VOICE").ok().as_deref()))
+    crate::config::on(crate::config::ITEM_VOICE)
 }
 
 /// The voice of an item box with switch `item_voice` = `on`: the 1.13b parts (`voice`), or None when off (no part

@@ -221,7 +221,8 @@ impl X {
         }
         // 4.
         let i = self.tb(t, 6) as usize;
-        if i < GROUND {
+        // Insert #16591 part 3: the money behind a crack stays (port only, by record).
+        if i < GROUND && !super::cracks::money_safe(self.w, t) {
             match self.gi(i, 0) {
                 0x5F => {
                     self.gi_put(i, 0, 0x7B);

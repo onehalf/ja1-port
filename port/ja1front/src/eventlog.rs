@@ -34,12 +34,12 @@ static LINES: Mutex<(VecDeque<String>, u64)> = Mutex::new((VecDeque::new(), 0));
 
 /// Whether the mod is on (live: the H card MODS page flips it).
 pub fn on() -> bool {
-    crate::config::live::get("event_log", || crate::config::read::event_log(std::env::var("JA1_EVENT_LOG").ok().as_deref()))
+    crate::config::on(crate::config::EVENT_LOG)
 }
 
 /// Whether the window shows (mod on and key J / the LOG WINDOW switch on).
 pub fn shown() -> bool {
-    on() && crate::config::live::get("log_window", || crate::config::read::log_window(std::env::var("JA1_LOG_WINDOW").ok().as_deref()))
+    on() && crate::config::on(crate::config::LOG_WINDOW)
 }
 
 /// Key J: show / hide the window; the stderr line for the log.

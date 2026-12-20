@@ -9,25 +9,15 @@ use std::sync::Arc;
 
 use crate::assign::Tooltip;
 use crate::data::Common;
-use crate::host::{Ja1Host, Ja1World, Rng};
+use crate::host::{Ja1Host, Ja1World, Ja1WorldExt, Rng};
 use crate::invdraw::{self, InvData};
 use crate::panel::{self, Painter, PanelData, PW};
 use crate::question;
 use crate::world::World;
-
-extern "C" {
-    fn ja1_aim_open(w: *mut Ja1World, h: *const Ja1Host) -> i32;
-    fn ja1_aim_browse(w: *mut Ja1World, h: *const Ja1Host, q: i32, d: i32) -> i32;
-    fn ja1_aim_refusal(w: *mut Ja1World, h: *const Ja1Host, p: i32) -> i32;
-    fn ja1_aim_refusal_rule(w: *mut Ja1World, h: *const Ja1Host, p: i32) -> i32;
-    fn ja1_aim_hire(w: *mut Ja1World, h: *const Ja1Host, p: i32) -> i32;
-    fn ja1_aim_cancel_pending(w: *mut Ja1World, h: *const Ja1Host);
-    fn ja1_aim_pay(w: *mut Ja1World, h: *const Ja1Host) -> i32;
-    fn ja1_fire_merc_core(w: *mut Ja1World, h: *const Ja1Host, slot: i32, x: i32, y: i32);
-    fn ja1_team_compact(w: *mut Ja1World, h: *const Ja1Host, redraw: i32);
-    fn ja1_calc_ledger_all(w: *mut Ja1World, h: *const Ja1Host);
-    fn ja1_performance_rating(w: *mut Ja1World, h: *const Ja1Host) -> i32;
-}
+use ja1logic::ffi::{
+    ja1_aim_browse, ja1_aim_cancel_pending, ja1_aim_hire, ja1_aim_open, ja1_aim_pay, ja1_aim_refusal,
+    ja1_aim_refusal_rule, ja1_calc_ledger_all, ja1_fire_merc_core, ja1_performance_rating, ja1_team_compact,
+};
 
 pub const SOLDIER: usize = 0x200;
 pub(crate) const PROFILE: usize = 0x5A;
@@ -574,7 +564,7 @@ impl Aim {
         crate::music::set_exe(exe);
         crate::music::screen("MENUS", 3);
         let mut a = Self::loaded(iso, exe, w, seed)?;
-        a.face_timer = a.call(w, |cw, h| unsafe { ja1_aim_open(cw, h) });
+        a.face_timer = a.call(w, |cw, h| ja1_aim_open(cw, h));
         let mut lines = vec!["aim open".to_string()];
         lines.extend(a.show(w));
         if balance(w) < heli_charge(w.difficulty) {
@@ -601,7 +591,7 @@ impl Aim {
     fn grid_enter(&mut self, w: &mut World, at_p: bool) -> String {
         let mut kinds = [crate::aimgrid::Hire::No; crate::aimgrid::KINDS];
         for q in crate::aimgrid::merc_ids(w.profiles.len() / 0x5A, ja1logic::dg_mercs_on()).collect::<Vec<_>>() {
-            let r = 0xFF & self.call(w, |cw, h| unsafe { ja1_aim_refusal_rule(cw, h, q as i32) });
+            let r = 0xFF & self.call(w, |cw, h| ja1_aim_refusal_rule(cw, h, q as i32));
             kinds[q] = crate::aimgrid::hire_kind(&w.profiles, &w.soldiers, q, |_| r);
         }
         let p = self.p(w);
@@ -692,7 +682,7 @@ impl Aim {
         let mut host = AimHost { rng: Rng { seed: self.rng.seed, draws: self.rng.draws }, stash: std::mem::take(&mut w.stash_records),
                                  said: Vec::new() };
         let mut cw = Ja1World::view(w);
-        let h = Ja1Host { ctx: &mut host as *mut AimHost as *mut c_void, random: cb_random, call: cb_call, host_ops: 0 };
+        let h = Ja1Host { ctx: &mut host as *mut AimHost as *mut c_void, random: Some(cb_random), call: Some(cb_call), host_ops: 0 };
         let r = f(&mut cw, &h);
         cw.store(w);
         w.stash_records = host.stash;
@@ -721,7 +711,7 @@ impl Aim {
 
     /// Browsing from q by d; the page of the new P (mode by the profile's state).
     fn browse(&mut self, w: &mut World, q: i32, d: i32) -> Vec<String> {
-        let p = self.call(w, |cw, h| unsafe { ja1_aim_browse(cw, h, q, d) });
+        let p = self.call(w, |cw, h| ja1_aim_browse(cw, h, q, d));
         if p < 0 {
             return vec!["aim browse none".into()];
         }
@@ -821,7 +811,7 @@ impl Aim {
     fn old_debt_paid(&mut self, w: &mut World, pi: usize, out: &mut Poll) {
         w.profiles[pi * PROFILE + 0x3E] = 0;
         w.profiles[pi * PROFILE + 0x3F] = 0;
-        let r = self.call(w, |cw, h| unsafe { ja1_aim_refusal(cw, h, pi as i32) });
+        let r = self.call(w, |cw, h| ja1_aim_refusal(cw, h, pi as i32));
         if r == 0 {
             self.hire(w, 10, out);
         } else {
@@ -1462,7 +1452,7 @@ impl Aim {
             let s = &w.soldiers[k * SOLDIER..(k + 1) * SOLDIER];
             if s[0x19D] != 0 {
                 let (fx, fy) = face_xy(k);
-                self.call(w, |cw, h| unsafe {
+                self.call(w, |cw, h| {
                     ja1_fire_merc_core(cw, h, k as i32, fx, fy);
                     ja1_team_compact(cw, h, 0);
                 });
@@ -1551,8 +1541,8 @@ impl Aim {
 
     fn info_page(&mut self, w: &mut World) -> Option<(Vec<u8>, [u8; 768])> {
         // Steps 2 and 3 read nothing that the recalculation changes.
-        self.call(w, |cw, h| unsafe { ja1_calc_ledger_all(cw, h) });
-        let rating = self.call(w, |cw, h| unsafe { ja1_performance_rating(cw, h) });
+        self.call(w, |cw, h| ja1_calc_ledger_all(cw, h));
+        let rating = self.call(w, |cw, h| ja1_performance_rating(cw, h));
         stats_page(&self.main.main, &self.pd, &self.c, &w.soldiers, &w.accounts, rating)
     }
 
@@ -1564,7 +1554,7 @@ impl Aim {
             return;
         }
         let pi = self.p(w);
-        let r = self.call(w, |cw, h| unsafe { ja1_aim_refusal(cw, h, pi as i32) });
+        let r = self.call(w, |cw, h| ja1_aim_refusal(cw, h, pi as i32));
         out.lines.push(format!("aim interview {} reason {}", pi, r));
         let pr = pi * PROFILE;
         if r == 0 {
@@ -1655,7 +1645,7 @@ impl Aim {
 
     fn hire_only(&mut self, w: &mut World, out: &mut Poll) {
         let pi = self.p(w) as i32;
-        let k = self.call(w, |cw, h| unsafe { ja1_aim_hire(cw, h, pi) });
+        let k = self.call(w, |cw, h| ja1_aim_hire(cw, h, pi));
         out.lines.push(format!("aim hire {} slot {}", pi, k));
         if k >= 0 {
             self.mode = 1;
@@ -1766,7 +1756,7 @@ impl Aim {
             }
             (Ask::Terminate { cancel }, true) => {
                 if cancel {
-                    self.call(w, |cw, h| unsafe { ja1_aim_cancel_pending(cw, h) });
+                    self.call(w, |cw, h| ja1_aim_cancel_pending(cw, h));
                     out.lines.push("aim cancel pending".into());
                     self.redraw(w);
                 }
@@ -1774,7 +1764,7 @@ impl Aim {
             }
             (Ask::Heli, true) => {
                 let old = balance(w);
-                let n = self.call(w, |cw, h| unsafe { ja1_aim_pay(cw, h) });
+                let n = self.call(w, |cw, h| ja1_aim_pay(cw, h));
                 out.lines.push(format!("aim pay {} funds {}", n, balance(w)));
                 if old > balance(w) {
                     self.over.push_front(Over::Count(FundsCount::new(old, old - balance(w), None)));
@@ -1800,7 +1790,7 @@ impl Aim {
                 self.tip.hide(&mut Painter { d: &self.pd, buf: &mut base, table0: &mut table0, table29: panel::table29(&self.c) });
                 self.base = base;
                 self.said.clear();
-                self.call(w, |cw, h| unsafe {
+                self.call(w, |cw, h| {
                     ja1_fire_merc_core(cw, h, k as i32, fx, fy);
                     ja1_team_compact(cw, h, 0);
                 });
@@ -2347,11 +2337,6 @@ fn balance(w: &World) -> i32 {
     w.accounts.get(0x24..0x28).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0)
 }
 
-/// The team record (0..7, `inCurSector` ≠ 0) of profile p.
-fn team_slot(w: &World, p: u8) -> Option<usize> {
-    team_slot_in(&w.soldiers, p)
-}
-
 fn team_slot_in(soldiers: &[u8], p: u8) -> Option<usize> {
     (0..8).find(|&k| soldiers[k * SOLDIER + 0x182] != 0 && soldiers[k * SOLDIER + 0x179] == p)
 }
@@ -2807,7 +2792,7 @@ mod count_tests {
         let (mut a, _) = Aim::new(iso, exe, &mut w, 1).unwrap();
         use crate::iteminfo::Shown;
         let item = |shown, voice| Over::Item { img: None, shown, step: 1, voice, info: false, kept: (5, 6), at: (100, 100), boxed: None };
-        let mut press = |a: &mut Aim, x, y, shown, voice, held| {
+        let press = |a: &mut Aim, x, y, shown, voice, held| {
             a.over.clear();
             a.over.push_back(item(shown, voice));
             a.warp = None;

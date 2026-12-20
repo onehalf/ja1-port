@@ -14,6 +14,7 @@ const MAP_OFF: i32 = 60;
 
 /// The screen's own state (strategic.md "The guard screen", `Ja1GuardScreen`).
 #[repr(C)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Ja1GuardScreen {
     pub moves: [u8; 480],
     pub moves_n: [i8; 60],

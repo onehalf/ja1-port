@@ -243,6 +243,16 @@ impl<'a> Scene<'a> {
         let s = *self.exe.item_sprite.get(gi[12 * g] as usize)? as usize;
         self.ts.items.get(s).map(|v| v.as_slice())
     }
+    /// Insert #16591 part 3 (port only, by record): the money behind a crack is drawn LIFT pixels higher, so the wall
+    /// edge does not hide half of it. Every other item: 0.
+    fn money_lift(&self, c: i32, r: i32) -> i32 {
+        const LIFT: i32 = 4;
+        let (Some(m), Some(gi)) = (self.tilemap, self.ground) else { return 0 };
+        let k = ((self.r0 + r) * 56 + self.c0 + c) as usize;
+        let g = m[k * 8 + 6] as usize;
+        let money = g < 200 && gi.get(12 * g) == Some(&ja1logic::ai::cracks::MONEY);
+        if money && self.exe.pics.behind_crack(self.sector, k) { LIFT } else { 0 }
+    }
     /// Occupant byte t5 of a map tile by linear index (0 without a tile map; no soldiers there).
     fn occupant_at(&self, k: i32) -> u8 {
         match self.tilemap {
@@ -363,7 +373,9 @@ impl<'a> Scene<'a> {
     fn props(&self) -> Shown<'a> {
         let still = Default::default();
         let mut s = self.exe.pics.show(self.sector, |k| {
-            self.t1_at(k as i32).filter(|&t1| self.common.t1class[t1 as usize] == crate::newpics::CLASS).unwrap_or(0)
+            self.t1_at(k as i32)
+                .filter(|&t1| self.common.t1class[t1 as usize] == crate::newpics::CLASS || t1 == crate::newpics::CRACK_BASE)
+                .unwrap_or(0)
         }, self.fx.as_ref().map_or(&still, |fx| fx.props));
         s.slices.retain(|p| !self.roofs || self.exe.gv_t3[self.tile(p.key.1 - self.c0, p.key.0 - self.r0)[3] as usize] != 0);
         s
@@ -468,7 +480,7 @@ impl<'a> Scene<'a> {
                 }
                 if t1 < 0x75 {
                     if let Some(px) = self.ground_item(c, r) {
-                        buf.sprite(px, x, y);
+                        buf.sprite(px, x, y - self.money_lift(c, r));
                     }
                 }
                 // The path marks of tile byte 7 (select.md).
@@ -865,7 +877,7 @@ mod tests {
     fn tall_objects_only_on_window_tiles() {
         test_scene(|c, e, t| {
             let mut m = vec![0u8; 3136 * 8];
-            let mut draw = |m: &[u8]| {
+            let draw = |m: &[u8]| {
                 Scene { common: c, exe: e, ts: t, sector: 38, c0: 5, r0: 5, cols: 14, rows: 12, tilemap: Some(m),
                         soldiers: None, cursor: None, lines: Vec::new(), portraits: None, fx: None, shadows: false,
                         roofs: false, dark: None, ground: None }.back_buffer()
@@ -980,6 +992,89 @@ mod tests {
                 e.pics = pics;
                 assert!(draw(&e, o) == plain[i].0 && mini(&e, o) == plain[i].1, "no picture for {o}");
             }
+        });
+    }
+
+    /// Insert #16591 part 1: a crack record draws its picture in place of the inner wall 0x57 (class 8, drawn in pass
+    /// 3); a loop record on 0x57, a crack on another tile object and another sector leave the view as in 1.13b.
+    #[test]
+    fn a_crack_record_replaces_the_inner_wall() {
+        test_scene(|c, _, t| {
+            use crate::newpics::tests::{block, Raw};
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let mut e = ExeTables::load(root.join("build/game113b/JA.EXE").to_str().unwrap()).unwrap();
+            let (cc, rr) = (4i32, 6i32);
+            let k = ((5 + rr) * 56 + 5 + cc) as usize;
+            assert_eq!((c.t1class[0x57], c.t1class[0x56]), (8, 8));
+            let draw = |e: &ExeTables, t1: u8| {
+                let mut m = vec![0u8; 3136 * 8];
+                m[k * 8 + 1] = t1;
+                Scene { common: c, exe: e, ts: t, sector: 38, c0: 5, r0: 5, cols: 14, rows: 12, tilemap: Some(&m),
+                        soldiers: None, cursor: None, lines: Vec::new(), portraits: None, fx: None, shadows: true,
+                        roofs: true, dark: None, ground: None }.window()
+            };
+            let plain = [draw(&e, 0x57), draw(&e, 0x56)];
+            let pics = |kind: u8, sector: u8| Raw {
+                sprites: vec![block(0, 0, 16, 14, 201), block(0, 0, 1, 1, 202)],
+                props: vec![([kind, 0, 0], vec![(1, vec![(0, 0, 0, 0, 0)])], vec![1])],
+                recs: vec![(sector, k as u16, 0x57, 0, 0, 0)],
+            }.load().unwrap();
+            e.pics = pics(5, 38);
+            let mut want = plain[0].clone();
+            for y in 0..14 {
+                for x in 0..16 {
+                    want[((14 * rr + y) * 224 + 16 * cc + x) as usize] = 201;
+                }
+            }
+            assert!(want != plain[0] && draw(&e, 0x57) == want, "the crack in place of the wall");
+            assert!(draw(&e, 0x56) == plain[1], "another wall keeps its picture");
+            for (what, pics) in [("a loop on 0x57", pics(0, 38)), ("another sector", pics(5, 37))] {
+                e.pics = pics;
+                assert!(draw(&e, 0x57) == plain[0], "{what}");
+            }
+        });
+    }
+
+    /// Insert #16591 part 3: the money (item 0x6F) on the tile behind a crack record is drawn 4 px higher; other items
+    /// there, the money elsewhere and a crack of another sector leave the view as in 1.13b.
+    #[test]
+    fn the_money_behind_a_crack_is_drawn_4_px_higher() {
+        test_scene(|c, _, t| {
+            use crate::newpics::tests::{block, Raw};
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let mut e = ExeTables::load(root.join("build/game113b/JA.EXE").to_str().unwrap()).unwrap();
+            let (cc, rr) = (4i32, 6i32);
+            let k = ((5 + rr) * 56 + 5 + cc) as usize;
+            let draw = |e: &ExeTables, item: Option<u8>| {
+                let mut m = vec![0u8; 3136 * 8];
+                m.chunks_mut(8).for_each(|b| b[6] = 0xFF);
+                let mut g = vec![0u8; 200 * 12];
+                if let Some(i) = item {
+                    m[(k - 56) * 8 + 6] = 0;
+                    (g[0], g[1], g[2], g[6]) = (i, 1, 50, 1);
+                }
+                Scene { common: c, exe: e, ts: t, sector: 38, c0: 5, r0: 5, cols: 14, rows: 12, tilemap: Some(&m),
+                        soldiers: None, cursor: None, lines: Vec::new(), portraits: None, fx: None, shadows: true,
+                        roofs: true, dark: None, ground: Some(&g) }.window()
+            };
+            let top = |a: &[u8], b: &[u8]| a.iter().zip(b).position(|(x, y)| x != y).map(|i| i / 224);
+            let pics = |sector: u8| Raw {
+                sprites: vec![block(0, 0, 16, 14, 201), block(0, 0, 1, 1, 202)],
+                props: vec![([5, 0, 0], vec![(1, vec![(0, 0, 0, 0, 0)])], vec![1])],
+                recs: vec![(sector, k as u16, 0x57, 0, 0, 0)],
+            }.load().unwrap();
+            let money = ja1logic::ai::cracks::MONEY;
+            let (empty, plain) = (draw(&e, None), draw(&e, Some(money)));
+            let y = top(&plain, &empty).expect("the money shows");
+            e.pics = pics(38);
+            assert_eq!(top(&draw(&e, Some(money)), &empty), Some(y - 4), "the money 4 px higher");
+            assert_eq!(draw(&e, Some(money)).iter().filter(|&&p| p != 0).count(), plain.iter().filter(|&&p| p != 0).count(), "the whole picture moves");
+            let other = draw(&e, Some(0x11));
+            e.pics = pics(37);
+            assert!(draw(&e, Some(money)) == plain, "a crack of another sector");
+            assert!(draw(&e, Some(0x11)) == other, "another item stays");
+            e.pics = Default::default();
+            assert!(draw(&e, Some(0x11)) == other, "another item behind the crack stays in place");
         });
     }
 

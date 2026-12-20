@@ -141,8 +141,7 @@ The crate has about 100 source files, most of them one screen, box or mod each. 
 - `src/enter.rs`: sector entry (map, `ja1_enter_sector`, first draw) and the world view with soldiers.
 - `src/island.rs`: the island map picture (cells and markers), sector under the mouse, sector frame.
 - `src/mapui.rs`: the map view of the play window (mouse, click, keys, status line).
-- `src/lib.rs`: cache and C entry points.
-- `src/main.rs`: the program `ja1-port` (command line, window, script modes, PNG writer).
+- `src/lib.rs` + `src/ffi/`: cache and C entry points; `src/play/`: host and tactical loop; `src/main.rs` + `src/app/`: SDL2 viewer and PNG writer.
 - `src/setup.rs`, `src/config.rs`: the setup screen and `ja1.cfg`. `src/aimgrid.rs`: the A.I.M. grid.
 
 Spec gaps are marked `// SPEC GAP:` in the code.

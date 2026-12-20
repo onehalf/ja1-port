@@ -177,11 +177,11 @@ fn window(iso: &str, exe: &str, s: &mut Setup, path: &std::path::Path) -> Act {
     use sdl2::mouse::MouseButton;
     let mut g = super::gfx("JA1 Setup", iso, exe);
     let tc = g.canvas.texture_creator();
-    let mut tex = tc.create_texture_streaming(sdl2::pixels::PixelFormatEnum::RGB24, 320, 200).expect("texture");
+    let mut tex = super::app::gfx::streaming_tex(&tc, 320, 200);
     let pal = ja1front::eod::scale_palette(&s.pal);
     let show = |g: &mut super::Gfx, tex: &mut sdl2::render::Texture, img: &[u8]| {
         super::blit(tex, img, &pal, 320, 200);
-        g.canvas.copy(tex, None, None).expect("copy");
+        g.canvas.draw(tex);
         g.canvas.present();
     };
     show(&mut g, &mut tex, &s.buf);

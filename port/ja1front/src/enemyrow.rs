@@ -32,7 +32,7 @@ pub const BUST: [&[u8]; 7] = [b"0001000", b"0011100", b"0011100", b"0001000", b"
 /// The `enemy_row` setting (JA1_ENEMY_ROW = 1, ja1.cfg enemy_row; default off).
 pub fn on() -> bool {
     // Insert #15947 part 3: the cached value index (one atomic load; was an environment read per call)
-    crate::config::val(crate::config::ENEMY_ROW) == 1
+    crate::config::on(crate::config::ENEMY_ROW)
 }
 
 /// One socket of the row.
@@ -390,7 +390,7 @@ pub fn draw_card(p: &mut Painter, e: &Entry, i: usize, pl: Place) {
 /// The `enemy_marks` setting (JA1_ENEMY_MARKS = 1, ja1.cfg enemy_marks; default off; acts only with `on`).
 pub fn marks_on() -> bool {
     // Insert #14531 item 7: a live option (H card MODS page)
-    crate::config::live::get("enemy_marks", || crate::config::read::enemy_marks(std::env::var("JA1_ENEMY_MARKS").ok().as_deref()))
+    crate::config::on(crate::config::ENEMY_MARKS)
 }
 
 /// Colour of the 1 px outline round a map mark (the mock's `ghost`: palette entry 1).

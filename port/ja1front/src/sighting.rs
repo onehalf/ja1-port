@@ -1,11 +1,7 @@
 //! soldier_update.md "Merc sighting": host op 184 merc_sees, the reaction at the loop head, and Merc message (also
 //! host op 54 merc_message).
 use crate::host::{Ja1Host, Ja1World};
-
-extern "C" {
-    fn ja1_time_compress(w: *mut Ja1World, h: *const Ja1Host, on: i32);
-    fn ja1_hide_path_marks(w: *mut Ja1World, h: *const Ja1Host, force: i32);
-}
+use ja1logic::ffi::{ja1_hide_path_marks, ja1_time_compress};
 
 /// Byte size of one `fx_anims` entry and the number of entries.
 const FX_ENTRY: usize = 0x12;

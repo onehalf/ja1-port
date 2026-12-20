@@ -5,7 +5,6 @@ use crate::soldier::REC;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const PW: i32 = 320;
@@ -792,11 +791,11 @@ pub fn draw_cont(p: &mut Painter, slot: u8, soldiers: &[u8]) {
 /// The `spotted_eye` setting (JA1_SPOTTED_EYE = 1), read once.
 /// #79 Insert #14397 todo 3.4 `hidden_spotter` (live switch, default on).
 pub fn hidden_spotter_on() -> bool {
-    crate::config::live::get("hidden_spotter", || crate::config::read::hidden_spotter(std::env::var("JA1_HIDDEN_SPOTTER").ok().as_deref()))
+    crate::config::on(crate::config::HIDDEN_SPOTTER)
 }
 
 pub fn spotted_eye_on() -> bool {
-    crate::config::live::get("spotted_eye", || crate::config::read::spotted_eye(std::env::var("JA1_SPOTTED_EYE").ok().as_deref()))
+    crate::config::on(crate::config::SPOTTED_EYE)
 }
 
 /// The freshness rank of a sight level (ai.md "Share sightings": 1 > 2 > -1 > 3 > -2 > 4 > -3 > 0).
@@ -964,11 +963,11 @@ fn put_socket(p: &mut Painter, x0: i32, y0: i32, g: &[[u8; 9]; 9]) {
 /// show / hide (ja1.cfg marks_place / marks_shown through their variables). Insert #14531 item 7: live options (the H
 /// card MODS page and keys B / Shift+B change them).
 pub fn marks_place() -> u8 {
-    crate::config::live::value("marks_place", || crate::config::read::marks_place(std::env::var("JA1_MARKS_PLACE").ok().as_deref()))
+    crate::config::val(crate::config::MARKS_PLACE)
 }
 
 pub fn marks_shown() -> bool {
-    crate::config::live::get("marks_shown", || crate::config::read::marks_shown(std::env::var("JA1_MARKS_SHOWN").ok().as_deref()))
+    crate::config::on(crate::config::MARKS_SHOWN)
 }
 
 /// Key B (`shift` false): the next place A -> B -> C -> A; Shift+B: show / hide (the place stays). The choice goes to

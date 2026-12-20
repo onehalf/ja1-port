@@ -16,12 +16,11 @@ pub fn slot_origin(k: usize) -> (i32, i32) {
 
 /// The #73 `stat_tips` setting (JA1_STAT_TIPS = 1), read once.
 pub fn stat_tips_on() -> bool {
-    crate::config::live::get("stat_tips", || crate::config::read::stat_tips(std::env::var("JA1_STAT_TIPS").ok().as_deref()))
+    crate::config::on(crate::config::STAT_TIPS)
 }
 
-extern "C" {
-    fn ja1_stat_penalty(w: *mut crate::host::Ja1World, h: *const crate::host::Ja1Host, slot: i32, out: *mut i32) -> i32;
-}
+use crate::host::Ja1WorldExt;
+use ja1logic::ffi::ja1_stat_penalty;
 
 unsafe extern "C" fn no_random(_: *mut std::ffi::c_void, _: i32) -> i32 {
     0
@@ -168,7 +167,7 @@ pub fn stat_penalty(w: &mut World, k: usize) -> Option<[i32; 7]> {
 /// # Safety
 /// `cw`: a valid world whose buffers have their port_api.md sizes.
 pub unsafe fn stat_penalty_of(cw: *mut crate::host::Ja1World, k: usize) -> Option<[i32; 7]> {
-    let h = crate::host::Ja1Host { ctx: std::ptr::null_mut(), random: no_random, call: no_call, host_ops: 0 };
+    let h = crate::host::Ja1Host { ctx: std::ptr::null_mut(), random: Some(no_random), call: Some(no_call), host_ops: 0 };
     let mut out = [0i32; 7];
     let r = ja1_stat_penalty(cw, &h, k as i32, out.as_mut_ptr());
     (r == 0).then_some(out)

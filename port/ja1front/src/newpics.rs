@@ -16,6 +16,12 @@ const MAGIC2: &[u8] = b"JAP2";
 pub const CLASS: u8 = 9;
 /// The base objects of a red drum: the drum of tileset 0 and of tileset 1.
 pub const DRUMS: [u8; 2] = [0xEF, 0xE7];
+/// The inner wall object that a crack picture replaces (Insert #16591; class 8, not CLASS).
+pub const CRACK_BASE: u8 = 0x57;
+/// The blue flag of a found mine: a wire picture shows only while its anchor holds it (Insert #16591).
+pub const FLAG: u8 = 0x86;
+/// The x and sort column of the 3 slices of a wire: west, the anchor, east.
+const WIRE_AT: [(i32, i32); 3] = [(-16, -1), (0, 0), (16, 1)];
 /// A pixel lies at most this far from the tile corner; in a slice from its sort tile's corner.
 pub const REACH: i32 = 64;
 /// Tiles per map row and column, pixels per tile.
@@ -54,6 +60,19 @@ pub enum Kind {
     Turn { step: (i32, i32), up: u8 },
     /// A red drum (Insert #16389): one still sprite on an object of DRUMS.
     RedDrum,
+    /// A gas drum (Insert #16591): as a red drum, drawn green.
+    GasDrum,
+    /// A cracked inner wall (Insert #16591): one still sprite on CRACK_BASE.
+    Crack,
+    /// A tripwire (Insert #16591): 3 slices at WIRE_AT, shown while the anchor holds FLAG (a merc found it).
+    Wire,
+}
+
+impl Kind {
+    /// One still frame in fixed slices (Insert #16389, #16591).
+    fn still(self) -> bool {
+        matches!(self, Kind::RedDrum | Kind::GasDrum | Kind::Crack | Kind::Wire)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -69,7 +88,7 @@ impl Prop {
     /// The tiles whose objects belong to the prop, from the anchor: the anchor first, then the lane tiles.
     pub fn footprint(&self) -> impl Iterator<Item = (i32, i32)> {
         let (step, lanes) = match self.kind {
-            Kind::Loop | Kind::Turn { .. } | Kind::RedDrum => ((0, 0), 0),
+            Kind::Loop | Kind::Turn { .. } | Kind::RedDrum | Kind::GasDrum | Kind::Crack | Kind::Wire => ((0, 0), 0),
             Kind::Gate { step, lanes } => (step, lanes as i32),
         };
         (0..=lanes).map(move |i| (step.0 * i, step.1 * i))
@@ -289,6 +308,9 @@ impl NewPics {
                 }
                 (2, dir, up) if up > 0 => Kind::Turn { step: *STEPS.get(dir as usize)?, up },
                 (3, 0, 0) => Kind::RedDrum,
+                (4, 0, 0) => Kind::GasDrum,
+                (5, 0, 0) => Kind::Crack,
+                (6, 0, 0) => Kind::Wire,
                 _ => return None,
             };
             let mut frames = Vec::new();
@@ -301,7 +323,7 @@ impl NewPics {
                 frames.push(Frame { ms, slices });
             }
             let minis = match kind {
-                Kind::Loop | Kind::RedDrum => 1,
+                Kind::Loop | Kind::RedDrum | Kind::GasDrum | Kind::Crack | Kind::Wire => 1,
                 Kind::Gate { lanes, .. } => lanes as usize + 2,
                 Kind::Turn { .. } => 2,
             };
@@ -321,7 +343,7 @@ impl NewPics {
         }
         for p in &self.props {
             let least = match p.kind {
-                Kind::Loop | Kind::RedDrum => 1,
+                Kind::Loop | Kind::RedDrum | Kind::GasDrum | Kind::Crack | Kind::Wire => 1,
                 Kind::Gate { .. } => 2,
                 Kind::Turn { up, .. } => up as usize + 1,
             };
@@ -329,7 +351,9 @@ impl NewPics {
                 return None;
             }
             let still = |s: &Slice| (s.x, s.y, s.dc, s.dr) == (0, 0, 0, 0);
-            if p.kind == Kind::RedDrum && !matches!(&p.frames[..], [Frame { ms: 1, slices }] if matches!(&slices[..], [s] if still(s))) {
+            let wire = |sl: &[Slice]| sl.len() == 3 && sl.iter().zip(WIRE_AT).all(|(s, (x, dc))| (s.x, s.y, s.dc, s.dr) == (x, 0, dc, 0));
+            let fixed = |sl: &[Slice]| if p.kind == Kind::Wire { wire(sl) } else { matches!(sl, [s] if still(s)) };
+            if p.kind.still() && !matches!(&p.frames[..], [Frame { ms: 1, slices }] if fixed(slices)) {
                 return None;
             }
             for s in p.frames.iter().flat_map(|f| &f.slices) {
@@ -348,7 +372,9 @@ impl NewPics {
             let state = match p.kind {
                 Kind::Loop => r.open == 0 && (r.phase as u32) < round,
                 Kind::Gate { .. } => r.open != 0 && r.open != r.base && r.phase == 0,
-                Kind::RedDrum => r.open == 0 && r.phase == 0 && DRUMS.contains(&r.base),
+                Kind::RedDrum | Kind::GasDrum => r.open == 0 && r.phase == 0 && DRUMS.contains(&r.base),
+                Kind::Crack => r.open == 0 && r.phase == 0 && r.base == CRACK_BASE,
+                Kind::Wire => r.open == 0 && r.phase == 0 && r.base == FLAG,
                 Kind::Turn { .. } => r.open != 0 && r.open != r.base && (r.phase as u32) < round,
             };
             if !state || !(1..=SECTORS as u8).contains(&r.sector) || r.anchor as usize >= TILES || r.base == 0 {
@@ -396,19 +422,41 @@ impl NewPics {
         }).collect()
     }
 
-    /// The red drums for the game rules (ja1logic barrels.rs).
+    /// The red and gas drums for the game rules (ja1logic barrels.rs).
     pub fn barrels(&self) -> Vec<ja1logic::ai::barrels::Drum> {
-        let red = self.recs.iter().filter(|r| self.props[r.prop as usize].kind == Kind::RedDrum);
-        red.map(|r| ja1logic::ai::barrels::Drum { sector: r.sector - 1, tile: r.anchor, base: r.base }).collect()
+        self.recs.iter().filter_map(|r| {
+            let gas = match self.props[r.prop as usize].kind {
+                Kind::RedDrum => false,
+                Kind::GasDrum => true,
+                _ => return None,
+            };
+            Some(ja1logic::ai::barrels::Drum { sector: r.sector - 1, tile: r.anchor, base: r.base, gas })
+        }).collect()
     }
 
-    /// The props of `sector` (1-based) as they show now. `low(k)` = the object of map tile `k` when its class is CLASS,
-    /// else 0. A prop shows only while its anchor holds the record's object, so a blast that changes the object removes
+    /// The cracked walls for the game rules (ja1logic cracks.rs, Insert #16591 part 3).
+    pub fn cracks(&self) -> Vec<ja1logic::ai::cracks::Crack> {
+        self.recs.iter().filter(|r| self.props[r.prop as usize].kind == Kind::Crack)
+            .map(|r| ja1logic::ai::cracks::Crack { sector: r.sector - 1, tile: r.anchor }).collect()
+    }
+
+    /// Map tile `k` of `sector` (1-based) is the tile behind a crack (one row north of it), where the money lies.
+    pub fn behind_crack(&self, sector: usize, k: usize) -> bool {
+        self.recs.iter().any(|r| r.sector as usize == sector && self.props[r.prop as usize].kind == Kind::Crack && r.anchor as usize == k + 56)
+    }
+
+    /// The props of `sector` (1-based) as they show now. `low(k)` = the object of map tile `k` when its class is CLASS
+    /// or it is CRACK_BASE, else 0; only a crack takes CRACK_BASE. A prop shows only while its anchor holds the record's object, so a blast that changes the object removes
     /// the prop too. `clock` gives the frame of a loop and of a gate's swing; a gate is closed or open by its post.
     pub fn show(&self, sector: usize, low: impl Fn(usize) -> u8, clock: &PropClock) -> Shown<'_> {
         let mut out = Shown::default();
         for r in self.recs.iter().filter(|r| r.sector as usize == sector) {
-            let (p, t1) = (&self.props[r.prop as usize], low(r.anchor as usize));
+            let p = &self.props[r.prop as usize];
+            let low = |k: usize| match low(k) {
+                CRACK_BASE if p.kind != Kind::Crack => 0,
+                t1 => t1,
+            };
+            let t1 = low(r.anchor as usize);
             let mini = |i: usize| &self.sprites[p.minis[i] as usize][..];
             let frame = if t1 == r.base {
                 for (i, (dc, dr)) in p.footprint().enumerate() {
@@ -733,7 +781,7 @@ pub(crate) mod tests {
         }
         assert!(n.gates().is_empty() && n.cows().is_empty());
         use ja1logic::ai::barrels::Drum;
-        assert_eq!(n.barrels(), [Drum { sector: 33, tile: 100, base: 0xEF }, Drum { sector: 33, tile: 200, base: 0xE7 }]);
+        assert_eq!(n.barrels(), [Drum { sector: 33, tile: 100, base: 0xEF, gas: false }, Drum { sector: 33, tile: 200, base: 0xE7, gas: false }]);
         assert!(raw().load().unwrap().barrels().is_empty(), "a loop and a gate are no drums");
     }
 
@@ -743,7 +791,7 @@ pub(crate) mod tests {
         let cases: [(&str, Change); 11] = [
             ("a direction", |r| r.props[0].0[1] = 1),
             ("a lane", |r| r.props[0].0[2] = 1),
-            ("kind 4", |r| r.props[0].0[0] = 4),
+            ("kind 7", |r| r.props[0].0[0] = 7),
             ("two frames", |r| { let f = r.props[0].1[0].clone(); r.props[0].1.push(f) }),
             ("two slices", |r| r.props[0].1[0].1.push((1, 0, 0, 0, 0))),
             ("no slice", |r| r.props[0].1[0].1.clear()),
@@ -762,6 +810,77 @@ pub(crate) mod tests {
             let mut r = red();
             r.recs[0].2 = t1;
             assert_eq!(r.load().is_some(), t1 == 0xEF || t1 == 0xE7, "base {t1:02X}");
+        }
+    }
+
+    /// Insert #16591 part 1: prop 0 = a gas drum, 1 = a crack, 2 = a wire (3 slices), 3 = a loop; one record each.
+    fn store() -> Raw {
+        Raw {
+            sprites: vec![dot(1, 11), dot(2, 22), dot(0, 33), dot(3, 44), dot(4, 55)],
+            props: vec![
+                ([4, 0, 0], vec![(1, vec![(1, 0, 0, 0, 0)])], vec![2]),
+                ([5, 0, 0], vec![(1, vec![(0, 0, 0, 0, 0)])], vec![2]),
+                ([6, 0, 0], vec![(1, vec![(0, -16, 0, -1, 0), (3, 0, 0, 0, 0), (4, 16, 0, 1, 0)])], vec![2]),
+                ([0, 0, 0], vec![(1, vec![(1, 0, 0, 0, 0)])], vec![2]),
+            ],
+            recs: vec![(34, 100, 0xEF, 0, 0, 0), (34, 300, 0x57, 0, 1, 0), (34, 500, 0x86, 0, 2, 0), (34, 700, 0x57, 0, 3, 0)],
+        }
+    }
+
+    #[test]
+    fn a_gas_drum_a_crack_and_a_wire_show_on_their_objects_only() {
+        let n = store().load().unwrap();
+        assert_eq!(n.props.iter().map(|p| p.kind).collect::<Vec<_>>(), [Kind::GasDrum, Kind::Crack, Kind::Wire, Kind::Loop]);
+        for t1 in 0..=255 {
+            let got = |k| at(&n, 34, k, t1).map(|(s, m)| (s.iter().map(|p| (p.px[0].val, p.key, p.x)).collect::<Vec<_>>(), m[0].val));
+            assert_eq!(got(100), (t1 == 0xEF).then(|| (vec![(22, (1, 44, 0), 16 * 44)], 33)), "gas drum, object {t1:02X}");
+            assert_eq!(got(300), (t1 == 0x57).then(|| (vec![(11, (5, 20, 0), 16 * 20)], 33)), "crack, object {t1:02X}");
+            let wire = vec![(11, (8, 51, 1), 16 * 52 - 16), (44, (8, 52, 0), 16 * 52), (55, (8, 53, 1), 16 * 52 + 16)];
+            assert_eq!(got(500), (t1 == 0x86).then(|| (wire, 33)), "wire: only the blue flag of a found mine shows it, object {t1:02X}");
+            assert!(got(700).is_none(), "a loop never takes the crack wall, object {t1:02X}");
+        }
+        use ja1logic::ai::barrels::Drum;
+        assert_eq!(n.barrels(), [Drum { sector: 33, tile: 100, base: 0xEF, gas: true }], "only the gas drum is a drum");
+        assert!(n.gates().is_empty() && n.cows().is_empty());
+    }
+
+    /// Insert #16591 part 3: the crack goes to the game rules (0-based sector); its money tile is one row north.
+    #[test]
+    fn the_crack_goes_to_the_rules_and_names_the_money_tile() {
+        let n = store().load().unwrap();
+        assert_eq!(n.cracks(), [ja1logic::ai::cracks::Crack { sector: 33, tile: 300 }]);
+        let money: Vec<(usize, usize)> = [33, 34, 35].into_iter().flat_map(|s| (0..3136).map(move |k| (s, k))).filter(|&(s, k)| n.behind_crack(s, k)).collect();
+        assert_eq!(money, [(34, 300 - 56)], "only the tile behind the crack");
+        assert!(raw().load().unwrap().cracks().is_empty(), "no crack record: no crack");
+    }
+
+    #[test]
+    fn a_damaged_gas_drum_crack_or_wire_is_an_error() {
+        type Change = fn(&mut Raw);
+        let cases: [(&str, Change); 10] = [
+            ("a crack on a drum", |r| r.recs[1].2 = 0xEF),
+            ("a gas drum on the wall", |r| r.recs[0].2 = 0x57),
+            ("a wire on no flag", |r| r.recs[2].2 = 0x93),
+            ("a wire of 2 slices", |r| { r.props[2].1[0].1.pop(); }),
+            ("a wire slice moved", |r| r.props[2].1[0].1[2].1 = 17),
+            ("a wire slice on its own row", |r| r.props[2].1[0].1[0].4 = 1),
+            ("a crack of 2 frames", |r| { let f = r.props[1].1[0].clone(); r.props[1].1.push(f) }),
+            ("a wire with a lane", |r| r.props[2].0[2] = 1),
+            ("an open object", |r| r.recs[2].3 = 6),
+            ("a phase", |r| r.recs[1].5 = 1),
+        ];
+        assert!(store().load().is_some());
+        for (what, change) in cases {
+            let mut r = store();
+            change(&mut r);
+            assert!(r.load().is_none(), "{what}");
+        }
+        for t1 in 0..=255u8 {
+            for (i, ok) in [(0, t1 == 0xEF || t1 == 0xE7), (1, t1 == 0x57), (2, t1 == 0x86)] {
+                let mut r = store();
+                r.recs[i].2 = t1;
+                assert_eq!(r.load().is_some(), ok, "record {i}, base {t1:02X}");
+            }
         }
     }
 

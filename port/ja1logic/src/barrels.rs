@@ -2,6 +2,8 @@
 //! known by its record (sector + tile) while the tile still holds the drum object, so a brown drum keeps every 1.13b rule.
 //! A bullet or a blast makes a drum wait; `frame` sets the waiting drums off one by one. The tile changes only when the
 //! drum goes off: a save or a sector exit that forgets the queue leaves a whole drum. No drum in the table = 1.13b.
+//! A gas drum (Insert #16591 part 2, #127) has the same triggers, but it goes off as a kind 4 gas grenade: a weak gas
+//! cloud on its tile, no damage, and its gas sets off no drum. With 5 clouds in use it goes away with no cloud.
 use super::search::{px, py};
 use super::{blast, doors, explode, gates, turns, Ja1Host, Ja1World, REC, SLOTS};
 use crate::trace::{roll, Roll};
@@ -15,6 +17,8 @@ const TOP: i32 = 3000;
 const HALF: i32 = 5;
 /// The explosion of a drum: the small one, reach 2.
 const KIND: i32 = 2;
+/// The explosion of a gas drum: the weak gas, as a gas grenade.
+const GAS: i32 = 4;
 /// What a drum leaves: the object that EXPLODE.DAT gives for it.
 const RUBBLE: u8 = 6;
 
@@ -24,6 +28,8 @@ pub struct Drum {
     pub sector: u8,
     pub tile: u16,
     pub base: u8,
+    /// A gas drum (Insert #16591 part 2).
+    pub gas: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,10 +77,15 @@ pub fn waiting() -> bool {
     with(|s| !s.queue.is_empty())
 }
 
-fn red(w: *mut Ja1World, t: i32) -> bool {
+/// The drum of tile t while the tile holds its object: Some(gas).
+fn drum(w: *mut Ja1World, t: i32) -> Option<bool> {
     let sector = unsafe { (*w).cur_sector };
-    let base = with(|s| s.drums.iter().find(|d| d.sector == sector && d.tile as i32 == t).map(|d| d.base));
-    base.is_some_and(|b| doors::tile_get(w, t, 1) == b)
+    let d = with(|s| s.drums.iter().find(|d| d.sector == sector && d.tile as i32 == t).copied());
+    d.filter(|d| doors::tile_get(w, t, 1) == d.base).map(|d| d.gas)
+}
+
+fn red(w: *mut Ja1World, t: i32) -> bool {
+    drum(w, t).is_some()
 }
 
 /// A bullet at pixel (x, y) over tile t, height h: Some(stopped) on a tile with a red drum.
@@ -153,10 +164,10 @@ pub(super) fn frame(w: *mut Ja1World, h: *const Ja1Host) {
         return;
     }
     let next = with(|s| (s.wait <= 0).then(|| s.queue.remove(0)));
-    if let Some(d) = next.filter(|d| red(w, d.tile)) {
+    if let Some((d, gas)) = next.and_then(|d| drum(w, d.tile).map(|g| (d, g))) {
         roll(Roll::Barrel { by: d.by, tile: d.tile, shot: d.shot });
         with(|s| (s.burning, s.wait) = (Some(d.tile), CHAIN_MS));
-        blast::explode(w, h, d.by, d.tile, KIND, 1);
+        blast::explode(w, h, d.by, d.tile, if gas { GAS } else { KIND }, 1);
         // Now, not when the blast comes (effect_hit, some frames later): a drum that goes off cannot wait again.
         explode::explode_dat(w, h, d.tile, 0);
         if red(w, d.tile) {
@@ -253,6 +264,7 @@ mod tests {
         soldiers: Vec<u8>,
         fx: Vec<u8>,
         timed: Vec<u8>,
+        clouds: Vec<u8>,
         _tables: Vec<Vec<u8>>,
         old: u64,
         _lock: std::sync::MutexGuard<'static, ()>,
@@ -287,6 +299,7 @@ mod tests {
                 soldiers: vec![0; SLOTS * REC],
                 fx: vec![0; 16 * 0x12],
                 timed: (0..65).collect(),
+                clouds: [0x41, 0x0C, 0, 0, 0, 0].repeat(5),
                 _tables: tables,
                 old,
                 _lock: lock,
@@ -294,7 +307,7 @@ mod tests {
             (e.w.cur_sector, e.w.combat, e.w.selected, e.w.active_slot) = (SECTOR, 1, ME as u8, 0x40);
             (e.w.anim_signal, e.w.blaster, e.w.tick_step) = (-1, 0x40, MS as _);
             (e.w.tiles, e.w.soldiers, e.w.fx_anims) = (e.tiles.as_mut_ptr(), e.soldiers.as_mut_ptr(), e.fx.as_ptr());
-            e.w.timed_fx = e.timed.as_mut_ptr();
+            (e.w.timed_fx, e.w.gas_clouds) = (e.timed.as_mut_ptr(), e.clouds.as_mut_ptr());
             let t = &mut e._tables;
             (e.w.weapons, e.w.item_types, e.w.t0_class) = (t[0].as_ptr(), t[1].as_ptr(), t[2].as_ptr());
             (e.w.t1_class, e.w.dir_steps, e.w.move_codes) = (t[3].as_ptr(), t[4].as_ptr(), t[5].as_mut_ptr());
@@ -302,9 +315,25 @@ mod tests {
             (0..SLOTS).for_each(|s| e.soldiers[s * REC + 0x17A] = s as u8);
             e.soldier(ME, me);
             e.gun(guns::BERETTA, 0);
-            set_drums(drums.iter().map(|&t| Drum { sector: SECTOR, tile: t as u16, base: RED }).collect());
+            set_drums(drums.iter().map(|&t| Drum { sector: SECTOR, tile: t as u16, base: RED, gas: false }).collect());
             drums.iter().for_each(|&t| e.tiles[t as usize * 8 + 1] = RED);
             e
+        }
+        /// The drums of `tiles` let out gas.
+        fn gas(&mut self, tiles: &[i32]) {
+            with(|s| s.drums.iter_mut().filter(|d| tiles.contains(&(d.tile as i32))).for_each(|d| d.gas = true));
+        }
+        /// The tiles of the gas clouds.
+        fn clouds(&self) -> Vec<i32> {
+            let c = self.clouds.chunks(6).map(|c| u16::from_le_bytes([c[0], c[1]]) as i32);
+            c.filter(|&t| t != 0xC41).collect()
+        }
+        /// The fatigue of soldier s (the stun of a gas raises it).
+        fn tired(&self, s: usize) -> u16 {
+            u16::from_le_bytes([self.soldiers[s * REC + 0x10C], self.soldiers[s * REC + 0x10D]])
+        }
+        fn kinds(&self) -> Vec<Ev> {
+            self.fake.log.iter().map(|e| e.1).filter(|e| matches!(e, Ev::Boom(..))).collect()
         }
         fn soldier(&mut self, s: usize, t: i32) {
             self.tiles[t as usize * 8 + 5] = s as u8;
@@ -416,8 +445,8 @@ mod tests {
         assert_eq!((e.hit_test((5, 0), 2000, 0), e.hit_test((2, 0), 2000, 0), e.hit_test((5, 0), 2000, 100)), (0, 1, 1));
         e.soldiers[ME * REC + 0x1C9] = 0;
         // The brown drum, and a red one that is gone.
-        for (drums, object) in [(vec![], RED), (vec![Drum { sector: SECTOR + 1, tile: DRUM as u16, base: RED }], RED),
-                                (vec![Drum { sector: SECTOR, tile: DRUM as u16, base: RED }], 0xE7)] {
+        for (drums, object) in [(vec![], RED), (vec![Drum { sector: SECTOR + 1, tile: DRUM as u16, base: RED, gas: false }], RED),
+                                (vec![Drum { sector: SECTOR, tile: DRUM as u16, base: RED, gas: false }], 0xE7)] {
             set_drums(drums);
             e.tiles[8 * DRUM as usize + 1] = object;
             assert_eq!((e.hit_test((5, 0), 2000, 0), e.hit_test((2, 0), 3000, 0)), (0, 1));
@@ -427,7 +456,7 @@ mod tests {
     #[test]
     fn a_brown_drum_never_explodes() {
         let mut e = Env::new(FAR, &[DRUM]);
-        set_drums(vec![Drum { sector: SECTOR + 1, tile: DRUM as u16, base: RED }]);
+        set_drums(vec![Drum { sector: SECTOR + 1, tile: DRUM as u16, base: RED, gas: false }]);
         e.fire(DRUM, &[]);
         e.play();
         e.explode(ME as u8, DRUM + 1, 2);
@@ -612,5 +641,103 @@ mod tests {
         e.fire(DRUM + 2, &[]);
         e.play();
         assert_eq!(e.booms(), [DRUM, DRUM + 2], "the list of the drums stays");
+    }
+
+    // ---- Gas drums (Insert #16591 part 2) ----
+    const NEXT: usize = 3;
+
+    #[test]
+    fn a_shot_at_a_gas_drum_starts_a_weak_gas_cloud() {
+        for d in [-56, 1, 55] {
+            let mut e = Env::new(DRUM - d * 3, &[DRUM]);
+            e.gas(&[DRUM]);
+            e.soldier(NEXT, DRUM + 56);
+            e.fire(DRUM, &[]);
+            e.play();
+            assert_eq!(e.kinds(), [Ev::Boom(DRUM, GAS)], "direction {d}: {:?}", e.fake.log);
+            assert_eq!((e.t1(DRUM), e.clouds()), (RUBBLE, vec![DRUM]), "direction {d}");
+            assert!(e.tired(NEXT) > 0, "the gas takes energy");
+            assert_eq!(e.soldiers[NEXT * REC + 0x183], 90, "and no health");
+            assert_eq!(e.tired(ME), 0, "3 tiles away: out of the gas");
+        }
+    }
+
+    #[test]
+    fn a_red_drum_sets_off_a_gas_drum_but_gas_sets_off_no_drum() {
+        let mut e = Env::new(DRUM - 56 * 4, &[DRUM, DRUM + 2]);
+        e.gas(&[DRUM + 2]);
+        e.fire(DRUM, &[]);
+        e.play();
+        assert_eq!(e.kinds(), [Ev::Boom(DRUM, KIND), Ev::Boom(DRUM + 2, GAS)]);
+        assert_eq!((e.t1(DRUM), e.t1(DRUM + 2), e.clouds()), (RUBBLE, RUBBLE, vec![DRUM + 2]));
+        drop(e);
+        for (gas, red) in [(DRUM, DRUM + 1), (DRUM, DRUM + 2), (DRUM, DRUM + 56)] {
+            let mut e = Env::new(DRUM - 56 * 4, &[gas, red]);
+            e.gas(&[gas]);
+            e.fire(gas, &[]);
+            e.play();
+            assert_eq!(e.kinds(), [Ev::Boom(gas, GAS)], "red drum on {red}");
+            assert_eq!((e.t1(red), e.clouds()), (RED, vec![gas]), "red drum on {red}");
+        }
+        // A grenade (kind 2) and a big blast (kind 3) set it off too, a gas grenade does not.
+        for (kind, booms) in [(2, 1), (3, 1), (4, 0)] {
+            let mut e = Env::new(FAR, &[DRUM]);
+            e.gas(&[DRUM]);
+            e.explode(0x40, DRUM + 1, kind);
+            e.play();
+            assert_eq!(e.kinds().iter().filter(|b| **b == Ev::Boom(DRUM, GAS)).count(), booms, "kind {kind}");
+        }
+    }
+
+    #[test]
+    fn a_gas_mask_works_as_for_a_gas_grenade() {
+        for mask in [None, Some(5), Some(50), Some(100)] {
+            let mut tired = vec![];
+            for drum in [true, false] {
+                let mut e = Env::new(DRUM - 56 * 3, if drum { &[DRUM] } else { &[] });
+                e.gas(&[DRUM]);
+                e.soldier(NEXT, DRUM + 1);
+                if let Some(c) = mask {
+                    (e.soldiers[NEXT * REC + 0x24], e.soldiers[NEXT * REC + 0x26]) = (0x28, c);
+                }
+                if drum {
+                    e.fire(DRUM, &[]);
+                } else {
+                    e.explode(ME as u8, DRUM, GAS);
+                }
+                e.play();
+                tired.push(e.tired(NEXT));
+            }
+            assert_eq!(tired[0], tired[1], "mask {mask:?}");
+            assert_eq!(tired[0] == 0, mask == Some(100), "mask {mask:?}: {tired:?}");
+        }
+    }
+
+    #[test]
+    fn with_5_clouds_the_gas_drum_goes_with_no_cloud() {
+        let mut e = Env::new(DRUM - 56 * 3, &[DRUM]);
+        e.gas(&[DRUM]);
+        e.soldier(NEXT, DRUM + 1);
+        for k in 0..5 {
+            e.clouds[6 * k..6 * k + 6].copy_from_slice(&[k as u8, 0, 3, 0, 3, 0]);
+        }
+        e.fire(DRUM, &[]);
+        e.play();
+        assert_eq!(e.kinds(), [Ev::Boom(DRUM, GAS)]);
+        assert_eq!((e.t1(DRUM), e.clouds(), e.tired(NEXT)), (RUBBLE, (0..5).collect(), 0));
+    }
+
+    #[test]
+    fn a_gas_drum_without_its_record_is_a_drum_object_only() {
+        for (sector, base) in [(SECTOR + 1, RED), (SECTOR, 0xE7)] {
+            let mut e = Env::new(DRUM - 56 * 3, &[]);
+            set_drums(vec![Drum { sector, tile: DRUM as u16, base, gas: true }]);
+            e.tiles[DRUM as usize * 8 + 1] = RED;
+            e.soldier(NEXT, DRUM + 1);
+            e.fire(DRUM, &[]);
+            e.play();
+            assert!(e.kinds().is_empty(), "sector {sector}, base {base:02X}: {:?}", e.fake.log);
+            assert_eq!((e.t1(DRUM), e.clouds(), e.tired(NEXT)), (RED, vec![], 0));
+        }
     }
 }

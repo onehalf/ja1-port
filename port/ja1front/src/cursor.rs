@@ -3,6 +3,11 @@ use crate::panel::Font;
 use crate::render::pitch;
 use crate::sprite::Px;
 use crate::host::{Ja1Host, Ja1World};
+use ja1logic::ffi::{
+    ja1_action_ap, ja1_aim_preview, ja1_anim_set, ja1_click, ja1_click_detector, ja1_direction, ja1_hide_path_marks,
+    ja1_move_confirmed, ja1_move_gate, ja1_move_order, ja1_on_screen, ja1_path_ap_marks, ja1_perk_sight, ja1_reload,
+    ja1_select_merc, ja1_turn, ja1_use_cost,
+};
 
 /// cursor.md "Cursor state" (C layout: the test interface passes it as it is).
 #[repr(C)]
@@ -213,13 +218,13 @@ fn draw_sprite(buf: &mut [u8], sprites: &[Vec<Px>], n: usize, x: i32, y: i32) {
 
 /// Insert #14169 `qol_keys` (JA1_QOL_KEYS, default on): the quick keys that 1.13b does not have, read once.
 pub fn qol_keys_on() -> bool {
-    crate::config::live::get("qol_keys", || crate::config::read::qol_keys(std::env::var("JA1_QOL_KEYS").ok().as_deref()))
+    crate::config::on(crate::config::QOL_KEYS)
 }
 
 /// Insert #14362 `middle_click`: true = a middle click on a face centres the view only (no select); false (default) =
 /// select + centre. Read at each click (live switch).
 pub fn middle_centre_only() -> bool {
-    crate::config::live::get("middle_click", || crate::config::read::middle_click(std::env::var("JA1_MIDDLE_CLICK").ok().as_deref()))
+    crate::config::on(crate::config::MIDDLE_CLICK)
 }
 
 // ---- #74 mod `aim_chance` (Insert #13869 todo 1; port mod, not in the original, default off) ----
@@ -240,13 +245,13 @@ pub fn burst_label() -> Option<[i32; 3]> {
 
 /// The `aim_chance` setting (JA1_AIM_CHANCE = 1), read once.
 pub fn aim_chance_on() -> bool {
-    crate::config::live::get("aim_chance", || crate::config::read::aim_chance(std::env::var("JA1_AIM_CHANCE").ok().as_deref()))
+    crate::config::on(crate::config::AIM_CHANCE)
 }
 
 /// #81 mod `item_ping` (Insert #14210; not 1.13b): key R rings every seen ground item in the view for 2 s of real
 /// time, and while R is down. Front-end state only: no world byte, no random number, no game time.
 pub fn item_ping_on() -> bool {
-    crate::config::live::get("item_ping", || crate::config::read::item_ping(std::env::var("JA1_ITEM_PING").ok().as_deref()))
+    crate::config::on(crate::config::ITEM_PING)
 }
 
 /// The ping's real-time length after the last R press (Insert #14210 todo 2).
@@ -744,8 +749,7 @@ fn cursor_steps(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, st: &m
 /// The `item_hand` setting (JA1_ITEM_HAND, ja1.cfg item_hand; read once): 0 = 1.13b (the hand after 200 hover
 /// steps), 1 = slow (also 500 ms of game time on the same tile), 2 = off (never in walk mode).
 pub fn item_hand() -> u8 {
-    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *V.get_or_init(|| crate::config::read::item_hand(std::env::var("JA1_ITEM_HAND").ok().as_deref()))
+    crate::config::val(crate::config::ITEM_HAND)
 }
 /// The slow wait in ms of game time (10 ms per game tick, the same in the window and in a script).
 pub const HAND_MS: i32 = 500;
@@ -837,7 +841,7 @@ pub fn off_map(st: &mut CursorState, hs: &mut HoverState, w: *mut Ja1World, h: *
     st.ap = 0;
     st.tile = 0xC41;
     // SAFETY: the caller passes a valid world and host for this step.
-    unsafe { ja1_hide_path_marks(w, h, 0) };
+    ja1_hide_path_marks(w, h, 0);
     st.wobble_dx = 0;
     st.wobble_dy = 0;
     st.over_map = 0;
@@ -845,19 +849,10 @@ pub fn off_map(st: &mut CursorState, hs: &mut HoverState, w: *mut Ja1World, h: *
     crate::enter::label_slots(hs.lit, hs.named);
 }
 
-extern "C" {
-    fn ja1_hide_path_marks(w: *mut Ja1World, h: *const Ja1Host, force: i32);
-    fn ja1_action_ap(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, flag: i32) -> i32;
-    fn ja1_path_ap_marks(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, mark: i32, extra: i32, sneak: i32,
-                         byte177: i32, alt: i32) -> i32;
-    fn ja1_use_cost(w: *mut Ja1World, h: *const Ja1Host, slot: i32, spot: i32, tile: i32, g: i32, kind: i32) -> i32;
-    fn ja1_on_screen(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> i32;
-}
-
 /// OnScreen 0x1FC34 of merc k (SlotMouse 0x118EA asks it before "cont" shows).
 pub fn slot_on_screen(w: *mut Ja1World, h: *const Ja1Host, k: u8) -> bool {
     // SAFETY: the caller passes a valid world and host.
-    k < 8 && unsafe { ja1_on_screen(w, h, k as i32) } != 0
+    k < 8 && ja1_on_screen(w, h, k as i32) != 0
 }
 
 const REC: usize = 512;
@@ -940,7 +935,7 @@ pub fn move_cursor_state(st: &mut CursorState, w: *mut Ja1World, h: *const Ja1Ho
     st.ap = 0;
     st.tile = 0xC41;
     // SAFETY: the caller passes a valid world and host.
-    unsafe { ja1_hide_path_marks(w, h, 0) }
+    ja1_hide_path_marks(w, h, 0);
     if w.is_null() {
         return;
     }
@@ -1123,7 +1118,7 @@ impl<'a> Hover<'a> {
         self.st.ap = 0;
         self.st.tile = 0xC41;
         // SAFETY: valid world and host.
-        unsafe { ja1_hide_path_marks(self.w, self.h, 0) }
+        ja1_hide_path_marks(self.w, self.h, 0)
     }
     /// Original 0x33570 Unlight: label 0x22A444 = byte 0x907E4 (0) and, for a slot below 8, lit 0x284F0E = 0x40;
     /// the slot and portrait draws after that are drawing only (stubbed in hover_diff).
@@ -1210,7 +1205,7 @@ impl<'a> Hover<'a> {
         if self.hs.ap_timer <= 0 {
             self.hs.ap_timer = 0;
             // SAFETY: valid world and host.
-            let a = unsafe { ja1_action_ap(self.w, self.h, self.sel() as i32, self.st.tile, 1) };
+            let a = ja1_action_ap(self.w, self.h, self.sel() as i32, self.st.tile, 1);
             self.st.ap = a as i8 as i32;
             let left = self.rs(self.sel(), 0x1A5);
             if self.rb(self.sel(), 0x16A) != 0 && self.st.ap < left {
@@ -1446,11 +1441,8 @@ impl<'a> Hover<'a> {
             if self.hs.ap_timer <= 0 {
                 self.hs.ap_timer = 0;
                 let mark = (self.wd().path_preview == 0) as i32;
-                // SAFETY: valid world and host.
-                self.st.ap = unsafe {
-                    ja1_path_ap_marks(self.w, self.h, s as i32, self.st.tile, mark, 0, self.shift as i32,
-                                      self.rs(s, 0x177), self.alt as i32)
-                };
+                self.st.ap = ja1_path_ap_marks(self.w, self.h, s as i32, self.st.tile, mark, 0, self.shift as i32,
+                                               self.rs(s, 0x177), self.alt as i32);
                 self.ap_colours();
             }
         }
@@ -1683,27 +1675,10 @@ thread_local! {
     pub static LIB_HOOK: std::cell::RefCell<Option<LibHook>> = const { std::cell::RefCell::new(None) };
 }
 
-extern "C" {
-    fn ja1_aim_preview(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, aim: i32) -> i32;
-    fn ja1_click(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, item: i32) -> i32;
-    fn ja1_click_detector(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32) -> i32;
-    fn ja1_reload(w: *mut Ja1World, h: *const Ja1Host, slot: i32) -> i32;
-    fn ja1_select_merc(w: *mut Ja1World, h: *const Ja1Host, slot: i32, force: i32, quote: i32) -> i32;
-    fn ja1_move_order(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, marker: i32, sneak: i32, byte177: i32,
-                      alt: i32, squad: i32) -> i32;
-    fn ja1_move_gate(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32) -> i32;
-    fn ja1_perk_sight(w: *mut Ja1World, h: *const Ja1Host);
-    fn ja1_turn(w: *mut Ja1World, h: *const Ja1Host, slot: i32, d: i32, ticks: i32) -> i32;
-    fn ja1_anim_set(w: *mut Ja1World, h: *const Ja1Host, slot: i32, code: i32, keep: i32, reset: i32);
-    fn ja1_direction(x1: i32, y1: i32, x2: i32, y2: i32) -> i32;
-    fn ja1_move_confirmed(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32, marker: i32, sneak: i32,
-                          byte177: i32, alt: i32, walk_ap: i32) -> i32;
-}
-
 /// `ja1_move_gate` (the test interface runs it in the library).
 pub fn move_gate(w: *mut Ja1World, h: *const Ja1Host, slot: i32, tile: i32) -> i32 {
     // SAFETY: the caller passes a valid world and host.
-    unsafe { ja1_move_gate(w, h, slot, tile) }
+    ja1_move_gate(w, h, slot, tile)
 }
 
 impl<'a> Hover<'a> {
@@ -1747,7 +1722,7 @@ impl<'a> Hover<'a> {
         self.st.tile = 0xC41;
         let f = (self.wd().path_preview != 0) as i32;
         // SAFETY: valid world and host.
-        unsafe { ja1_hide_path_marks(self.w, self.h, f) }
+        ja1_hide_path_marks(self.w, self.h, f)
     }
     fn lib(&mut self, c: LibCall) -> i32 {
         if let Some(r) = LIB_HOOK.with(|k| k.borrow_mut().as_mut().map(|f| f(c))) {
@@ -1773,12 +1748,16 @@ impl<'a> Hover<'a> {
                 }
                 LibCall::Message { slot, quote, near } => {
                     let a = [slot, quote, near];
-                    ((*self.h).call)((*self.h).ctx, 54, a.as_ptr(), 3, std::ptr::null_mut(), 0);
+                    if let Some(call) = (*self.h).call {
+                        call((*self.h).ctx, 54, a.as_ptr(), 3, std::ptr::null_mut(), 0);
+                    }
                     0
                 }
                 LibCall::Effect { slot, kind } => {
                     let a = [slot, kind];
-                    ((*self.h).call)((*self.h).ctx, 65, a.as_ptr(), 2, std::ptr::null_mut(), 0);
+                    if let Some(call) = (*self.h).call {
+                        call((*self.h).ctx, 65, a.as_ptr(), 2, std::ptr::null_mut(), 0);
+                    }
                     0
                 }
             }
@@ -1836,7 +1815,7 @@ impl<'a> Hover<'a> {
     fn aim_cost(&mut self, t: i32) -> (i32, i32, bool) {
         let s = self.sel();
         // SAFETY: valid world and host.
-        let cost = unsafe { ja1_action_ap(self.w, self.h, s as i32, t, 1) } as i8 as i32;
+        let cost = ja1_action_ap(self.w, self.h, s as i32, t, 1) as i8 as i32;
         let left = self.rs(s, 0x1A5);
         self.st.ap = cost;
         // Mod burst (Insert #16242 part 4): a burst has no aim clicks.
@@ -1889,7 +1868,7 @@ impl<'a> Hover<'a> {
             return;
         }
         let (s, t) = (self.sel() as i32, self.st.tile);
-        let r = unsafe { ja1_aim_preview(self.w, self.h, s, t, (self.st.ap - cost).max(0)) };
+        let r = ja1_aim_preview(self.w, self.h, s, t, (self.st.ap - cost).max(0));
         let v = if r < 0 { -1 } else { ((t as i64) << 32) | r as i64 };
         AIM_LABEL.store(v, std::sync::atomic::Ordering::Relaxed);
         // Mod burst: the numbers of Fire gun's burst branch (pellets.rs burst_chances) from the same normal chance.
@@ -1944,7 +1923,7 @@ impl<'a> Hover<'a> {
             // SAFETY: paths = 48 x 80 bytes.
             unsafe { std::ptr::copy_nonoverlapping(self.wd().paths.add(80 * s), save.as_mut_ptr(), 80) };
             // SAFETY: valid world and host.
-            let r = unsafe { ja1_path_ap_marks(self.w, self.h, s as i32, t, 1, 0, 0, 1, 0) };
+            let r = ja1_path_ap_marks(self.w, self.h, s as i32, t, 1, 0, 0, 1, 0);
             if r <= 0 {
                 out.status = Some("Can't move there!".into());
                 return;
@@ -1986,7 +1965,7 @@ impl<'a> Hover<'a> {
             // SAFETY: paths = 48 x 80 bytes.
             unsafe { std::ptr::copy_nonoverlapping(self.wd().paths.add(80 * s), save.as_mut_ptr(), 80) };
             // SAFETY: valid world and host.
-            let r = unsafe { ja1_path_ap_marks(self.w, self.h, s as i32, t, 1, 0, shift, 0, alt) };
+            let r = ja1_path_ap_marks(self.w, self.h, s as i32, t, 1, 0, shift, 0, alt);
             if r <= 0 {
                 out.status = Some("Can't move there!".into());
                 return;
@@ -2018,7 +1997,7 @@ impl<'a> Hover<'a> {
             crate::slotmouse::ContPlan::Use { here, tile, task } => {
                 let g = self.tb(tile & 0xFFFF, 6) as i32;
                 // SAFETY: valid world and host.
-                let cost = unsafe { ja1_use_cost(self.w, self.h, s as i32, here, tile, g, task as i32) };
+                let cost = ja1_use_cost(self.w, self.h, s as i32, here, tile, g, task as i32);
                 if let Some(m) = self.not_enough_ap(cost) {
                     out.status = Some(m);
                     return out;
@@ -2027,7 +2006,7 @@ impl<'a> Hover<'a> {
             }
             crate::slotmouse::ContPlan::Walk { dest, sneak, b177, b196 } => {
                 // SAFETY: valid world and host.
-                unsafe { ja1_move_order(self.w, self.h, s as i32, dest, 1, sneak as i32, b177 as i32, b196 as i32, 0) };
+                ja1_move_order(self.w, self.h, s as i32, dest, 1, sneak as i32, b177 as i32, b196 as i32, 0);
             }
         }
         out
@@ -2050,8 +2029,7 @@ impl<'a> Hover<'a> {
             OvCall::Hp(o) => self.rs(o as usize, 0x183),
             OvCall::Visible(o) => self.rs(o as usize, 0x9C),
             OvCall::ShowMouse => 0,
-            // SAFETY: valid world and host.
-            OvCall::HideMarks => unsafe {
+            OvCall::HideMarks => {
                 ja1_hide_path_marks(self.w, self.h, 1);
                 0
             },
@@ -2068,7 +2046,7 @@ impl<'a> Hover<'a> {
                 0
             }
             // SAFETY: valid world and host.
-            OvCall::Cost(t) => unsafe { ja1_path_ap_marks(self.w, self.h, s as i32, t, 1, 0, shift, b177, alt) },
+            OvCall::Cost(t) => ja1_path_ap_marks(self.w, self.h, s as i32, t, 1, 0, shift, b177, alt),
             OvCall::Jump => {
                 jump = true;
                 0
@@ -2162,7 +2140,7 @@ impl<'a> Hover<'a> {
                     let target = ja1logic::ai::perk_target(s);
                     // Insert #15215: the merc's own Sight line to the target, checked now.
                     // SAFETY: valid world and host.
-                    unsafe { ja1_perk_sight(self.w, self.h) };
+                    ja1_perk_sight(self.w, self.h);
                     if ja1logic::ai::relentless_lock_mod(&rec, target, |o| self.rs(o, 0x183), |_| ja1logic::ai::perk_sees(s), |o| self.r16(o, 0x114),
                                                          ja1logic::ai::tile_distance)
                         && target != Some(self.occupant(t) as usize)
@@ -2311,7 +2289,7 @@ impl<'a> Hover<'a> {
             let px = |t: i32| ((t % 56) * 16 + 5, (t / 56) * 14 + 5);
             let ((x1, y1), (x2, y2)) = (px(st), px(t));
             // SAFETY: a pure function.
-            let d = unsafe { ja1_direction(x1, y1, x2, y2) };
+            let d = ja1_direction(x1, y1, x2, y2);
             if d == self.rs(s, 0x1A1) {
                 self.wb(s, 0x9D, 1);
             } else if let Some(text) = self.not_enough_ap(1) {
@@ -2782,7 +2760,7 @@ mod tests {
         let mut w: Box<Ja1World> = unsafe { Box::new(std::mem::zeroed()) };
         w.soldiers = soldiers.as_mut_ptr();
         w.item_types = items.as_ptr();
-        let h = Ja1Host { ctx: std::ptr::null_mut(), random: dummy_random, call: dummy_call, host_ops: 0 };
+        let h = Ja1Host { ctx: std::ptr::null_mut(), random: Some(dummy_random), call: Some(dummy_call), host_ops: 0 };
         Fixture { w, soldiers, items, h }
     }
 
