@@ -216,3 +216,9 @@ dg_voices = off
 
 # DG faces: 8 mercs get their Deadly Games faces. Needs Deadly Games (the setup converts it). (off | on)
 dg_faces = off
+
+# More barks: Extra merc barks, regular and strained when hurt or winded. Needs the voice pack. (off | on)
+more_barks = off
+
+# Barks: Voice pack for More barks. S2 PRO / OMNI / VOX2: AI packs under BARKS/. ORIG: 1994 barks. (s2pro | omnivoice | voxcpm2 | orig)
+bark_pack = s2pro

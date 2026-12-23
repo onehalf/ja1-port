@@ -222,6 +222,8 @@ pub const PERK_DISPLAY: usize = idx("perk_display");
 pub const DG_MERCS: usize = idx("dg_mercs");
 pub const DG_VOICES: usize = idx("dg_voices");
 pub const DG_FACES: usize = idx("dg_faces");
+pub const MORE_BARKS: usize = idx("more_barks");
+pub const BARK_PACK: usize = idx("bark_pack");
 pub const GEAR: usize = idx("gear");
 pub const INV: usize = idx("inv");
 pub const AIM: usize = idx("aim");
@@ -255,7 +257,7 @@ pub fn guns_into_env() {
     }
 }
 
-pub const OPTS: [Opt; 68] = [
+pub const OPTS: [Opt; 70] = [
     // ---- tab SETUP ----
     Opt { key: "fullscreen", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_FULLSCREEN", values: ONOFF, default: 0,
           label: "Fullscreen", help: "ON: the whole screen; the picture keeps its shape. OFF: a window." },
@@ -540,6 +542,15 @@ pub const OPTS: [Opt; 68] = [
     // DAT/DGFACES.DAT of the game folder (`./t dgconvert`; main.rs turns it off without it). Off: DAT/MAIN.DAT as before.
     Opt { key: "dg_faces", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_DG_FACES", values: ONOFF, default: 0,
           label: "DG faces", help: "8 mercs get their Deadly Games faces. Needs Deadly Games (the setup converts it)." },
+    // Extra merc barks (regular and strained when hurt or winded) from BARKS/<pack>/<p> of the voice pack, a separate
+    // download (barks.rs; main.rs turns it off and the setup row is dead without it, dg_missing).
+    Opt { key: "more_barks", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_MORE_BARKS", values: ONOFF, default: 0,
+          label: "More barks", help: "Extra merc barks, regular and strained when hurt or winded. Needs the voice pack." },
+    // Live voice-pack selector for more_barks (S2 Pro / OmniVoice / VoxCPM2 / Original 1994 barks).
+    Opt { key: "bark_pack", cat: Cat::Campaign, parent: Some("more_barks"), live: true, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_BARK_PACK",
+          values: &[("s2pro", "s2pro", "S2Pro"), ("omnivoice", "omnivoice", "Omni"), ("voxcpm2", "voxcpm2", "Vox2"), ("orig", "orig", "Orig")],
+          default: 0,
+          label: "Barks", help: "Voice pack for More barks. S2 PRO / OMNI / VOX2: AI packs under BARKS/. ORIG: 1994 barks." },
 ];
 
 /// Insert #14013: the game-folder files that each Deadly Games mod reads (`./t dgconvert` writes them); other keys need
@@ -558,7 +569,21 @@ pub fn dg_files(key: &str) -> &'static [&'static str] {
 /// Insert #14013: the first file of mod `key` that the game folder `dir` lacks (any letter case), or None. main.rs (the
 /// mod turns off) and the setup (the row is dead) both ask this, so the two never disagree.
 pub fn dg_missing(key: &str, dir: &std::path::Path) -> Option<&'static str> {
+    if key == "more_barks" {
+        return (!crate::barks::installed(dir)).then_some(VOICE_PACK);
+    }
     dg_files(key).iter().copied().find(|f| crate::iso::find_any_case(dir, f).is_none_or(|p| !p.is_file()))
+}
+
+/// What `dg_missing("more_barks")` names: the voice pack (`BARKS/`, barks.rs), not a game-folder file.
+pub const VOICE_PACK: &str = "voice pack";
+
+/// The fix line that the help of a dead row names when it is not the Deadly Games one (the setup's dg_fix).
+pub fn missing_fix(key: &str) -> Option<&'static str> {
+    match key {
+        "more_barks" => Some("Unzip ja1-port-voices beside ja1-port and open setup again."),
+        _ => None,
+    }
 }
 
 /// The #43 `dg_faces` setting (JA1_DG_FACES = 1), read once per process.
@@ -1205,7 +1230,7 @@ mod tests {
         // OPTS order = row order: the rows of one tab stand together, the tabs in strip order.
         assert!(OPTS.windows(2).all(|w| w[0].cat as u8 <= w[1].cat as u8), "OPTS not in tab order");
         let n = |c| OPTS.iter().filter(|o| o.cat == c).count();
-        assert_eq!([n(Cat::Controls), n(Cat::Display), n(Cat::Rules), n(Cat::Campaign)], [8, 27, 12, 8]);
+        assert_eq!([n(Cat::Controls), n(Cat::Display), n(Cat::Rules), n(Cat::Campaign)], [8, 27, 12, 10]);
     }
 
     /// Insert #14391, new form of Insert #15947 part 3: the live keys = the options with the `live` flag, in OPTS
@@ -1214,7 +1239,7 @@ mod tests {
     fn live_keys_follow_the_table() {
         let want: Vec<&str> = OPTS.iter().filter(|o| o.live).map(|o| o.key).collect();
         assert_eq!(live::keys().collect::<Vec<_>>(), want);
-        assert_eq!(want.len(), 24);
+        assert_eq!(want.len(), 25);
         for o in OPTS.iter() {
             assert_eq!(live::is_live(o.key), o.live, "{}", o.key);
         }
@@ -1747,5 +1772,28 @@ mod tests {
         assert!(std::fs::read_to_string(&f).unwrap().contains("turn_warn = off"));
         TEST_PATH.with(|p| *p.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn bark_pack_row() {
+        let k = idx_rt("bark_pack");
+        let o = &OPTS[k];
+        assert_eq!(o.cat, Cat::Campaign);
+        assert_eq!(o.parent, Some("more_barks"));
+        assert!(o.live);
+        assert_eq!(o.kind, Kind::Content);
+        assert_eq!(o.b113, 0);
+        assert_eq!(o.default, 0);
+        assert_eq!(o.env, "JA1_BARK_PACK");
+        let mut v = OPTS.each_ref().map(|x| x.default);
+        assert!(write(&v).contains("\nbark_pack = s2pro\n"));
+        for (j, name) in ["s2pro", "omnivoice", "voxcpm2", "orig"].iter().enumerate() {
+            v[k] = j;
+            let t = write(&v);
+            assert!(t.contains(&format!("\nbark_pack = {name}\n")), "{t}");
+            assert_eq!(parse(&t, &mut vec![])[k], j);
+            assert_eq!(index_of(o, Some(name)), j as u8);
+        }
+        assert_eq!(index_of(o, None), 0);
     }
 }

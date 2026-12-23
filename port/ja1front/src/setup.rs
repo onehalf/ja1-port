@@ -412,7 +412,9 @@ impl Setup {
     pub fn auto_convert(&mut self, exe: &str, base: &std::path::Path) -> crate::dgconvert::Auto {
         use crate::dgconvert::Auto;
         let dir = std::path::Path::new(exe).parent().map(|d| d.to_path_buf()).unwrap_or_default();
-        let a = crate::dgconvert::auto(&dir, base, self.dead.iter().any(|d| d.is_some()));
+        // Only the Deadly Games rows count: a dead More barks row (no voice pack) is not a DG file to convert.
+        let dg_dead = self.dead.iter().zip(OPTS.iter()).any(|(d, o)| d.is_some() && crate::config::missing_fix(o.key).is_none());
+        let a = crate::dgconvert::auto(&dir, base, dg_dead);
         match &a {
             Auto::Nothing => {}
             Auto::Converted(_) => self.note = Some("Deadly Games found: 9 mercs, voices and faces added.".into()),
@@ -438,7 +440,7 @@ impl Setup {
     /// The hover help of row i: a dead row names the missing file and the fix (Insert #14013 item 3).
     pub fn help(&self, i: usize) -> String {
         match self.dead[i] {
-            Some(f) => format!("Off: no {}. {}", f, self.dg_fix),
+            Some(f) => format!("Off: no {}. {}", f, crate::config::missing_fix(OPTS[i].key).unwrap_or(&self.dg_fix)),
             None => match self.blocked_by(i).filter(|_| !self.parent_off(i)) {
                 Some(b) => format!("No effect with {} on. {}", OPTS[b].label, OPTS[i].help),
                 None => crate::config::merc_total(crate::config::opt_help(i, self.parent_off(i)), self.dg_mercs_shown()),
@@ -1536,7 +1538,7 @@ pub(crate) mod tests {
         assert_eq!(col(3, 0), ["fixes", "healthy", "fixed_perks", "gear", "inv", "aim", "impact"]);
         assert_eq!(col(3, 1), ["air", "rating", "cover", "sweep", "sweep_story"]);
         assert_eq!(col(4, 0), ["goahead", "merc_perks", "joke_traits", "perk_display", "guns"]);
-        assert_eq!(col(4, 1), ["dg_mercs", "dg_voices", "dg_faces"]);
+        assert_eq!(col(4, 1), ["dg_mercs", "dg_voices", "dg_faces", "more_barks", "bark_pack"]);
         assert!((0..Cat::ALL.len()).all(|t| sheets(t) == 1) && all_sheets().len() == 5, "a tab needs a second sheet");
         for i in (0..N).filter(|&i| places()[i].tab != HIDDEN) {
             let (p, q) = (places()[i], crate::config::parent_index(i).map(|j| places()[j]));

@@ -354,6 +354,13 @@ static HI: AtomicU64 = AtomicU64::new(0);
 //     each guard still on the way shows twice (up to 16 markers, the row runs over the next cell or off the map).
 //     With P27 the Close clears the marks and the next guard screen's first picture draws none (ja1front
 //     mapui/guard.rs guard_take_closing, guard_open). Test: ja1front unit test guards_on_the_way_show_once_with_p27.
+// P28 #2 row 73: leaving a pick-up's inventory screen via right-click below y = 181 with an item still on the
+//     cursor selects the merc shown on the screen (the merc holding the item), instead of keeping `selected` on
+//     another merc that was selected while the picker walked. In 1.13b (InvScreenRun? 0x54E4A reads [0x284F11])
+//     and 1.15m (F72 0x54E37 reads [0x284F11] when view_hold == 0), the bottom strip and CursorItemBack? stayed on
+//     the other merc, letting a far-away merc receive the picked-up item (ja1front invscreen.rs held_select,
+//     play/session.rs Session::inventory). Test: ja1front unit test
+//     play::tests::tests::right_click_exit_with_held_item_selects_picker_with_p28.
 static PORT: AtomicU64 = AtomicU64::new(0);
 /// Every port fix (level `all`).
 pub const PORT_ALL: u64 = u64::MAX;

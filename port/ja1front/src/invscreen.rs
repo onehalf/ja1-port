@@ -940,7 +940,8 @@ unsafe fn after_screen_fan(w: *mut Ja1World, h: *const Ja1Host, opener: usize) -
     chosen
 }
 
-/// Fan fix F72: 1.15m InvScreenRun? 0x54D8D -> 0x54DA6 zeroes +0x1BB and +0x130 of the 8 mercs before the screen.
+/// Fan fix F72: 1.15m InvScreenRun? 0x54D8D -> 0x54DA6 zeroes +0x1BB and +0x130 of the 8 mercs before DrawMercBody?
+/// (`InvScreen::draw`) and the screen, so `InvScreen::draw`'s out-of-range +0x1BB flags are preserved.
 ///
 /// # Safety
 /// `w` a valid library world.
@@ -953,6 +954,20 @@ pub unsafe fn before_screen(w: *mut Ja1World) {
         so[k * REC + 0x1BB] = 0;
         so[k * REC + 0x130] = 0;
     }
+}
+
+/// Port fix P28 (#2 row 73): when the inventory screen closes with an item still on the cursor (right-click below
+/// y = 181), 1.13b and 1.15m keep `selected` on whatever merc was selected before a pick-up opened another merc's
+/// screen, so the bottom strip (and `CursorItemBack?`) belongs to that other merc — allowing a far-away merc to
+/// receive the picked-up item. With P28 on, select `shown` (the merc holding the cursor item) instead.
+pub fn held_select(chosen: Option<u8>, selected: u8, shown: usize, held: u8) -> Option<u8> {
+    if ja1logic::fanfix::port_on(28) && held != 0 && shown < 8 {
+        let cur = chosen.unwrap_or(selected);
+        if cur != shown as u8 {
+            return Some(shown as u8);
+        }
+    }
+    chosen
 }
 
 /// panel.md "The small panel in the full view" step 5: after the inventory screen in mode 3 the panel ends.

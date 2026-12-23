@@ -1315,4 +1315,173 @@ mod tests {
             assert!(p.host.select.panel.is_none());
         }
     }
+
+    /// Regression test: with F72 enabled, `before_screen` must run BEFORE `InvScreen::draw` so the out-of-range `+0x1BB`
+    /// flags computed by `draw_inventory` are not wiped out before `ja1_inventory_screen` runs.
+    #[test]
+    fn far_merc_stays_blocked_on_inventory_open_with_f72() {
+        crate::sidesave::run_alone("play::tests::tests::far_merc_stays_blocked_on_inventory_open_with_f72", far_merc_case);
+    }
+
+    fn far_merc_case() {
+        use crate::invscreen::{InvPoll, ScriptInput};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe, save) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"), root.join("build/DAY_day3.SAV"));
+        if !iso.exists() || !exe.exists() || !save.exists() {
+            return;
+        }
+        let (iso_s, exe_s, save_s) = (iso.to_str().unwrap(), exe.to_str().unwrap(), save.to_str().unwrap());
+        let old_mask = ja1logic::fanfix::mask();
+        ja1logic::fanfix::set(1u128 << 71);
+        let res = std::panic::catch_unwind(|| {
+            let e = crate::enter::enter(iso_s, exe_s, save_s, 1).unwrap();
+            let mut w = e.world;
+            let mut sc = crate::screen::Screen::new(iso_s, exe_s, &mut w).unwrap();
+            let active: Vec<usize> = (0..8)
+                .filter(|&k| {
+                    let b = k * REC;
+                    w.soldiers[b + 0x182] != 0 && w.soldiers[b + 0x17E] == 0 && (w.soldiers[b + 0x183] as i8) >= 15
+                })
+                .collect();
+            assert!(active.len() >= 2, "need at least 2 active mercs");
+            let (a, b) = (active[0], active[1]);
+            // Place merc b at least 10 tiles away from merc a (tile map is 56x56).
+            let at = i16::from_le_bytes([w.soldiers[a * REC + 0x114], w.soldiers[a * REC + 0x115]]) as i32;
+            let (ar, ac) = (at / 56, at % 56);
+            let br = if ar + 15 < 55 { ar + 15 } else { ar - 15 };
+            let bc = if ac + 15 < 55 { ac + 15 } else { ac - 15 };
+            let bt = (br * 56 + bc) as i16;
+            w.soldiers[b * REC + 0x114..b * REC + 0x116].copy_from_slice(&bt.to_le_bytes());
+            // Keep vest slot 6 empty on both mercs and set stale +0x130 marks.
+            w.soldiers[a * REC + 6 * 12..a * REC + 7 * 12].fill(0);
+            w.soldiers[b * REC + 6 * 12..b * REC + 7 * 12].fill(0);
+            w.soldiers[a * REC + 0x130] = 1;
+            w.soldiers[b * REC + 0x130] = 1;
+            w.combat = 0;
+            w.update.screen_drawn = 1;
+            w.held = [0; 12].to_vec();
+            w.held[0] = 0x35;
+            w.held[1] = 1;
+            w.held[2] = 100;
+            w.selected = b as u8;
+            let mut play = Play::new(1);
+            play.host.pick_inv = Some(a as i32);
+            play.host.pick_info = false;
+            let rx = if b < 4 { 0 } else { 272 };
+            let ry = 14 + 42 * (b % 4) as i32;
+            let mut input = ScriptInput {
+                polls: std::collections::VecDeque::from(vec![
+                    InvPoll { x: rx + 20, y: ry + 20, buttons: 1, flags: 0, keys: vec![] },
+                    InvPoll { x: rx + 20, y: ry + 20, buttons: 0, flags: 0, keys: vec![] },
+                    InvPoll { x: 220, y: 60, buttons: 1, flags: 0, keys: vec![] },
+                    InvPoll { x: 220, y: 60, buttons: 0, flags: 0, keys: vec![] },
+                    InvPoll { x: 220, y: 60, buttons: 0, flags: 0, keys: vec![0x1B] },
+                ]),
+            };
+            play.inventory(&mut w, iso_s, exe_s, e.tileset, &sc.faces, &mut sc.table0, &mut input);
+            assert_eq!(w.soldiers[b * REC + 6 * 12], 0, "far-away merc b must not receive the vest");
+            assert_eq!(w.soldiers[a * REC + 6 * 12], 0x35, "picking-up merc a must receive the vest");
+            assert_eq!(w.held[0], 0, "cursor must be empty after equipping vest");
+            assert_eq!(w.soldiers[b * REC + 0x130], 0, "before_screen must zero +0x130 before screen runs");
+        });
+        ja1logic::fanfix::set(old_mask);
+        if let Err(e) = res {
+            std::panic::resume_unwind(e);
+        }
+    }
+
+    /// Port fix P28 (#2 row 73): leaving a pick-up's inventory screen via right-click below y = 181 with an item still
+    /// on the cursor selects the merc shown on the screen when P28 is on; without P28 (1.13b and 1.15m parity) the
+    /// previously selected far-away merc stays selected.
+    #[test]
+    fn right_click_exit_with_held_item_selects_picker_with_p28() {
+        crate::sidesave::run_alone(
+            "play::tests::tests::right_click_exit_with_held_item_selects_picker_with_p28",
+            p28_held_exit_case,
+        );
+    }
+
+    fn p28_held_exit_case() {
+        use crate::invscreen::{InvPoll, ScriptInput};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe, save) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"), root.join("build/DAY_day3.SAV"));
+        if !iso.exists() || !exe.exists() || !save.exists() {
+            return;
+        }
+        let (iso_s, exe_s, save_s) = (iso.to_str().unwrap(), exe.to_str().unwrap(), save.to_str().unwrap());
+        let old_f = ja1logic::fanfix::mask();
+        let old_p = ja1logic::fanfix::port_mask();
+        let res = std::panic::catch_unwind(|| {
+            let run = |fan_mask: u128, port_mask: u64, keep_held: bool| -> (u8, usize, usize, u8) {
+                ja1logic::fanfix::set(fan_mask);
+                ja1logic::fanfix::port_set(port_mask);
+                let e = crate::enter::enter(iso_s, exe_s, save_s, 1).unwrap();
+                let mut w = e.world;
+                let mut sc = crate::screen::Screen::new(iso_s, exe_s, &mut w).unwrap();
+                let active: Vec<usize> = (0..8)
+                    .filter(|&k| {
+                        let b = k * REC;
+                        w.soldiers[b + 0x182] != 0 && w.soldiers[b + 0x17E] == 0 && (w.soldiers[b + 0x183] as i8) >= 15
+                    })
+                    .collect();
+                assert!(active.len() >= 2, "need at least 2 active mercs");
+                let (a, b) = (active[0], active[1]);
+                let at = i16::from_le_bytes([w.soldiers[a * REC + 0x114], w.soldiers[a * REC + 0x115]]) as i32;
+                let (ar, ac) = (at / 56, at % 56);
+                let br = if ar + 15 < 55 { ar + 15 } else { ar - 15 };
+                let bc = if ac + 15 < 55 { ac + 15 } else { ac - 15 };
+                let bt = (br * 56 + bc) as i16;
+                w.soldiers[b * REC + 0x114..b * REC + 0x116].copy_from_slice(&bt.to_le_bytes());
+                w.soldiers[a * REC + 6 * 12..a * REC + 7 * 12].fill(0);
+                w.soldiers[b * REC + 6 * 12..b * REC + 7 * 12].fill(0);
+                w.combat = 0;
+                w.update.screen_drawn = 1;
+                w.update.view_hold = 0;
+                w.held = [0; 12].to_vec();
+                w.held[0] = 0x35;
+                w.held[1] = 1;
+                w.held[2] = 100;
+                w.selected = b as u8;
+                let mut play = Play::new(1);
+                play.host.pick_inv = Some(a as i32);
+                play.host.pick_info = false;
+                let polls = if keep_held {
+                    vec![
+                        InvPoll { x: 160, y: 190, buttons: 2, flags: 0, keys: vec![] },
+                        InvPoll { x: 160, y: 190, buttons: 0, flags: 0, keys: vec![] },
+                        InvPoll { x: 160, y: 190, buttons: 0, flags: 0, keys: vec![] },
+                    ]
+                } else {
+                    vec![
+                        InvPoll { x: 220, y: 60, buttons: 1, flags: 0, keys: vec![] },
+                        InvPoll { x: 220, y: 60, buttons: 0, flags: 0, keys: vec![] },
+                        InvPoll { x: 220, y: 60, buttons: 0, flags: 0, keys: vec![0x1B] },
+                    ]
+                };
+                let mut input = ScriptInput { polls: std::collections::VecDeque::from(polls) };
+                play.inventory(&mut w, iso_s, exe_s, e.tileset, &sc.faces, &mut sc.table0, &mut input);
+                (w.selected, a, b, w.held[0])
+            };
+            let (sel, _a, b, held) = run(1u128 << 71, 0, true);
+            assert_eq!(held, 0x35, "item stays on cursor after right-click exit");
+            assert_eq!(sel, b as u8, "F72 without P28 keeps far-away b selected (1.15m parity)");
+            let (sel, _a, b, held) = run(0, 0, true);
+            assert_eq!(held, 0x35, "item stays on cursor after right-click exit");
+            assert_eq!(sel, b as u8, "1.13b without P28 keeps far-away b selected (1.13b parity)");
+            let (sel, a, _b, held) = run(1u128 << 71, 1u64 << 27, true);
+            assert_eq!(held, 0x35, "item stays on cursor after right-click exit");
+            assert_eq!(sel, a as u8, "F72 + P28 selects picker a when item stays on cursor");
+            let (sel, a, _b, held) = run(0, 1u64 << 27, true);
+            assert_eq!(held, 0x35, "item stays on cursor after right-click exit");
+            assert_eq!(sel, a as u8, "1.13b + P28 selects picker a when item stays on cursor");
+            let (sel, _a, b, held) = run(1u128 << 71, 1u64 << 27, false);
+            assert_eq!(held, 0, "cursor is empty when item was equipped");
+            assert_eq!(sel, b as u8, "P28 does not change selection when cursor is empty on close");
+        });
+        ja1logic::fanfix::set(old_f);
+        ja1logic::fanfix::port_set(old_p);
+        if let Err(e) = res {
+            std::panic::resume_unwind(e);
+        }
+    }
 }

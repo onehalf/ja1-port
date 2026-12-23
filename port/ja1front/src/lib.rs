@@ -30,6 +30,7 @@ pub mod savewrite;
 pub mod version;
 pub mod fix113b;
 pub mod dgvoice;
+pub mod barks;
 pub mod spellfix;
 pub mod enemyrow;
 pub mod dgconvert;

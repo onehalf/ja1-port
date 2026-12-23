@@ -444,6 +444,14 @@ pub fn preload_speech(dir: &std::path::Path, iso: &str, team: &[u8]) -> Option<s
                 if crate::dgvoice::on() && k < 60 {
                     let _ = crate::datacache::file(&dir.join("DGALT").join("DAY").join(&name));
                 }
+                if crate::barks::on() {
+                    if let (Some(sub), Some(barks)) = (crate::barks::pack_dir(crate::barks::pack()), crate::barks::barks_dir(&dir)) {
+                        let p = barks.join(sub).join(&name);
+                        if crate::datacache::file(&p).is_err() && sub == "s2pro" {
+                            let _ = crate::datacache::file(&barks.join(&name));
+                        }
+                    }
+                }
                 if ja1logic::perks::merc_perks_on() && k as u8 == ja1logic::perks::LARRY {
                     let _ = crate::datacache::file(&dir.join("DGALT").join("PERKS").join(&name));
                 }
@@ -820,6 +828,22 @@ impl Sound {
         self.start(s, rate, vol, loops);
     }
 
+    /// Op 65 merc bark with optional `more_barks` variation (regular or strained when hurt/winded).
+    /// Dedicated `_S*` strained takes play at 11025 Hz instead of the slowed rate.
+    pub fn bark_sfx(&mut self, p: u8, c: i32, fx: i32, is_strained: bool, rate: i32, vol: i32) {
+        if crate::barks::on() && (0..4).contains(&c) {
+            if let Some(dir) = self.dir.clone() {
+                let base = self.effects.get(fx as usize).cloned().flatten();
+                if let Some((sample, native_strained)) = crate::barks::pick_tactical(&dir, p, c as usize, is_strained, base) {
+                    let play_rate = if native_strained { crate::barks::RATE } else { rate };
+                    self.start(sample, play_rate, vol, 1);
+                    return;
+                }
+            }
+        }
+        self.sfx(fx, rate, vol, 1);
+    }
+
     /// As `sfx`; the channel number (None: no free channel or an empty effect).
     pub fn sfx_chan(&mut self, effect: i32, rate: i32, vol: i32, loops: i32) -> Option<usize> {
         let s = self.effects.get(effect as usize).cloned().flatten()?;
@@ -989,6 +1013,18 @@ impl Sound {
                         let end = d.len().saturating_sub(1).max(0x21);
                         Sample { name: format!("voc:{}", n), data: Arc::new(d.get(0x21..end).unwrap_or(&[]).to_vec()) }
                     });
+                    if crate::barks::on() {
+                        if let Some(dir) = self.dir.clone() {
+                            let is_strained = (0..8).find_map(|k| {
+                                let r = soldiers.get(k * 512..k * 512 + 512)?;
+                                (r[0x182] != 0 && r[0x179] == p)
+                                    .then(|| crate::barks::strained(r[0x183] as i8 as i32, r[0x18A] as i8 as i32))
+                            }).unwrap_or(false);
+                            if let Some(s) = crate::barks::pick_cry(&dir, p, c as usize, is_strained, self.cry.clone()) {
+                                self.cry = Some(s);
+                            }
+                        }
+                    }
                 }
             }
             // sound.md "Requests", op 186 death_show: FX\OVERHEAD DEATH.VOC becomes the cry sample and plays.

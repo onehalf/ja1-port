@@ -439,7 +439,13 @@ pub(super) unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const 
             let (k, c) = (a.first().copied().unwrap_or(0), a.get(1).copied().unwrap_or(0));
             if let Some((fx, rate, vol)) = crate::sound::effect_slot(all, k, c) {
                 crate::elog!("merc sound {} {} effect {} rate {}", k, c, fx, rate);
-                host.sound.op(60, &[fx, rate, vol, 1], &[]);
+                if (0..8).contains(&k) && crate::barks::on() {
+                    let r = &all[k as usize * 512..k as usize * 512 + 512];
+                    let (p, h, e) = (r[0x179], r[0x183] as i8 as i32, r[0x18A] as i8 as i32);
+                    host.sound.bark_sfx(p, c, fx, crate::barks::strained(h, e), rate, vol);
+                } else {
+                    host.sound.op(60, &[fx, rate, vol, 1], &[]);
+                }
             }
         }
         if op == 210 && a.len() >= 5 && !w.is_null() {

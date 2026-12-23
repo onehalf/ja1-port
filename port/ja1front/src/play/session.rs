@@ -1176,16 +1176,19 @@ impl<'a> Session<'a> {
         let sel = who;
         // SAFETY: as in move_order; `screen` outlives the call (the host pointer is cleared before return).
         let r = unsafe {
+            // 1.15m F72 (0x54D8D -> 0x54DA6 -> 0x54D8F): zero +0x1BB / +0x130 before DrawMercBody? (0x555DC) sets +0x1BB.
+            crate::invscreen::before_screen(&mut self.cw);
             let _ = screen.draw(&mut self.cw, &self.h, sel);
             let host = &mut *(self.h.ctx as *mut PlayHost);
             host.inv = screen as *mut InvScreen as *mut InvScreen<'static>;
-            crate::invscreen::before_screen(&mut self.cw);
             let r = ja1_inventory_screen(&mut self.cw, &self.h, sel as i32, info as i32);
             (*(self.h.ctx as *mut PlayHost)).inv = std::ptr::null_mut();
             // 0x54E32 puts the view mode back before the reserve (1.13b 0x54E7B) and before 1.15m's select.
             self.cw.opt_onscreen = old_opt;
-            if let Some(chosen) = crate::invscreen::after_screen(&mut self.cw, &self.h, who) {
-                // Fan fix F72: 1.15m 0x54D1C selects `chosen` (show 1, no quote) in place of the opener's reserve.
+            let after = crate::invscreen::after_screen(&mut self.cw, &self.h, who);
+            let held = if self.cw.held.is_null() { 0 } else { *self.cw.held };
+            if let Some(chosen) = crate::invscreen::held_select(after, self.cw.selected, screen.shown, held) {
+                // Fan fix F72 (1.15m 0x54D1C) and port fix P28 (#2 row 73): select `chosen` (show 1, no quote).
                 ja1_select_soldier(&mut self.cw, &self.h, chosen as i32, 1, 0);
             }
             r

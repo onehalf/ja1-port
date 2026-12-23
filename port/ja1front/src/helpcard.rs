@@ -1780,6 +1780,25 @@ mod tests {
         assert!(!child_mark_in(&keys, &pl, ls, Some("enemy_row")));
     }
 
+    #[test]
+    fn mods_shows_bark_pack_when_more_barks_on() {
+        use crate::config::Cat;
+        let mut keys: Vec<&str> = vec!["qol_keys", "middle_click", "turn_warn", "turn_warn_reserve",
+                                       "spotted_eye", "marks_place", "marks_shown", "hidden_spotter", "aim_chance", "item_ping",
+                                       "stat_tips", "stat_progress", "item_stats", "short_text", "item_voice",
+                                       "bark_pack"];
+        keys.sort_by_key(|k| group_of(crate::config::OPTS.iter().find(|o| o.key == *k).unwrap()).rank());
+        let pl = places_of(&keys);
+        let at = |w: Line| pl.iter().find(|p| p.what == w).map(|p| (p.sheet, p.col, p.line)).unwrap();
+        let bk = keys.iter().position(|&x| x == "bark_pack").unwrap();
+        assert_eq!(at(Line::Head(Group::Tab(Cat::Campaign))), (0, 1, 8));
+        assert_eq!(at(Line::Row(bk)), (0, 1, 9));
+        assert!(!child_mark_in(&keys, &pl, bk, Some("more_barks")));
+        let o = crate::config::OPTS.iter().find(|o| o.key == "bark_pack").unwrap();
+        let l = well_lines(o.help);
+        assert!(l.len() <= WELL_LINES && l.iter().all(|x| x.len() <= WELL_CHARS), "{l:?}");
+    }
+
     /// Paginate past one sheet: a tab never starts on the last line of a column, a child stays under its parent, a
     /// long list goes on to sheet 2; no two lines share a place.
     #[test]

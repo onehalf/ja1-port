@@ -647,14 +647,17 @@ fn main() {
     // `./t dgconvert`); without them it stays off, before anything reads the switch (ja1logic::dg_mercs_on reads it
     // once). Insert #14013: config::dg_missing is the one rule (the setup page dims the same rows).
     for (key, env) in [("dg_mercs", "JA1_DG_MERCS"), ("dg_voices", "JA1_DG_VOICES"), ("dg_faces", "JA1_DG_FACES"),
-                       ("burst", "JA1_BURST"), ("micky", "JA1_MICKY")] {
+                       ("burst", "JA1_BURST"), ("micky", "JA1_MICKY"), ("more_barks", "JA1_MORE_BARKS")] {
         if std::env::var(env).is_ok_and(|v| v == "1") {
             let dir = argv.get(1).and_then(|e| std::path::Path::new(e).parent().map(|d| d.to_path_buf()));
             let miss = match &dir {
                 Some(d) => ja1front::config::dg_missing(key, d),
                 None => ja1front::config::dg_files(key).first().copied(),
             };
-            if let Some(f) = miss {
+            if let Some(f) = miss.filter(|_| key == "more_barks") {
+                ja1front::elog!("{key} off: no {f} (BARKS/ beside ja1-port or in the game folder, README \"Voice pack\")");
+                std::env::set_var(env, "0");
+            } else if let Some(f) = miss {
                 ja1front::elog!("{key} off: no {f} in the game folder (run dgconvert.sh / dgconvert.bat, README \"Deadly Games mods\")");
                 std::env::set_var(env, "0");
             }

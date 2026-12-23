@@ -17,7 +17,8 @@ For players:
   [Quiet pickup](#quiet-pickup), [Help card](#help-card-mod)
 - **Rules and campaign** (tabs RULES, CAMPAIGN): [Extras](#extras-115m-switches) (with Arrow keys and New
   Game+), [OverEnth fix](#overenth-fix-mod), [Cover](#cover-mod), [Sweep](#sweep-mod), [New traits](#new-traits-mod),
-  [Guns & ammo](#guns--ammo-mod-experimental), [Deadly Games mods](#deadly-games-mods)
+  [Guns & ammo](#guns--ammo-mod-experimental), [Deadly Games mods](#deadly-games-mods),
+  [More barks](#more-barks-mod-voice-pack)
 - **Tactical view** (tab DISPLAY): [Menu bar](#menu-bar-mod), [Enemy row](#enemy-row-mod),
   [Face marks](#face-marks-mod), [Hit chance](#hit-chance-mod), [Item ping](#item-ping-mod),
   [Event log](#event-log-mod), [Noises](#noises-mod); [UI revamp](#ui-revamp-mod-experimental) has only a line in
@@ -168,7 +169,7 @@ Every mod is off by default, except **Quick keys**, **Help card** and **Item voi
 | CONTROLS | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup, Help card |
 | DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises, A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance |
 | RULES | Fixes (with Old bandages), OverEnth fix, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Cover, Sweep (with Quest items) |
-| CAMPAIGN | New Game+, New traits (with Joke traits), Traits, Guns & ammo, DG mercs, DG voices, DG faces |
+| CAMPAIGN | New Game+, New traits (with Joke traits), Traits, Guns & ammo, DG mercs, DG voices, DG faces, More barks (with Barks) |
 
 Some options have no setup row. You change them on the MODS page of the H card in play: Face, Rsv AP, Unseen enemy,
 Last seen, Item voice, Sector intel, Edge scroll, Middle, Pan. UI revamp and its Scale have only a line in `ja1.cfg` for now.
@@ -636,6 +637,20 @@ A top strip with three buttons in place of six.
   - The well holds at most 9 busts (enemies in sight first). Enter still steps through all of them.
   - A click on a bust moves the view to that enemy (or to where your mercs last saw it).
   - Half a second on a bust shows its card under the strip.
+
+## More barks (mod, voice pack)
+
+Setup tab CAMPAIGN, row "More barks" (`more_barks`), with the row "Barks" (`bark_pack`) under it. Mercs get extra
+battle barks, and strained ones when hurt (health below 50) or winded (breath below 60). The row "Barks" picks the
+voice: S2 Pro, OmniVoice, VoxCPM2 (AI voices) or Orig (the 1994 barks). It is also live on the MODS page of the H
+card while "More barks" is on.
+
+- The barks are a separate download, `ja1-port-voices-v1.zip` (about 42 MB zipped, 59 MB unpacked).
+- Unzip it into the folder of `ja1-port`. It adds one folder, `BARKS/`. A subfolder under `ja1-port` or `BARKS/` in
+  the game folder also works.
+- Without the pack the row is dead (off and dim, cannot be switched on) and the game keeps `more_barks` off.
+- To remove the pack, delete `BARKS/`.
+- Missing profiles or kinds fall back to the original bark. It uses its own RNG and never changes game state.
 
 ## UI revamp (mod, experimental)
 
