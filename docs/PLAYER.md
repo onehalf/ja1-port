@@ -67,6 +67,7 @@ voice. [README-dev.md](README-dev.md) describes each one.
 | Campaign | CAMPAIGN | New Game+ (a fourth level), New traits with Joke traits (rules: [NEW_TRAITS.md](mods/new_traits.md)), Traits (how the traits show) |
 | Guns & ammo (experimental) | CAMPAIGN | One switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds (Ctrl + click on a stack marks the type that loads next), guns from dead enemies and new pictures. With Deadly Games also the Uzi and Micky, a gun dealer on some mornings, who sells gun kits. |
 | Deadly Games | CAMPAIGN | DG mercs, DG voices, DG faces |
+| Voice pack (separate download) | CAMPAIGN | More barks, with Barks (the voice) |
 | Games, quick saves, cheats | SETUP, GAME plate | several save folders, kept quick saves and cheats on a quick save |
 
 ## Deadly Games (optional)
@@ -78,6 +79,18 @@ the gun dealer and the picture of the Python (Guns & ammo) also need it.
 - Put its folder into `game/`, or leave it where GOG installed it. The setup screen finds it and converts it once
   by itself.
 - With only the Deadly Games installer, see `dgconvert.sh` / `dgconvert.bat` (needs Python 3).
+
+## Voice pack (optional)
+
+The setup row "More barks" (tab CAMPAIGN) gives the mercs extra battle barks, and strained ones when they are hurt
+or winded. The row "Barks" under it picks the voice: three AI voice sets, or ORIG for the 1994 barks. These barks
+are a separate download, so the game package stays small.
+
+- Download `ja1-port-voices-v1.zip` from the [voice pack release](https://github.com/onehalf/ja1-port/releases/tag/pack-voices-v1).
+- Unzip it into the folder of `ja1-port`. It adds one folder, `BARKS/`.
+- Start the setup screen and switch "More barks" on.
+
+Without the pack the row stays off and dim. To remove the pack, delete `BARKS/`.
 
 ## If it does not start
 
