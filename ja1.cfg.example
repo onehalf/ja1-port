@@ -221,4 +221,4 @@ dg_faces = off
 more_barks = off
 
 # Barks: Voice pack for More barks. S2 PRO / OMNI / VOX2: AI packs under BARKS/. ORIG: 1994 barks. (s2pro | omnivoice | voxcpm2 | orig)
-bark_pack = s2pro
+bark_pack = voxcpm2

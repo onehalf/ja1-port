@@ -642,12 +642,10 @@ A top strip with three buttons in place of six.
 
 Setup tab CAMPAIGN, row "More barks" (`more_barks`), with the row "Barks" (`bark_pack`) under it. Mercs get extra
 battle barks, and strained ones when hurt (health below 50) or winded (breath below 60). The row "Barks" picks the
-voice: S2 Pro, OmniVoice, VoxCPM2 (AI voices) or Orig (the 1994 barks). It is also live on the MODS page of the H
+voice: S2 Pro, OmniVoice, VoxCPM2 (AI voices, VoxCPM2 at the start) or Orig (the 1994 barks). It is also live on the MODS page of the H
 card while "More barks" is on.
 
-- The barks are a separate download, `ja1-port-voices-v1.zip` (about 42 MB zipped, 59 MB unpacked).
-- Unzip it into the folder of `ja1-port`. It adds one folder, `BARKS/`. A subfolder under `ja1-port` or `BARKS/` in
-  the game folder also works.
+- The voice pack is not published yet. It is a separate zip that adds one folder, `BARKS/`, beside `ja1-port`.
 - Without the pack the row is dead (off and dim, cannot be switched on) and the game keeps `more_barks` off.
 - To remove the pack, delete `BARKS/`.
 - Missing profiles or kinds fall back to the original bark. It uses its own RNG and never changes game state.

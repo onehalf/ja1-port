@@ -100,12 +100,10 @@ Every mod is a setup switch. All are off by default, except Quick keys, Help car
 | CAMPAIGN | Campaign | New Game+ (a fourth level), New traits and Joke traits, Traits (how the traits show) |
 | CAMPAIGN | Guns & ammo (experimental) | one switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds, guns from dead enemies, new pictures |
 | CAMPAIGN | Deadly Games | DG mercs, DG voices and DG faces; with Guns & ammo also the Uzi and the gun dealer Micky |
-| CAMPAIGN | Voice pack (optional download) | More barks: extra and strained merc barks in three AI voices ([voice pack release](https://github.com/onehalf/ja1-port/releases/tag/pack-voices-v1)) |
 | SETUP, GAME plate | Games, quick saves, cheats | several save folders, kept quick saves, cheats on a quick save |
 
 The Deadly Games rows need your own copy of **Jagged Alliance: Deadly Games**:
 [docs/PLAYER.md](docs/PLAYER.md) tells you how to add it.
-The voice pack is a separate zip: unzip it into the ja1-port folder ([docs/PLAYER.md](docs/PLAYER.md)).
 
 [docs/README-dev.md](docs/README-dev.md) describes each mod, and [docs/mods/new_traits.md](docs/mods/new_traits.md)
 each trait. In the package these files are `README-dev.md` and `NEW_TRAITS.md`.
@@ -192,7 +190,5 @@ Jagged Alliance is a trademark of its owner (THQ Nordic). This project is not af
 owner or by Sir-tech / Madlab. It ships no game files: no art, sound, music, maps or speech. The source holds
 some short interface messages and small rule tables that the port needs and that it does not read from `JA.EXE`.
 Everything else comes from the files of a copy you own.
-
-The optional voice pack is a separate download, not part of the game package: new lines spoken by AI voice models.
 
 The code is licensed under the [GNU General Public License v3.0](LICENSE). Third-party parts: [THIRD_PARTY.md](THIRD_PARTY.md).
