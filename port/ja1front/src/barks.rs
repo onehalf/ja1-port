@@ -294,10 +294,12 @@ mod tests {
     fn write_fixture(tag: &str, p: u8, items: &[(&str, u8)]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ja1_barks_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("BARKS")).unwrap();
+        // The folder of the active voice (the default of bark_pack), so a new default needs no new fixture.
+        let sub = dir.join("BARKS").join(pack_dir(pack()).unwrap());
+        std::fs::create_dir_all(&sub).unwrap();
         let members: Vec<(String, Vec<u8>)> = items.iter().map(|&(n, b)| (n.to_string(), vec![b; 16])).collect();
         let arc = crate::dgconvert::arc_write(p.to_string().as_bytes(), &members, members.len().max(79) + 1);
-        std::fs::write(dir.join("BARKS").join(p.to_string()), arc).unwrap();
+        std::fs::write(sub.join(p.to_string()), arc).unwrap();
         dir
     }
 

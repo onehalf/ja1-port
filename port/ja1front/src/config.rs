@@ -546,10 +546,11 @@ pub const OPTS: [Opt; 70] = [
     // download (barks.rs; main.rs turns it off and the setup row is dead without it, dg_missing).
     Opt { key: "more_barks", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_MORE_BARKS", values: ONOFF, default: 0,
           label: "More barks", help: "Extra merc barks, regular and strained when hurt or winded. Needs the voice pack." },
-    // Live voice-pack selector for more_barks (S2 Pro / OmniVoice / VoxCPM2 / Original 1994 barks).
+    // Live voice-pack selector for more_barks (S2 Pro / OmniVoice / VoxCPM2 / Original 1994 barks). Default VoxCPM2:
+    // the best approval in the #137 bark review.
     Opt { key: "bark_pack", cat: Cat::Campaign, parent: Some("more_barks"), live: true, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_BARK_PACK",
           values: &[("s2pro", "s2pro", "S2Pro"), ("omnivoice", "omnivoice", "Omni"), ("voxcpm2", "voxcpm2", "Vox2"), ("orig", "orig", "Orig")],
-          default: 0,
+          default: 2,
           label: "Barks", help: "Voice pack for More barks. S2 PRO / OMNI / VOX2: AI packs under BARKS/. ORIG: 1994 barks." },
 ];
 
@@ -1783,10 +1784,10 @@ mod tests {
         assert!(o.live);
         assert_eq!(o.kind, Kind::Content);
         assert_eq!(o.b113, 0);
-        assert_eq!(o.default, 0);
+        assert_eq!(o.default, 2);
         assert_eq!(o.env, "JA1_BARK_PACK");
         let mut v = OPTS.each_ref().map(|x| x.default);
-        assert!(write(&v).contains("\nbark_pack = s2pro\n"));
+        assert!(write(&v).contains("\nbark_pack = voxcpm2\n"));
         for (j, name) in ["s2pro", "omnivoice", "voxcpm2", "orig"].iter().enumerate() {
             v[k] = j;
             let t = write(&v);
@@ -1794,6 +1795,6 @@ mod tests {
             assert_eq!(parse(&t, &mut vec![])[k], j);
             assert_eq!(index_of(o, Some(name)), j as u8);
         }
-        assert_eq!(index_of(o, None), 0);
+        assert_eq!(index_of(o, None), 2);
     }
 }

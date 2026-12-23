@@ -9,6 +9,7 @@
 # The port also finds BARKS/ in the game folder or one folder under the program (an "Extract All" subfolder).
 # The pack is not in git (about 60 MB of audio) and has its own release tag, pack-voices-VERSION (not v*, so
 # release.yml does not run). Publish it by hand:
+#   ONLY after the maintainer approved the voices and said "publish the voice pack":
 #   gh release create pack-voices-v1 dist/ja1-port-voices-v1.zip dist/ja1-port-voices-v1.zip.sha256 \
 #     --title "Voice pack v1 (optional)" --notes-file build/ja1-port-voices-v1/BARKS/README.txt --latest=false
 set -e

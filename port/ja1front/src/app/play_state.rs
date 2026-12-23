@@ -212,24 +212,36 @@ pub(crate) struct PlayWin<'a, 't> {
     pub r0: i32,
     pub wide_on: bool,
     pub wide_stone: Vec<u8>,
+    // Insert #15263 part 2c: the minimap terrain of (sector, tileset).
     pub mini_cache: Option<((u8, u8), Vec<u8>)>,
     pub band_cache: BandCache,
+    // Rule 5 step 1: the shown view's first tile and the 1.13b view it last saw (uirevamp::follow).
     pub wide_last: Option<((i32, i32), (i32, i32))>,
+    // Insert #15269: the sector of the last shown view (a new one = a sector entry: the whole squad is the focus).
     pub wide_sector: Option<u8>,
+    // #98 rule 7 smooth scroll: the running pan (start time, start offset in pixels).
     pub wide_pan: Option<(Instant, (i32, i32))>,
     pub wide_zoom: u32,
+    // Insert #15732 B26: the zoom message ("ZOOM N", the message box look on its canvas place) and when it started.
     pub zoom_msg: Option<(u32, Instant)>,
     pub zoom_msg_said: Option<u32>,
     pub zoom_seen: Option<u32>,
     pub zoom_corner: Option<(i32, i32)>,
     pub wide_pick: Option<u32>,
+    // Insert #15732 B20: a fade in of the tactical screen (steps, from, to) that waits for the next tactical frame,
+    // when the canvas shows it: only that frame has the canvas of the new view (else the 320 x 200 frame showed).
     pub fade_in_due: Option<(i32, i32, i32)>,
+    // #103 map desk (Insert #15075): the day map as the desk while ui_revamp is on and the canvas is >= 960 x 540.
     pub desk: Option<Desk>,
     pub desk_ate: bool,
+    // #103 map desk rule 6: a SECTOR plate - / + press: the map mode to put back once the map click ended, and the
+    // map buttons that the left release ends (the - wood is the map's right button).
     pub desk_mode_back: Option<i32>,
     pub desk_release: Option<i32>,
     pub desk_last: Option<DeskLastKey>,
     pub desk_fonts: Option<Arc<PanelData>>,
+    // #103 guard window (Insert #15093): key M opens the guard screen as a window over the tactical canvas while
+    // ui_revamp is on and the canvas is >= 960 x 540. Its place stays for the next open (rule 2).
     pub gwin: Option<GwOpen>,
     pub gwin_last_pos: Option<(i32, i32)>,
     pub gwin_art: Option<Vec<u8>>,
@@ -242,62 +254,96 @@ pub(crate) struct PlayWin<'a, 't> {
     pub drag_drawn: Option<Option<(u8, i32, i32)>>,
     pub ticks_done: u64,
     pub after_guard: bool,
+    // Op 345 disarm_ask (combat.md "Disarming an explosive"): the merc-face question box (PANEL_P.PCC) over the
+    // tactical screen as last drawn; the game waits for the answer.
     pub last_frame: Vec<u8>,
     pub speed_log: bool,
     pub hover_seen: (i32, u128, bool),
     pub last_blink: Option<u8>,
     pub last_tile: Option<(usize, i16)>,
     pub last_clock: Option<i32>,
+    // Clicks and keys wait for the next pass with a tick; they run before that pass's ticks, in order.
     pub inputs: Vec<Input>,
     pub drawn_left: bool,
     pub last_step: Option<u32>,
+    // The slot whose stat popup shows while the left button is held (the game stops meanwhile).
     pub held: Option<u8>,
+    // Key S (panel.md "Key S: all stat popups"): the slots whose popups show until a key or a mouse button.
     pub stat_keys: Option<Vec<u8>>,
+    // Insert #15513 part 3: the stat cards of the last frame on the ui_revamp canvas (stderr only on a change).
     pub stat_said: Vec<String>,
+    // #79 Insert #14238 item 10: the mark socket under the mouse since when (real time), and "closed" (a key or a
+    // mouse button closed the card; it opens again only on the next socket).
     pub mark_hover: Option<(MarkSocket, Instant)>,
     pub mark_shut: bool,
     pub mark_open: bool,
+    // Insert #15263 part 2b: the canvas place of the open mark card is logged once per card.
     pub mark_wide_said: bool,
     pub row_wide_said: bool,
     pub wide_row_said: Option<(usize, i32)>,
     pub wide_clock_said: Option<(i8, i8)>,
     pub wide_marks_said: Option<(Vec<(i32, i32)>, (i32, i32))>,
     pub mark_press: bool,
+    // #83 mod enemy_row (Insert #14410): the row is display only for the mouse. Enter / Shift+Enter show one enemy's
+    // card + frame: (enemy slot, since when, line written); the enemy of the last Shift+Enter.
     pub row_show: Option<(usize, Instant, bool)>,
+    // #97 Insert #14955 (menu_bar + enemy_row): the strip row's socket under the mouse (place, slot, since when), its
+    // card shown, and the tile of a left press on a socket (sent at the release).
     pub row_hover: Option<(usize, usize, Instant)>,
     pub row_card: bool,
     pub row_press: Option<i32>,
+    // #98 ui_revamp rule 7: the held middle button over the wide map (setup row "Middle").
     pub mid_hold: Option<MiddleHold>,
     pub row_grey_last: Option<usize>,
+    // #80 mod hold_hint: the press point and the start of a right hold on the map (real time), the box shown once.
     pub hint_hold: Option<((i32, i32), Instant)>,
     pub hint_shown: bool,
+    // Insert #15263 part 2b: the canvas pixel of that press with ui_revamp (the hint box goes there on the canvas).
     pub hint_canvas: Option<(i32, i32)>,
     pub hint_wide_said: bool,
+    // #80 mod hold_actions (Insert #14198 todo 6): the mouse motion of the open right hold (window pixels, the sum of
+    // the events' relative motion, so a press at a view edge or at the mouse limit still moves).
     pub hold_rel: (i32, i32),
     pub stat_wait: WindowWaitKey,
+    // panel.md "The switch view": the slot whose switch view is up (the game is Locked meanwhile).
     pub switch_ui: Option<SwitchUi>,
     pub right_press: Option<(i32, i32)>,
+    // cursor.md right step 3.1: the turn's wait for the left button reads only the mouse, so a right release in it ends
+    // the hold at the poll with the left button up (Insert #14562: the hold stayed open and the cursor stuck).
     pub hold_right_up: bool,
     pub left_held: bool,
+    // #107 event_log: the buttons pressed outside the log window and still down, the last mouse point outside it.
     pub log_hold: u8,
     pub log_last: (i32, i32),
     pub log_kept: bool,
     pub map_press: bool,
+    // Insert #15263 part 2c (b): the CROUCH button label last drawn (the log line on a change).
     pub act_label: Option<(&'static str, usize, u8, [u8; 2], u8, u8)>,
+    // StripClick 0x54F3C ends in WaitLeftUp or WaitRightUp: the button of that wait, 0 = none.
     pub strip_wait: i32,
+    // PressPanelButton 0x35DA4 stops the game until the release, once the pressed face shows.
     pub strip_face_shown: bool,
+    // OverviewMouse 0x24630 reads the left button as a level and has no wait of its own: while the button stays down after a
+    // press on the overview, each pass acts on the place under the mouse (live in the original, issue #31).
     pub ov_press: bool,
+    // A left press in the enemies' turn: 0x141EC skips it, but the button is a level (live, issue #31).
     pub turn_press: bool,
+    // Insert #14397 todo 1: the place and time of the last margin move (viewmode::margin_late).
     pub margin_wait: Option<((i32, i32), Instant)>,
+    // Bug 12-04 (the maintainer: the pointer stuck between the log and the portrait frame): the pointer came onto the strip beside
+    // the map from the event log window. The log covers the map's edge column, so the margin rule counts it as the map.
     pub from_log: bool,
     pub mouse_reads: bool,
+    // Check aid (window_turn_win): the cursor tile at each change, `cursor tile T` on stderr.
     pub tile_seen: Option<i32>,
     pub tile_log: bool,
     pub shown_selected: u8,
     pub shown_view: u8,
+    // The action of the top-strip button held down (done on release).
     pub strip_action: Option<StripAction>,
     pub strip_hold: Option<ButtonHold>,
     pub map: MapUi,
+    // strategic.md "Start the day": the start button of the day loop's map is held down.
     pub start_down: bool,
     pub ptrs: Rc<Cell<WinPtrs>>,
 }
@@ -871,6 +917,8 @@ pub(crate) fn install_host_callbacks(st: &mut PlayWin<'_, '_>) {
     }
 }
 
+/// Play in the window `g`; returns true when the office's Leave ended the game (the main menu opens again), false
+/// when the window closed.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn play_window(
     iso: &str,
