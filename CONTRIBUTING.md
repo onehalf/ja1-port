@@ -15,7 +15,7 @@ The target is the 1.13b game, "faithful-ish": the original's behaviour exactly, 
   against the asm, because it is often wrong (argument lists, junk CONCATs).
 - **Keep the behaviour, bugs too.** Do not fix a bug silently and do not add new differences. A bug goes into
   [docs/original_bugs.md](docs/original_bugs.md). A fix belongs behind the setup switch "Fixes" (1.15m fixes
-  F01..F75, port fixes P01..P27; see [THIRD_PARTY.md](THIRD_PARTY.md)).
+  F01..F75, port fixes P01..P28; see [THIRD_PARTY.md](THIRD_PARTY.md)).
 - **Platform code is free.** DOS, mouse-driver and other platform code may be replaced or left out, after a check
   that it has no purpose a player sees.
 - **Port code stays platform agnostic.** No `/tmp`, `/proc` or `/dev` paths, no `std::os::unix`, no `libc`, no
@@ -90,7 +90,7 @@ to make your own.
 
 ## What is not in this repository
 
-The development history (about 1,300 commits, the issue tracker and the review notes) stays private.
+The development history (about 2,000 commits, the issue tracker and the review notes) stays private.
 
 - **Issue numbers**: some comments in the code carry numbers such as `#24`. They point to that history, so you can
   ignore them.

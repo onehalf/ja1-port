@@ -269,7 +269,7 @@ one constant in port/ja1logic/src/perks.rs.
 
 ## OverEnth = relentless (the strategy guide's name)
 
-The 1995 strategy guide (docs/guide/md/s012.md, Chart 1 legend) names value 3 **OverEnth**: "Merc refuses to move
+The 1995 strategy guide (docs/guide/md/s012.md, not in this repository; Chart 1 legend) names value 3 **OverEnth**: "Merc refuses to move
 once he has fired at a target until that target is dead. He may also threaten to kill another merc or attempt to
 during the night if they remain on the same team." Chart 1 (s015.md) gives OverEnth to the same five mercs as
 profile `+0x2F` = 3 (Fidel, Screw, Leech, Skitz, Reuban). The first sentence is the MoveMercTo / UseItemAt rule of

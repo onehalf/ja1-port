@@ -244,13 +244,13 @@ aim_clicks, aim_limits = [0], [0, 0, 0]
 
 
 def aim_click_sound(em, *r):
-    """ClickSound 0x5C880 inside AimLoop: one per right click (play.rs answers Right with one; window_aim_hold counts it)."""
+    """ClickSound 0x5C880 inside AimLoop: one per right click (play/runtime.rs answers Right with one; window_aim_hold counts it)."""
     aim_clicks[0] += in_aim(em)
     return 0
 
 
 def aim_limit(em, eax, edx, ebx, ecx):
-    """SetMouseLimit? 0x682AC inside AimLoop: first the mouse's own place (main.rs holds it there), at the end the screen."""
+    """SetMouseLimit? 0x682AC inside AimLoop: first the mouse's own place (app/play_events.rs holds it there), at the end the screen."""
     if in_aim(em):
         mx, my = em.r32(em.rt(0x229D00)), em.r32(em.rt(0x229D04))
         pin = (eax, edx, ebx, ecx) == (mx, my, mx, my)

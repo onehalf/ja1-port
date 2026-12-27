@@ -13,8 +13,8 @@ The port runs its real steps: ja1f_playloop_run = Play::day_steps, day_enter, ab
 with a real save folder; its trace comes from those functions, its files are checked at the end.
 Compared: all lines in order, with g_day and the mark at each step; the difficulty and the A.I.M. link after a new game; which
 day files exist at the end (the original's from the stub log). Not compared: what the callees do (each has its own diff test),
-byte 0x92E4F (no port field: boxes save it, only tactical code clears it), the 2000 ms wait before a win (main.rs win_window; the
-script does not wait), the main sound bank after a new game (window: sound::screen_main). The window host in main.rs runs day_steps,
+byte 0x92E4F (no port field: boxes save it, only tactical code clears it), the 2000 ms wait before a win (app/balloons.rs win_window; the
+script does not wait), the main sound bank after a new game (window: sound::screen_main). The window host in app/play_day.rs runs day_steps,
 day_enter, abort_day and continue_day too; its game end (end_window, win_window) is its own copy of game_end and does not run here.
 Exits 1 on mismatch.
 """

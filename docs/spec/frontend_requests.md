@@ -5,6 +5,7 @@ middle of a rule, the library must ASK the front-end and wait for it. This list 
 requests. It is a DRAFT (2026-10-19): it comes from the screen, sound and timing routines that the tested game
 logic calls. Entries marked "unknown" are calls whose purpose is not analysed yet; each one is analysed when the
 port needs it.
+The port now exists: [port_api.md](port_api.md) describes the actual interface and its host ops.
 
 Interrupts and reactions happen between animation steps, so animation timing belongs to the request list too:
 the library decides when a step happens, the front-end only shows it.

@@ -527,7 +527,7 @@ decimal.
    redraw 1); S +0x1A5 = MercMaxAP (S); the bottom strip redraws S's portrait.
 3. **K (kill)**: o = occupant (T); when o < 0x40: TakeDamage (record o, height 0x1356, damage 99, kind 1 bullet,
    attacker 0x40, tile 0xC41) (combat.md TakeDamage).
-4. **@ (break)**: BreakObject (T, object = T's object byte t1, sound 1) (doors.md).
+4. **@ (break)**: BreakObject (T, object = T's object byte t1, sound 1) (combat.md "Doors").
 5. **Ctrl+T (teleport)**: S moves to T: S's old tile is vacated; S's tile = T; S's animation stops (StopAnim
    (S, 1)); S +0x120 = 0xC41; S x2 / y2 and x / y = the column / row coordinates of T (TileToX / TileToY); T gets
    S as its occupant; S's object / ground bytes under it and their classes (+0x1B1.. +0x1B7) are read again from T

@@ -682,7 +682,7 @@ Blast kind of a type y (a byte): 0 if y ≤ 0x15; y − 0x12 if y ≤ 0x1B; 2 if
 3. ap = low byte of host op 17 action_ap(slot, tile 0xC41, flag 1). +0xEF = ap.
 4. If s8 +0x1A5 > s8 ap and +0x16A ≠ 0: v = (ap + 4) as a byte; +0xEF = v; if s8 v > s8 +0x1A5: +0xEF = +0x1A5.
 
-Op 17 stays a host call (the AP cost of every item use is not yet in the library).
+In this batch op 17 stayed a host call; batch 12 ("Action AP") made it a library op.
 
 ## Batch 10: radio result (op 33 becomes a library op)
 

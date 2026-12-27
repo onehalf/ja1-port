@@ -82,7 +82,7 @@ Then with *new* = alert (signed):
 **In water**: groundUnder ≥ 0x6C and objectUnder is not 0x1C or 0x1F. **In gas**: bit 0x80 of byte 5 of the
 soldier's tile, unless item entry 3 is 0x28 (mask).
 
-**Idle** (the host op idle; spec for when it is ported): if the soldier's record byte +0x1FE is set, it forgets its
+**Idle** (the library op idle, op 1): if the soldier's record byte +0x1FE is set, it forgets its
 attack: attack target slot and the slot at +0x1C2 become "none" (0x40), byte +0x1BE 0, the last target tile and
 the word at +0xDC "no tile"; then, if the current animation is one that steps on (column 2 of the per-animation
 table, 8 bytes per animation), the animation state advances one step (not yet specified).

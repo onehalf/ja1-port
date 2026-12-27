@@ -216,7 +216,7 @@ Writers and readers are port functions (file: function). V = values seen in the 
 | 0x07 | C | water-supply stage | 0 1 2 | guide_advice (tip 2); day_verdict | rating, guide_advice, wal_story, day_verdict |
 | 0x08 | D | burial-ground stage | 0 1 2 | guide_advice (tip 3); day_verdict | rating, guide_advice, day_verdict |
 | 0x09 | F | Brenda's lab stage | 0 1 2 | guide_advice (tip 4); day_verdict | rating, story_sector, sector_value, guide_advice, day_verdict |
-| 0x0A | H | blight stage | 0 1 2 | story_day; day_verdict; lib.rs playloop_run (gate_endings hook, JA1 day-end test only) | rating, story_day, day_verdict, wal_story, walter |
+| 0x0A | H | blight stage | 0 1 2 | story_day; day_verdict; ffi/screens.rs playloop_run (gate_endings hook, JA1 day-end test only) | rating, story_day, day_verdict, wal_story, walter |
 | 0x0B | G | Brenda-missing stage (code: "ransom") | 0 1 2 | guide_advice (9a); day_verdict | rating, win_vars, story_sector, sector_value, setup_sector, radio_result, story_day, ransom_open, walter, day_verdict, guide_advice |
 | 0x0C | E | headstone stage | 0 1 2 | guide_advice; day_verdict | rating, guide_advice, wal_story, day_verdict |
 | 0x0D | L | plant-2 warning said | 0 1 2 | guide_advice | attack_weight, sector_value, guide_advice |

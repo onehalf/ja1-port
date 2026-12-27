@@ -1,6 +1,6 @@
 # Keys and mouse
 
-This page is for players. It lists every key and click of the game, screen by screen, for version 1.2 of the
+This page is for players. It lists every key and click of the game, screen by screen, for version 1.3 of the
 port. The keys are those of the original game 1.13b, plus the keys that the port's mods add.
 
 - A key or click with "(mod: Name)" exists only in the port. It works only while the setup row "Name" is on. A mod
@@ -75,7 +75,7 @@ On this page: [Tactical](#tactical) · [Tactical (fight)](#tactical-fight) · [I
 | Key / click | What it does |
 |---|---|
 | Mouse wheel (mod: Quick keys) | On the help card (H): one notch moves the MODS row mark; Shift + wheel shows the next or the previous page (MODS: sheet). |
-| Middle click on a merc portrait (mod: Quick keys) | Chooses that merc and centers the view on them, also when they are on the screen (H card row "Face" = Look: centers the view only, the selected merc stays). |
+| Middle click on a merc portrait (mod: Quick keys) | Chooses that merc and centers the view on them, also when they are on the screen (H card row "Face" = Center: centers the view only, the selected merc stays). |
 | B (mod: Face marks) | Moves the merc marks: portrait corners, then a row beside the portrait, then only in the card. The choice stays after a restart. With a burst gun in the hand (mod: Guns & ammo), B sets bursts instead. |
 | B (mod: Guns & ammo, burst gun in the hand) | Sets the gun of the selected merc (Uzi, Thompson, MP5 or Steyr AUG) to bursts of 3 shots, or back to single shots. A burst costs 3 AP more than a shot, 2 AP more with the Thompson. Three cartridges on the gun box mean burst; they are dark when fewer than 3 rounds are left, and then the gun fires one. Also works while you aim. |
 | Left click on the three cartridges of a burst gun (mod: Guns & ammo) | The same as key B: the lower right corner of the gun box at the bottom left. A click on the rest of the box picks the gun up, as in 1.13b. |
@@ -89,7 +89,7 @@ On this page: [Tactical](#tactical) · [Tactical (fight)](#tactical-fight) · [I
 | Left, Right, or a click on a tab (help card) | Changes the page. H opens the card again on the page it showed last. |
 | Up, Down + Enter, or a click on a row (help card, MODS page) | Switches that row. ja1.cfg keeps the choice. The other options change on the setup screen. |
 | H, Escape, or a click outside the card (help card) | Closes the card. A click inside the card does nothing else. |
-| H with Help card off | Opens the MODS page alone while Quick keys, Turn warning, UI revamp, Face marks or Enemy row is on, so their MODS-only rows stay in reach. MENU, MODS (mod: Menu bar) does the same. |
+| H with Help card off | Opens the MODS page alone while Quick keys, Turn warning, UI revamp, Face marks or Enemy row is on, or Item voice is off, so their MODS-only rows stay in reach. MENU, MODS (mod: Menu bar) does the same. |
 | Ctrl + mouse wheel (mod: UI revamp) | One notch up shows the map one zoom step closer, down one step farther, kept on the map spot under the mouse. The strip, faces and windows keep their size. The port keeps the zoom for the next start. |
 | PgUp, PgDn (mod: UI revamp) | PgUp shows the map one zoom step farther (more of the sector), PgDn one step closer, kept on the map spot in the middle; from 1x to 8x, never past the sector and its border band. The strip, faces and windows keep their size, the view modes of 1.13b do not change. The port keeps the zoom for the next start. |
 | Mouse wheel over the map (mod: UI revamp) | One notch moves the map one step up or down, the same as an arrow key; Shift + wheel moves it left or right. |

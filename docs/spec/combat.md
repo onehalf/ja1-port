@@ -792,11 +792,11 @@ hp / (+0x1F2 + 10) + 1.
 
 **Drowning**: in a deep-water animation with energy 0. The first time the soldier only says a line (and
 practises stat 4); after that it takes Random(10) + 2 + Random(10) damage per turn (doubled for +0x19C = 5), kind 2;
-when it dies a death routine runs (not yet specified).
+when it dies a death routine runs (see "Death" below).
 
 ## Getting up after a collapse
 
-What a player sees: a water snake attacks a soldier in deep water, and the soldier fights it (the snake and the knife: strategy guide docs/guide/md/s013.md, merc columns RK = "the chance of automatically readying a knife while encountering a snake while moving through water", KS = "the base chance of defeating a snake when attacked"; the attack starts in soldier_update.md step 11, chance per sector). A collapsed soldier (hp above 0, in play, conscious) rolls to get up when its animation reaches that step. It makes
+What a player sees: a water snake attacks a soldier in deep water, and the soldier fights it (the snake and the knife: strategy guide docs/guide/md/s013.md (not in this repository), merc columns RK = "the chance of automatically readying a knife while encountering a snake while moving through water", KS = "the base chance of defeating a snake when attacked"; the attack starts in soldier_update.md step 11, chance per sector). A collapsed soldier (hp above 0, in play, conscious) rolls to get up when its animation reaches that step. It makes
 a small noise (kind 3, loudness 7). A knife (0x0F knife or 0x10 combat knife; item names docs/help/item_lines.tsv) in hand helps; otherwise each pocket holding one
 is moved to the hand when two Random(100) rolls both fall below dexterity, or always for soldiers that are not hired
 mercs (profile 0x3C or above) or of AI type 1. One time in five (Random(5) = 0) it only plays a struggle animation.
@@ -817,7 +817,7 @@ When the attack animation reaches the blow, the attacker becomes the acting sold
 - **No soldier on the attack tile**: in the story sector a blow at object 0xAE starts a story event. Nothing else.
 - **A soldier**: it is marked as attacked; a merc attacker practises stat 3. The blow cannot miss (chance 99, height
   0x1356) when the target is on the attacker's side, does not see the attacker, or has less than 15 hp. Otherwise
-  the chance comes from the melee chance rule (not yet specified) with the attacker's aim, and the blow lands at
+  the chance comes from the melee chance rule (ai.md "Melee hit chance") with the attacker's aim, and the blow lands at
   height Random(2500) + 2500.
 - Random(100) below the chance hits. Damage = (weapon damage + Random(31) − 15 + (level − 1) × 2 +
   ((hpMax − hp − wounds) / 2 + hp − 50) / 5 + (chance − roll) / 5) × weapon condition / 100, at least 1; it is dealt

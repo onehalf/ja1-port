@@ -1182,7 +1182,7 @@ of the record of `selected` (the box the item came from in step 3 above), the cu
 shape becomes the (now empty) cursor type, `drop_answer` = w_682ac(0, …) (the mouse is free again) and the flag =
 0. Else nothing. Evidence: CursorItemBack? 0x53660 (0x92DCC, 0x955C9, g_cursorItem 0x222B50, strip box byte
 0x92E73 → entry byte 0x93D59 + box, CopyBytes12 0x47090 (EAX destination), DropItem 0x470B0, SetMouseShape?
-0x674B0, 0x682AC → 0x229D18). Front-end: play.rs cursor_back_raw (stderr `cursor back slot S entry E`); smoke step
+0x674B0, 0x682AC → 0x229D18). Front-end: play/host.rs cursor_back_raw (stderr `cursor back slot S entry E`); smoke step
 strip (`opt back`).
 
 ### The Control Panel (key F10, `opt` button)

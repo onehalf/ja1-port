@@ -9,7 +9,7 @@ ja1-port JA1.gog JA.EXE --script SAVE|menu SEED SCRIPT OUT     # the whole scrip
 ja1-port JA1.gog JA.EXE --serve  SAVE|menu SEED LOG OUT        # the script lines from stdin
 ```
 
-Both run the same play loop (`fn script` in `port/ja1front/src/main.rs`). With `--script`, each run of a test
+Both run the same play loop (`fn script` in `port/ja1front/src/app/script.rs`). With `--script`, each run of a test
 replays all lines of the day from the start. With `--serve`, the test player keeps one process per start save and
 sends only the lines that are new since its last run.
 

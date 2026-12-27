@@ -13,7 +13,7 @@ all of them.
 
 - **Off** (default): the game as 1.13b, bugs included.
 - **1.15m**: the fixes of the unofficial 1.15m patch, with ids from F01 to F75.
-- **All**: 1.15m plus the fixes of the port, with ids from P01 to P27.
+- **All**: 1.15m plus the fixes of the port, with ids from P01 to P28.
 - **none**: the bug has no fix.
 
 [THIRD_PARTY.md](../THIRD_PARTY.md) lists every fix: the F ids in the section "Unofficial patch 1.15m", the P ids
@@ -63,6 +63,7 @@ in the section "Port fixes".
 | Explosion marks | After an explosion, some of the scorch and rubble marks that the game meant to leave on walls and objects never appear. | Not proved | none |
 | Broken charges | Three of the demolition charges in the plant sectors 23 and 26 are broken. When the mission charges go off, each of them makes only a small puff of smoke, does no damage and leaves no crater. | Forced | P16 fixes the charge in sector 26 |
 | Item on an empty spot | A certain A.I.M. merc leaves the team with a strobe or a plastic bag in one particular pocket. Later, a merc who uses an item on a spot with nothing on the ground can call the enemies to that spot (strobe) or open and close doors (plastic bag), as if that item lay there. | Forced | P08 |
+| Door cursor | The mouse rests on a door while you use a tool, for example the lock pick. The cursor flickers between the door picture and the tool picture. | Not proved | P24 |
 
 ## Island map, guards and day end
 
@@ -80,6 +81,8 @@ in the section "Port fixes".
 | Plant capacity (first plant) | Your first repaired processing plant starts to work. The speech of the guide about the new capacity is lost. His face (or an empty caption box) shows with no voice and no words until you press a key or click. | Forced | none |
 | Plant capacity (end of day) | On a day when your plant capacity goes up while your home plant does not work yet, the end-of-day remark of the guide is lost. His face shows for less than a second with a short piece of another voice line and no words. | Forced | P20 |
 | Extra guard marks | After you send guards from the guard screen, the island map shows extra guard marks on the target sector until you next open the guard screen. | Not reachable | none |
+| Scroll after the guard screen | You leave the guard screen with a key while the pointer is over the map. After that, the tactical view does not scroll at the left, right and top edges of the screen. | Seen | P25 |
+| Guards on the way | Each guard who walks to a sector shows twice on the island map. A long row of guard marks runs into the next sector or off the map. | Not proved | P27 |
 
 ## Mercs, training and stats
 
@@ -100,6 +103,7 @@ in the section "Port fixes".
 | Key E, full store | On the assignment screen, key E (put all items in the store) destroys an item when the store already holds 99 or more of that kind. The item leaves the merc and never reaches the store. | Forced | P06 |
 | Store list, first item | In the item store, you take out the only item the store holds. Later, taking out another item can make the items listed after it vanish from the store. | Seen | none |
 | Store list, new items | On the assignment screen, the item store was empty and new items were put in. When you take out an item from the middle of the list, an item can vanish from the store. | Seen | none |
+| Item across the map | A merc who is not the selected one picks up an item. You leave the inventory screen with a right click on the bottom strip and still hold the item. You can then drop it on the selected merc from across the map. | Not proved | P28 |
 
 ## Speech and sound
 
@@ -115,6 +119,7 @@ in the section "Port fixes".
 | Inventory remark | With Subtitles on, a long remark from the inventory ("No Room", "Empty") stops in the middle while its text box shows. The end of the word plays only after the box goes. | Seen | P12 |
 | Battle sound | A battle sound on the map box stops after about 3 seconds, even when the recording is longer. | Forced | P13 |
 | Two-part message | With voices off, the second half of a two-part message of the guide or Brenda stays on screen as long as the first half needs, not as long as its own text needs. | Not proved | none |
+| Wrong letters in the texts | Ivan's Russian lines have many wrong letters. Five English lines have a double word or a spelling mistake. | Seen | P26 |
 
 ## Menus and other screens
 
@@ -125,3 +130,4 @@ in the section "Port fixes".
 | A.I.M. money warning | At A.I.M., the warning that an interview leaves you too little money for the helicopter never shows. | Not proved | none |
 | A.I.M. name line | On the A.I.M. screen, a thin line above the name of the merc shows a few wrong pixels, taken from the bottom of the screen. | Seen | P10 |
 | Item at the top edge | You hold an item with the mouse at the very top of the screen. The game writes a few item pixels into computer memory outside the screen. Nothing visible goes wrong in the port. | Seen | none |
+| A.I.M. gear page | You click an item on the gear page of a merc who is on your team, on assignment or dead. Open eyes appear on the dark face. | Not proved | P23 |

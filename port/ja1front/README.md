@@ -30,7 +30,7 @@ Modes with a window:
 
 | Mode | What it does |
 |---|---|
-| (no arguments) | the game: finds the game folder, plays the title films, opens the main menu |
+| (no arguments) | the game: finds the game folder, opens the setup screen (unless "Setup first" is off), then the title films and the main menu |
 | `--setup` | the setup screen (play settings in `ja1.cfg`), then the game |
 | `--menu [SAVE_DIR]` | the window at the main menu |
 | `--play SAVE [SEED] [--png OUT]` | the window from a day save; no SEED = the clock, as the original |
@@ -73,21 +73,20 @@ seed, count of random numbers drawn). SEED = start seed (decimal u32). Works wit
 
     ./target/release/ja1-port ../../rom/JA1.gog ../../rom/JA.EXE --play SAVE [SEED] [--png OUT]
 
-enters the sector the same way (no SEED = the clock) and shows it with its soldiers in the window (arrows scroll,
-Escape quits), or writes the 14 x 12 tile view to OUT. The first view is the world's view_x / view_y.
+enters the sector the same way (no SEED = the clock) and plays the game in the window from there
+([keys.md](../../docs/keys.md)), or writes the screen to OUT. The first view is the world's view_x / view_y.
 
 ### The host at sector entry
 
 The host (`src/host.rs`, world_load.md section 7) answers these ops:
 
 - 86 open_patch, 87 read, 88 close, 96 seek: from the CD image.
-- 92 open_tmp = -1.
-- 93 sector_resets = one random(3).
-- 89 / 94 / 95 = 0.
+- 92 open_tmp: the kept sector file of that sector, else -1.
+- 89 / 93 / 94 / 95 / 198 / 315 = 0.
 - Any other op (and 47 div_zero) stops with an error that names the op.
 
-A sector with a saved sector file (sectors row byte 0xA9 != 0) is refused. `host_ops` = 0. Random numbers: section
-5 (Watcom rand).
+A sector with a saved sector file (sectors row byte 0xA9 != 0) is refused when no such file is kept.
+`host_ops` = 0. Random numbers: section 5 (Watcom rand).
 
 ## C interface (`libja1front.so`)
 
@@ -113,24 +112,24 @@ A sector with a saved sector file (sectors row byte 0xA9 != 0) is refused. `host
 | -5 | internal panic |
 
 **`ja1f_island_map`** draws the island map picture (strategic.md "The island map picture", `src/island.rs`). In
-the `--play` window, key M shows it from the world's sector table (marks all 0) with the map palette.
+the `--play` window, key M opens the guard screen on this map ([keys.md](../../docs/keys.md#guard-screen)).
 
 The map view (`src/mapui.rs`; strategic.md "Sector click on the island map" and "Mouse over the island map"):
 
 - The mouse frames the sector under it.
 - Left or right click = `ja1_map_click` with the map mode.
-- Keys T / P / G = mode 0 / 1 / 2 (mode 0, process warning flag 0 each time the view opens).
-- Enter = `ja1_map_start` (0 leaves the view, else the message shows).
-- M or Escape leaves the view.
+- Outside the day loop, keys T / P / G = mode 0 / 1 / 2 (mode 0, process warning flag 0 each time the view opens),
+  Enter = `ja1_map_start` (0 leaves the view, else the message shows), and M or Escape leaves the view.
+- On the day loop's map the tabs pick the mode, Enter starts the day, and key T is the Subtitles switch.
 - The message text shows at the bottom (y >= 170, wrapped) until the next click.
-- Host op 302 prints "guide says quote 47" to stderr; the click sound is not played.
+- Host op 302 (the guide speaks) plays the voice, shows the face balloon and prints "guide says quote 47" to stderr.
 - The world's `accounts` and `sector_order` come from the day save (game state block at 0x50CC, 0xA8 bytes; sector
   order at 0x5436).
 - With env `JA1_MAP_PNG=OUT` the picture is written as PNG while the view shows.
 
 ## Layout
 
-The crate has about 100 source files, most of them one screen, box or mod each. The files of the first steps:
+The crate has about 145 source files, most of them one screen, box or mod each. The files of the first steps:
 
 - `src/iso.rs`: ISO 9660 (primary volume descriptor, directory records, ";1" suffix ignored).
 - `src/sprite.rs`: compiled sprite x86 code (mov byte/word/dword [edi+k], imm; add edi, ebx; ret) to pixel lists.

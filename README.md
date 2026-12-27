@@ -78,7 +78,7 @@ The **Fixes** switch (RULES tab, or `fixes` in `ja1.cfg`) has three levels:
   found by DarzaR and **MitchShudlem** ([GOG forum thread](https://www.gog.com/forum/jagged_alliance_series/ja1_unofficial_115_patch)).
   Examples: bandages help a wounded merc instead of hurting him, timed explosives work in compressed time, unseen
   enemies no longer block or show through a move order, and several lock-ups in the enemies' turn are gone.
-- **All**: 1.15m plus 27 fixes of this project (P01..P27) for bugs that 1.15m leaves, found in the reverse
+- **All**: 1.15m plus 28 fixes of this project (P01..P28) for bugs that 1.15m leaves, found in the reverse
   engineering. Examples: a Ctrl-click in the inventory screen no longer scrambles a merc, the save name line no
   longer crashes on arrow keys, the End-turn key can no longer freeze the enemies' turn.
 
@@ -100,6 +100,7 @@ Every mod is a setup switch. All are off by default, except Quick keys, Help car
 | CAMPAIGN | Campaign | New Game+ (a fourth level), New traits and Joke traits, Traits (how the traits show) |
 | CAMPAIGN | Guns & ammo (experimental) | one switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds, guns from dead enemies, new pictures |
 | CAMPAIGN | Deadly Games | DG mercs, DG voices and DG faces; with Guns & ammo also the Uzi and the gun dealer Micky |
+| CAMPAIGN | More barks | More barks and Barks: extra battle barks; needs the voice pack, which is not published yet |
 | SETUP, GAME plate | Games, quick saves, cheats | several save folders, kept quick saves, cheats on a quick save |
 
 The Deadly Games rows need your own copy of **Jagged Alliance: Deadly Games**:

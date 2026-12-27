@@ -76,7 +76,7 @@ modes (`--play SAVE`, `--script`, `--serve`, `--png`): [port/ja1front/README.md]
 | [`port/ja1logic/`](../port/ja1logic/README.md) | the port's game logic: Rust library with a C interface (`include/ja1logic.h`) |
 | [`port/ja1front/`](../port/ja1front/README.md) | the port's front end: window, screens, input, file reads from the CD image |
 | [`tools/`](../tools) | RE tools behind `./t` (LE loader, disassembler, Unicorn emulator, live bridge), and Python analysis copies of original routines used by the diff tests (not the port) |
-| [`validate/`](../validate/README.md) | checks against the original: diff tests, gate tests, live checks in DOSBox-X, save states |
+| [`validate/`](../validate/README.md) | checks against the original: diff tests, coverage gates, DOSBox-X scripts, the list of save states |
 | [`defs/`](../defs) | struct layouts, typed globals and function signatures (`types.toml` is the single source of truth) |
 | [`labels.csv`](../labels.csv) | names and comments for addresses in `JA.EXE` |
 | [`docs/`](.) | behaviour notes (`spec/`), the player pages ([keys](keys.md), [original bugs](original_bugs.md), [new traits](mods/new_traits.md)), mode notes ([serve](serve.md), [fight event log](events.md)) |
@@ -86,7 +86,7 @@ modes (`--play SAVE`, `--script`, `--serve`, `--png`): [port/ja1front/README.md]
 | `t` | the command entry point: `./t <name>` runs `tools/<name>.py` |
 
 Not in git (regenerate or supply): `rom/` (game files), `analysis/` (Ghidra output), `build/`, `gfx/`,
-`validate/shots/`, `third_party/` (Watcom libs, 1.13b/1.15m files).
+`validate/shots/`, `patch113b/` (1.13b patch files), `third_party/` (Watcom libs, 1.15m files).
 
 ## How it works
 
@@ -96,7 +96,7 @@ Not in git (regenerate or supply): `rom/` (game files), `analysis/` (Ghidra outp
 3. `./t emu` runs single original functions in Unicorn. The diff tests in `validate/diff/` compare them with the
    Python copies in `tools/` and with the Rust port.
 4. `./t jactl` reads and drives the running original in DOSBox-X (live memory, save states, clicks). Gate and live
-   tests compare whole play sessions of the original and the port.
+   tests (not in this repository) compare whole play sessions of the original and the port.
 5. `./t check` runs every automated check. `./t status` prints the progress numbers.
 
 ## Work on it
@@ -120,7 +120,6 @@ Common commands:
 ./t emu <addr> args…   # run an original function in Unicorn
 ./t jactl state        # live view of the running original (validate/run_x.sh first)
 ./t check              # all automated checks
-./t check --changed    # only the checks that your change can reach; run before a commit
 ```
 
 Read first: [CONTRIBUTING.md](../CONTRIBUTING.md) and [REVERSE.md](../REVERSE.md) (binary layout, memory map, findings).
@@ -172,7 +171,7 @@ Every mod is off by default, except **Quick keys**, **Help card** and **Item voi
 | CAMPAIGN | New Game+, New traits (with Joke traits), Traits, Guns & ammo, DG mercs, DG voices, DG faces, More barks (with Barks) |
 
 Some options have no setup row. You change them on the MODS page of the H card in play: Face, Rsv AP, Unseen enemy,
-Last seen, Item voice, Sector intel, Edge scroll, Middle, Pan. UI revamp and its Scale have only a line in `ja1.cfg` for now.
+Place, Show marks, Last seen, Item voice, Sector intel, Edge scroll, Middle, Pan. UI revamp and its Scale have only a line in `ja1.cfg` for now.
 
 ### Games, quick saves and cheats
 
@@ -807,7 +806,7 @@ Key **H** in the tactical view opens a card over the map with the keys and the m
 
 ## Item box mods
 
-Three rows change the item box (the box that an item opens in the inventory screen, at A.I.M. and on the assignment screen). They change the picture only, no game rule. All three are on setup tab DISPLAY.
+Three rows change the item box (the box that an item opens in the inventory screen, at A.I.M. and on the assignment screen). They change the picture only, no game rule. Item stats and Short text are on setup tab DISPLAY; Item voice is on the MODS page of the H card.
 
 - **Item stats** (default: off). A band of stat rows under the item text.
   - A gun shows RANGE, AP/SHOT, DAMAGE, CLIP, NOISE and MODS.

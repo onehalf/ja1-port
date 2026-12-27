@@ -67,6 +67,7 @@ voice. [README-dev.md](README-dev.md) describes each one.
 | Campaign | CAMPAIGN | New Game+ (a fourth level), New traits with Joke traits (rules: [NEW_TRAITS.md](mods/new_traits.md)), Traits (how the traits show) |
 | Guns & ammo (experimental) | CAMPAIGN | One switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds (Ctrl + click on a stack marks the type that loads next), guns from dead enemies and new pictures. With Deadly Games also the Uzi and Micky, a gun dealer on some mornings, who sells gun kits. |
 | Deadly Games | CAMPAIGN | DG mercs, DG voices, DG faces |
+| More barks | CAMPAIGN | More barks and Barks: extra battle barks. It needs the voice pack, which is not published yet. |
 | Games, quick saves, cheats | SETUP, GAME plate | several save folders, kept quick saves and cheats on a quick save |
 
 ## Deadly Games (optional)

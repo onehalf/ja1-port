@@ -1514,7 +1514,7 @@ x + 34 and box y ≤ y ≤ box y + 8) **presses** it: the click sound; element 3
 the box; the field drawn as usual but without the background (mode 300, panel.md Text); wait until the left button is
 up; element 39 at the box; the field again (with its background 13). Then:
 - field 0 box (team pay): the inventory screen (inventory.md) opens; after it the island map is drawn again (front-end
-  of the port: not done, the click only presses the box);
+  of the port: on the day map the box opens the assignment screen; on the key-M map view the click only presses the box);
 - field 4 box (balance after the day): The finance page (below).
 The strategic screen tests, in one pass with the left button down: the tabs, the field 0 box, the native wage box,
 the field 4 box, in this order.

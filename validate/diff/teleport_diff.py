@@ -6,11 +6,11 @@ The original arm runs from 0x13C98 (behind the level-4 test) with EDI = tile T a
 the common tail 0x1409B: TileToY 0x15E6C / TileToX 0x15E50 / PlaceAt 0x3F8A4 (VacateTile, ViewTile, StopAnim,
 OccupyTile, the tile bytes and their classes, all real; StopAnim's RedrawMercPortrait? 0x336B4 = the port's host op
 step_sound, stubbed and compared), then TurnSightings 0x11E2C and NextTurn 0x12D58 (stubbed,
-logged). ReplaceSoldier 0x2FB98 is stubbed and logged: the port's caller (play.rs debug_key) runs
+logged). ReplaceSoldier 0x2FB98 is stubbed and logged: the port's caller (play/session.rs debug_key) runs
 ja1_replace_soldier, ja1_turn_sightings and ja1_next_turn itself behind ja1_teleport.
 Compared: all 48 soldier records and the whole tile map behind the call, and that the original made exactly the
 calls ReplaceSoldier (S), TurnSightings (1) and, with the turn flag 0x92DD0 set, NextTurn (1) with the kept merc
-byte 0x284F0F = selected when selected < 8 (the rule play.rs copies).
+byte 0x284F0F = selected when selected < 8 (the rule play/session.rs copies).
 """
 import os, random, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
