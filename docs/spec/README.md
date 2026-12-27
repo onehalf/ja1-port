@@ -10,6 +10,9 @@ Rules for these pages:
 - Port code may be written straight from the asm and the decompiler output (CONTRIBUTING.md "How the port was
   written"). A port change needs no page change first, but a page that is wrong gets fixed.
 - Nothing from `rom/` goes into git.
+- These pages are carried from the private work repository. A script that they name but that is not here (bots, gate, smoke, live
+  and map tests, `build/probe/` probes, the guide text) is only the proof of a point: see
+  [CONTRIBUTING.md](../../CONTRIBUTING.md#what-is-not-in-this-repository).
 
 ## Pages
 

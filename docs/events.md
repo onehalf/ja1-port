@@ -2,7 +2,8 @@
 
 This page is for developers and for people who write tools that read the port's event log. It gives the format
 of each `ev` line and says where the port writes the lines. Players see the same events in the log window of the
-mod **Event log** ([README-dev.md](README-dev.md), section "Event log (mod)").
+mod **Event log** ([README-dev.md](README-dev.md), section "Event log (mod)"). The test programs that this
+page names (`week_normal.py`, `week_events.py`, `record_diff.py` and others) are not all in this repository.
 
 ## Where the lines go
 

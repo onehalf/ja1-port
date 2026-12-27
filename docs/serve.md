@@ -73,7 +73,7 @@ and starts a new process for the next run.
 
 ## Proof
 
-`validate/serve_diff.py` (part of `./t check` in the original project; not in this repository) runs the
+`validate/diff/serve_diff.py` (part of `./t check` in the original project; not in this repository) runs the
 `week_normal.py` seeds with `WN_LIVE=1`. At every sync it replays the same lines with `--script` from the same
 start save and compares stdout, stderr, the world image and every file of the save directory byte for byte. The
 day saves are compared at each sync, and each next day starts from the live day save, so a state that differs only
