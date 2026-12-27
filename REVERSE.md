@@ -53,7 +53,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   `InitCDROM` 0x373F0, `CheckDiskSpace` 0x50440, `InitTempFiles` 0x38038, `InitSound` 0x5CED4 (sound.cfg),
   `InitMainDatMouse` 0x36F90 (dat\main.dat + mouse), `LoadMainSound` 0x31B8C, **`GameMain` 0x4FFEC** (intro, quick.sav,
   "Thanks for playing": top-level loop). Unnamed (no strings): 0x374B0 (49 calls), 0x68784, 0x5C0B8, 0x66EF8, 0x56188,
-  0x53564, 0x52C10, 0x377B0, 0x37A0C, 0x67294 (0x560F4 = GetKey; screens: see State Machine).
+  0x53564, 0x52C10, 0x377B0, 0x37A0C, 0x67294 (0x560F4 = GetKey; screens: see State Machine). (Named since: labels.csv has a name for each of these.)
 - Asset paths found in strings: `dat\JAGGED.DAT`, `DAT\TERRAIN.DAT`, `DAT\POPUPS.DAT`, `dat\sanim.dat`,
   `%s%s%02d.pcc`, many `.pcx` screens (aimscrn, statbgnd, sunset, helin6, faces …), `<@FX\%s`.
 
@@ -97,10 +97,10 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   Record layout (partial): 2 passes × 8 soldier slots (k = 0x28..0x2F) × **0x200 B soldier struct**: pass 1 keeps
   the read into the soldier array [0x1009F8] if `g_sectors[cur]+0x6E+k` (rec+0x96..+0x9D) == 2, pass 2 if == 1;
   otherwise reads into scratch [0x93E64] and drops it. After each read, slot+0x17A = k. 0x2000 of 0x2E98 B explained;
-  remaining 0xE98 B (small reads 0xC/0x28 etc.) TBD.
+  remaining 0xE98 B (small reads 0xC/0x28 etc.) TBD. (Superseded: the whole record is read, see "Sector start" below.)
 - **Soldier struct = 0x200 B** (array ptr at [0x1009F8]; same struct as the "merc" fields above: +0x114 tile,
   +0x126/+0x128 x/y, +0x17A slot index (enemy slots 0x28..0x2F; 0x62A68 requires ≤7 → own mercs 0..7?), +0x192 stat,
-  +0x19B status). Slots 40–47 = sector enemies/NPCs (hypothesis).
+  +0x19B status). Slots 40–47 = sector enemies/NPCs (hypothesis). (Confirmed since: Ph6 live session below.)
   From XRA.DAT sample slots (sectors 1–2): records hold 16 similar enemy templates; first 0x24 B = 3 × 12-byte
   item entries? (`0e 14 64 00 63 64 …`, 0x64 = 100 condition?; InitXraEnemy fixes up 3 × 12-B entries at +0x54..+0x77);
   **+0x114/+0x116/+0x118 = 3 candidate start tiles** (corrected by the Ph6 live dump: InitXraEnemy picks one with
@@ -117,7 +117,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   and 0x5F94C/0x61FF4. Old note: placement lists (enemies / items / trees-mines?) per sector: check in the tactical loader that
   consumes `g_sectors`+0x00/+0x30/+0x58 (`./t xref 0x222B74`).
   `g_sectors` 0x222B74 = 60 × 0xB1-byte records; fields still unnamed (next: dump the blocks per sector, compare with
-  the strategic map / manual's sector info, then confirm in a DOSBox memory dump).
+  the strategic map / manual's sector info, then confirm in a DOSBox memory dump). (Done in part since: defs/types.toml `[struct.sector]` names many fields.)
 
 
 - **Day save `game%d.sav` (QICKSTRT.SAV, 21,866 B)**, from `./t ioseq LoadGame` (0x4E964) + sample file:
@@ -265,7 +265,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
     animation is ≤3 or ≥0x39 = prone; otherwise by terrain class 0x239CC: <6 → 0, 9 → 2000, else 5000). The projectile then
     flies and can be stopped by trees and bushes: three shots with +0x1BC = 1 (margin up to 56) did no damage when the
     line crossed vegetation, while shots over open grass hit. `tools/combat.py` hit % is the roll only; the flight /
-    obstacle code is still to trace (from 0x598A8 and the projectile update).
+    obstacle code is still to trace (from 0x598A8 and the projectile update). (Done since: ProjectileHitTest, validate/diff/flight_diff.py, see below.)
   - **FireGun 0x5959C and AttackGo? 0x5AD50 mirrored (2026-10-22; ai_diff `fire_gun` / `attack_go`, 3000 cases each,
     0 mismatches, 9 hand mutants caught):** AnimFrame op 0x1EE runs StartAttack then AttackGo (stage 2, aiming animation
     0x1B / 0x1F / 0x23): FireGun (combat: focus on a seen enemy, effect tile 0x92E4C; SpendAP(ShotApCost + aim, attack
@@ -282,7 +282,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   vest-pocket entry 6, body armour entry 5), `MoveCode` 0x2BE54 → `g_moveCode` 0x108258, `StepApCost` 0x39B30,
   `PathApCost` 0x1D32C (+ getting-up cost). Flags: `g_shiftHeld` 0x284F21 (sneak, base 2), soldier +0x177 (base 3,
   unconfirmed: crouch?), `g_altHeld` 0x284F20 (+1); `g_kbdFlags` 0x22A46C = BIOS shift word.
-  Traced, NOT yet verified (keep out of the spec until checked):
+  Traced, NOT yet verified (keep out of the spec until checked): (Verified since: TakeDamage, LaunchProjectile, ProjectileStep, ProjectileImpact and StatPractice are diff-tested, see the Enemy AI list below; ActionApCost too, labels.csv.)
   - `TakeDamage` 0x392FC (EAX soldier, EDX height, EBX damage, ECX kind: 1 bullet, 4 = also HitLocationDamage,
     2/3/6 others): hp −= min(dmg, hp); enemies (slot ≥ 0x28) under 15 hp → 0; StatPractice(level) for mercs;
     wounds = hpMax − hp − previous loss; hp < 15: collapse (+0x1AC = 1 under 10), hit/fall animations by posture
@@ -325,7 +325,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   - **Micro-Purifier:** item 0x79. `g_purifierPending` [0x22A0CB] → SetupSectorFromXra gives it to an enemy of the next
     non-home sector (entry 9, +0x6C) and stores 0x79 in `g_sectors+0x9E`; the death handler (0x3ABDA) clears +0x9E when
     the carrier dies. Live: ENEMY 40 carried it; it now lies in sector 58 (g_groundItems #8 = `79 63 64`). Probably the
-    key to `g_processCap` (to trace).
+    key to `g_processCap` (to trace). (Done since: g_processCap comes from the processing plants: CalcProcessCap, defs/types.toml `[struct.plant]`, port ledger.rs.)
   - **End of day (real time):** the day clock does not advance while idle; **C toggles compressed time**
     (`TacticalKeyHandler` 0x13490: toupper(ch) − 1 indexes jump table 0x13328; refused while enemies are near).
     End of Day screen (map + Merc/Native/Enemy deaths, Sectors/Trees owned/Harvestable + change, Rating 6000), then the
@@ -349,7 +349,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
 - **.DAT archives** (MAIN, OFFICE, TITLE, ISLAND, SANIM*, STAB, MF1/2, DROWN, ENDGRAPH ... and CD DAT/0..9.DAT?):
   0x00 name[16] (own name), 0x10 u32 cap, 0x14 u32 count; entries at 0x20 + 0x20·i = name[16], u32 abs offset,
   u32 size, 8 zero; data from (cap+1)·0x20. Last member ends at EOF in every archive (`./t datarc`). From the files:
-  the code-side reader (which opens dat\main.dat etc.) is not traced yet. Members: PCX/PCC (both plain 8-bit RLE PCX,
+  the code-side reader (which opens dat\main.dat etc.) is not traced yet. (Done in part since: the member lookup ArcSeek 0x534A4 is diff-tested.) Members: PCX/PCC (both plain 8-bit RLE PCX,
   `./t pcx`), FLC, SAB, sounds. MAIN.DAT: members `0`..`66` = per-merc face sheets (148x69: face + eye/mouth frames; index = profile id, 0 =
   Needle), FACES.PCX = small-portrait atlas, AIMSCRN.PCX (AIM screen background, 83% of shot 39 = all but text and
   portrait), plus map/panel/body art.
@@ -393,7 +393,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
     [edi+k], imm` per opaque run, `add edi, ebx` per row, `ret`, often a `nop` + u16 w + u16 h trailer. Entries
     0..156 ground (t0), 157.. objects (157+t1), 413.. overlays/roofs (413+t2, 413+t3), ~450 4x3 mini tiles (overview
     map?), UI icons, and 1293..1326 = **raw** 16x14 shadow bitmaps (not code). SINV.DAT is the same format (118);
-    SH.DAT / INV.DAT are not (todo). Renderer executes each sprite in Unicorn and records its writes
+    SH.DAT / INV.DAT are not (todo). (Done since: the port reads both, port/ja1front src/soldier.rs and src/invdraw.rs.) Renderer executes each sprite in Unicorn and records its writes
     (gotcha: `ctl_remove_cache` after rewriting code at the same address, Unicorn otherwise reruns stale blocks).
   - **TERRAIN.DAT** = 60 × 0x3D41: 3136 × 5 B (t0..t4) stored last tile first, then the tileset byte (`g_tileset`
     0x22A038 → TILES%d.DAT, MISC\TILE%d.PAL 6-bit VGA, MISC\TILESET%d.LST = remap table 28 with fixed overrides).
@@ -468,7 +468,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   tail (also MarkSeen, MsgHearsNoise?). Santino (type 4) sees whoever has flag 1 on slot 0x28.
 - `SectorValue` 0x3E03C (was SectorStrength?: enemy interest in a sector, 20..100; also used by the strategic
   FUN_3ede8) ported + diff-tested (direct call over fuzzed sector table / story bytes / plants / day;
-  SectorConnectedToHome and QuestCheck? 0x633D8 stubbed). Story bytes 0x22A046/49/4B/4D/55/56/57 still unnamed.
+  SectorConnectedToHome and QuestCheck? 0x633D8 stubbed). Story bytes 0x22A046/49/4B/4D/55/56/57 still unnamed. (Named since: docs/story_map.md "Bytes".)
 - `ShareSightings` 0x736BC (was GuardSeesEnemy?: pushes a soldier's sight flags into g_known + knownTile, counts
   new sightings / noises for mercs and guards, merc reaction 0x56D28, guard message, side call) ported +
   diff-tested (ai_diff compares all 48 soldier records for it).
@@ -545,7 +545,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   tested only there: Update end runs also after a One frame result != 0. LoadTacticalSector? sets the turn step
   timer 0x229D24 = 10 (0x2AE2F).
 - TacticalLoop head 0x108D8..0x10AC1 (2026-10-22 late, MIRRORED: ai.loop_head + ai.combat_end 0x106F4; ai_diff
-  loop_head 500 cases 0, 21 hand mutants; not spec'd / ported yet). Turn timers every 100 ms (0x229D24, 10 ms timer
+  loop_head 500 cases 0, 21 hand mutants; not spec'd / ported yet). (Ported since: port/ja1logic src/update.rs `loop_head`, `combat_end`.) Turn timers every 100 ms (0x229D24, 10 ms timer
   -10 after the gate): screen not drawn -> s16 0x22A484 + 1 up to 20; drawn -> 0x22A484 - 1, at 0 the turn timer
   0x22A486 - 1 when new_round = 1. 0x229E00 < 0x30 -> 0x56D3C weapon status text (UI). COMBAT START: sector byte 1
   (enemies) != 0, combat 0x92DCB = 0 and sector byte 2 (mercs here) != 0 -> combat = 1, 0x67E18, merc_to_show >= 8 ->
@@ -599,7 +599,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   Explode(+0xB, tile, +8, 1); tile >= 0xC41: 0x355D0(+8, s8 +0xA (push), s16 +4, +0xB, s8 +0xC) (as turns.md End
   turn step 1, but +0 = 0 and the kind-0xA case; the fuse +0 counts down in the 10 ms timer 0x5F214: +0 > 0 and
   s8 +9 <= 0: +0 -= 10, floor 0; +0xC != 0 with 0x229E0C > 0: -10, at <= 0 0x284F29 = 1 and 0x229E0C = 700; not
-  in ai.soldier_ticks yet). Then the day-end tests (0x2299AF bit 0, 0x22A05C / 0x22A04B,
+  in ai.soldier_ticks yet). (Done since: tools/ai.py `soldier_ticks` counts the fuses down.) Then the day-end tests (0x2299AF bit 0, 0x22A05C / 0x22A04B,
   0x93449) and the leave path (EndOfDayScreen, RecordReplayEvent 0x59, 0x30D6C(1), 0x5F298, sector = 0xFF).
 - **Doors (2026-10-22, diff-tested: ai_diff door_fx 4000 cases 0 mismatches, 163/167 mutants):** a closed door (objects 0x3D/0x3E/0x43/0x45/0x5C..., move code 1500,
   tile_standable < 0) is not a walk target: MoveMercTo refuses it, FindPath only enters 1500 as the destination. The map
@@ -615,7 +615,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   0x3AE78 (confirmed by the diff test, issue #2 row 9): a key id 1..3 from a pocket key ring clears byte 0x0B of the
   HAND item instead of the ring's. Test names: 0x5BFF8 gets "I_PDKEY4.FLC" (byte 0 I / F / S = phase, I_PD big,
   KEY / PCK / HAN, the digit = byte 0x22A035 or 5), 0x5EDE0 the "FX\\...BIN" sound. The port front-end stubs host ops 70 door_fx, 107 break_object and 127 make_noise (no doors
-  open, nobody hears noises).
+  open, nobody hears noises). (Superseded: port/ja1logic src/doors.rs and src/noise.rs have the three ops now.)
 - PathApCost's marking part (BL = 1) mirrored (2026-10-22, ai.path_ap_cost; ai_diff path_ap fuzzes BL, CL, option
   0x1163BF, 0x229DF4 / 0x229DD8 / 0x229E08 and tile bytes 0 / 1 / 7 near the walker, compares the flags, count, list
   and every tile's byte 7: 12000 cases 0 mismatches, 8/8 hand mutants caught). Marks only with option 0x1163BF on.
@@ -664,7 +664,7 @@ The checked description of each game system is in [docs/spec/](docs/spec/README.
   2, 3, 5, 8, 11 shoot, 14 stab). It found one port bug the unit test could not: PositionScore moves both soldiers
   onto the scored tiles for its LineOfFire calls. ./t check runs 7 dumps x 25 ticks.
 - Not yet traced (stubbed in ai_diff, tentative names in labels.csv): the side effects: AnimStep? 0x1F2C4, MercSees? 0x56D28, FocusOn? 0x3F724, QuestCheck?
-  0x633D8, SectorConnectedToHome 0x41178, ChanceToHit / ShotApCost / FindPath (diff-tested elsewhere).
+  0x633D8, SectorConnectedToHome 0x41178, ChanceToHit / ShotApCost / FindPath (diff-tested elsewhere). (Done since: AnimStep, MercSees and SectorConnectedToHome are ported, see above; FocusOn has focus_diff.py; QuestCheck is in port sector.rs `quest_check`.)
 
 ### State Machine
 
@@ -692,6 +692,8 @@ keys after start; a click right as the menu appears): scripts repeat an action u
 ---
 
 ### Soldier update per frame (IN PROGRESS 2026-10-21; for the playable sector)
+
+(Done since: port/ja1logic src/update.rs, spec docs/spec/soldier_update.md.)
 
 TacticalLoop 0x107BC runs, per frame (flag 0x284F14 set by the timer), for every soldier in the sector and in play
 (+0x188 = 0): with timer +0xB0 <= 0, 0x1B9D4 for the soldier whose turn it is (+0x1B0 = 0 and slot = 0x284F11) or
@@ -924,9 +926,11 @@ InitXraEnemy, MercEntry, StepTile, DirStep). Corrections to the draft below:
   ported yet at this date (it is ported now: port/ja1logic/README.md).
 
 Written by an analysis agent from analysis/decomp + `./t disas`; next step = a mirror in tools/ and a diff test
-(Random counts inside 0x2FCE4 / 0x53708 are data-dependent: trace them in Unicorn, do not trust this list).
+(Random counts inside 0x2FCE4 / 0x53708 are data-dependent: trace them in Unicorn, do not trust this list). (Done since: tools/ai.py `setup_sector`, see the VERIFIED text above.)
 
 #### Sector start: SetupSectorFromXra (0x2E918) - analysis notes
+
+(Superseded: these notes and their open questions are older than the 2026-10-20 mirror and diff test above. Where they differ, the text above is correct.)
 
 Sources: analysis/decomp/02E918_SetupSectorFromXra.c, 02B6D0, 02B470, 02B380, 02BB90, 02B7DC, 02C70C, 02B250, 023974, 02FB98, 02FCE4, 053708, 02C034, REVERSE.md (XRA section, Ph6), labels.csv. Disasm checked for InitXraEnemy and the callers.
 Soldier offsets are struct offsets (struct = 0x200 B). Soldier ptr table: DAT_00100958[slot] (slot 0..0x2F); g_soldiersPtr 0x1009F8 = entry for slot 0x28 (= 0x100958 + 0xA0), NOT slot 0.
@@ -1139,7 +1143,7 @@ Source order of the whole function: R1, [tmp load], [XRA read: R2], [enemy loop 
 | analysis/inventory.txt | every data file (rom/ + CD) with size + magic (`./t inventory`) |
 | defs/types.toml | struct layouts + typed globals with evidence levels (single source of truth; `./t jatypes`) |
 | defs/cdecl.txt | stack-argument functions (AIL, clib varargs); all others are __watcall |
-| docs/spec/*.md | verified behaviour in plain language: what the port is written from (clean-room split) |
+| docs/spec/*.md | verified behaviour in plain language: what the port is written from (clean-room split) (superseded 2026-10-29: port code may come from the asm and the decomp) |
 | validate/shots/ | reference screenshots of the original (gitignored: game art) |
 | build/mem_*.bin | DOSBox-X 16 MB guest memory dumps (`./t jactl dump NAME`, formerly `validate/xdump.sh`; gitignored) |
 | build/states/*.sav, validate/states.tsv | DOSBox-X save states + their catalogue (`./t jactl save/load/states`) |
@@ -1170,7 +1174,8 @@ Source order of the whole function: R1, [tmp load], [XRA read: R2], [enemy loop 
       (QUICK.SAV in combat, OFFICE.SAV, DAY.SAV, GAME1.SAV) equals memory block by block (`./t savecmp`); one layout
       correction (day saves also carry the sector files). Not exercised: revenue > 0 (needs `g_processCap`), a merc
       death in a won fight, the RESTART-day OK path (seen in Ph5 notes)
-- [ ] Ph7: port pixel-compared against emulator screenshots
+- [~] Ph7: port pixel-compared against emulator screenshots (done in part since: validate/diff/render_diff.py compares
+      the port's static map with tools/sectormap.py, which tiles_diff.py checks against the original draw passes)
 
 ---
 
@@ -1263,19 +1268,24 @@ Decided, no action: git history keeps the old screenshots; machine changes stay
       procs labeled after a pseudocode skim (names without `?` = loader/message behaviour read in the pseudocode, `?` =
       string-based guess; AIL internals 0x76ABD–0x83530 as ail_*?). Left unnamed (strings not telling): 0x25CA4,
       0x44C10, 0x44D28, 0x521B4, 0x6A92A ("Quick Save" ref looks like data), 0x81A40
-- [ ] Trace `GameMain` 0x4FFEC (53 calls): screen/state dispatch (intro → main menu → AIM/laptop → strategic map → tactical)
-- [ ] Name the stringless inits (0x374B0 etc.) via their callees once clib/AIL are labeled
-- [ ] Label Watcom clib: identify printf/sprintf/fopen/fread/malloc/strcpy etc. via their string refs & shapes
+- [x] Trace `GameMain` 0x4FFEC (53 calls): screen/state dispatch (intro → main menu → AIM/laptop → strategic map → tactical)
+      (done since: "State Machine" above; labels.csv: diff-tested, menu_diff)
+- [x] Name the stringless inits (0x374B0 etc.) via their callees once clib/AIL are labeled (done since: labels.csv)
+- [x] Label Watcom clib: identify printf/sprintf/fopen/fread/malloc/strcpy etc. via their string refs & shapes
+      (done since: `./t libid`, see "Library identification" above)
 - [x] Label AIL API functions from their AIL_* debug-trace format strings (each API logs its own name): `./t libid ail`
-- [ ] Locate the file I/O layer: who opens `dat\JAGGED.DAT` / `DAT\TERRAIN.DAT`; document DAT container format
+- [x] Locate the file I/O layer: who opens `dat\JAGGED.DAT` / `DAT\TERRAIN.DAT`; document DAT container format
+      (done since: OpenJaggedDat2 0x371BC, LoadTerrainTileset 0x2A9FC, ".DAT archives" above)
 - [x] Decode graphics, part 1: DAT archive container + PCX/PCC → gfx/ (`./t datarc`, `./t pcx`)
 - [x] Decode graphics, part 2a (2026-10-18): TILES?.DAT compiled sprites, TERRAIN.DAT, JAGGED.DAT draw tables, the
       static tactical draw passes (`./t sectormap`, diff-tested 600/600). See "Tactical map graphics" above.
-- [ ] Graphics part 2b: soldiers (DrawSoldier? 0x165E8: which bank, frames per direction/animation), ground items
+- [~] Graphics part 2b: soldiers (DrawSoldier? 0x165E8: which bank, frames per direction/animation), ground items
       (0xA6C48 bank, `itemType` +4 = sprite), t7 marks, t3 1..9 animations (0x229E24 records), cursor pass; then
       sectormap live can reproduce a whole frame. Also SH.DAT / INV.DAT (not compiled sprites), SANIM*.DAT, FLC.
-- [ ] t4 bit 7 and the meaning of g_t1Class values 0..5 / g_t2Class (walkability? LOS height?): check the movement
+      (Done since in the port: src/soldier.rs, render.rs, cursor.rs, sanim.rs, invdraw.rs, flc.rs.)
+- [~] t4 bit 7 and the meaning of g_t1Class values 0..5 / g_t2Class (walkability? LOS height?): check the movement
       and line-of-sight code that reads them (0x23538, 0x239CC, 0x239D8, 0x2FB98, TacticalClick?).
+      (Done in part since: g_t1Class is the draw class, labels.csv; t4 bit 7 is still unknown, defs/types.toml.)
 - [x] Harness: live memory dumps with DOSBox-X (AUR dosbox-x-sdl2, debugger built in): `validate/run_x.sh` runs it
       in tmux session "jax", `validate/xdump.sh NAME` → build/mem_NAME.bin (Alt+Pause, MEMDUMPBIN, F5),
       `./t memdump FILE [addr|label [len]]` reads it by image address. DOS/4GW relocates the objects: obj1 → 0x206000
@@ -1284,7 +1294,7 @@ Decided, no action: git history keeps the old screenshots; machine changes stay
 - [x] Office navigation: hotspots read from the binary (g_officeHotspots 0x960D2, labels.csv). "Continue Game" does
       NOT load game0.sav (empty team, difficulty EASY): use the calendar's lower half (Restore Game) → slot list.
       The earlier "hung" options panel was the Control Panel; the door is Leave (back to main menu).
-- [ ] **Next session (start here):** `./t jactl load tac60` (day 1, tactical sector 60) or a fresh
+- [x] **Next session (start here):** (superseded: this was the start point of 2026-10-18; the work went on) `./t jactl load tac60` (day 1, tactical sector 60) or a fresh
       `.venv/bin/python validate/to_tactical.py`. The Ph6 in-memory state (office day 2, Larry fired / Ears hired) was
       lost when DOSBox-X was restarted for the bridge on 2026-10-18 and run/C/OFFICE.SAV + DAY.SAV were overwritten.
       To resume Ph6 (sectors 59+60 owned, Micro-Purifier on the ground in index 58): copy build/OFFICE_day3.SAV to
@@ -1311,10 +1321,10 @@ Decided, no action: git history keeps the old screenshots; machine changes stay
       Original quirks seen by ai_diff (cases skipped, counted): ThrowOption's aim loop counts a byte with `jbe` up to
       its bound, so a bound of 0xFF never ends (fuzzed AP values, ~2 %); SearchTile also never returned on 2 of 3000
       fuzzed cases (not traced).
-- [ ] `g_processCap` [0x22A024]: who raises it (0x432F4, NativeGuidePrompt?, HomeSectorLost?, 0x62EB4); try bringing the
+- [x] `g_processCap` [0x22A024] (done since: the processing plants raise it, CalcProcessCap; story_map.md chain A): who raises it (0x432F4, NativeGuidePrompt?, HomeSectorLost?, 0x62EB4); try bringing the
       Micro-Purifier home and check revenue at the next day end.
-- [ ] Name the remaining tile bytes 0–4 / byte 3 of g_tileMap from code (SaveSectorTmp keeps 1,2,3,4,6).
-- [ ] Profile bytes still unnamed: +0x2F, +0x33, +0x3E, +0x4B (status: 100 on team, 50 just hired, 1 after firing),
+- [x] (done since: defs/types.toml `[struct.tile]`; t4 bit 7 is still unknown) Name the remaining tile bytes 0–4 / byte 3 of g_tileMap from code (SaveSectorTmp keeps 1,2,3,4,6).
+- [~] (named since in defs/types.toml: +0x3E, +0x4B, +0x4C; +0x2F is the personality, soldier +0x19C; 0x1FDEC is AimRate) Profile bytes still unnamed: +0x2F, +0x33, +0x3E, +0x4B (status: 100 on team, 50 just hired, 1 after firing),
       +0x4C (set 100 by the salary negotiation), +0x50.. ; score function 0x1FDEC (reputation?).
 - [x] Ph5 follow-up: +0x183 = current, +0x184 = max health (wounded mercs in mem_combat1, see Ph6 live session).
 - [x] **Tactical driving notes (from the Ph6 attempts, read before playing again):**
@@ -1336,6 +1346,7 @@ Decided, no action: git history keeps the old screenshots; machine changes stay
       - Scripts: `validate/center.sh COL ROW`, `validate/move.sh SX SY N DX DY`, `validate/shoot2.sh MX MY TX TY [SLOT]`,
         `validate/qsave.sh`, `.venv/bin/python validate/advance.py DX DY SLOT…` (centre, select, walk by a tile offset;
         a target tile that is occupied or blocked makes the merc stay put). Mercs reload automatically (manual).
+        (center.sh, shoot2.sh, qsave.sh and advance.py were removed on 2026-12-19.)
       - Walking costs ~2 AP per open tile, ~4–5 in brush/trees; enemies hide in trees, so get a clear line, not just range.
       - QICKSTRT mercs carry only the 6 rounds in their .38 and medics/Vinny hold a kit in the main hand: outfit first
         (above). Enemies in sector index 58 carry .38s too and can kill a 100-HP merc in a few turns.
@@ -1360,7 +1371,8 @@ Decided, no action: git history keeps the old screenshots; machine changes stay
       ("GUARD n", profile id 64, own HP); slots 0x28–0x2F "ENEMY 40".. empty (tile **0x0C41** = off map, HP 0:
       home sector has no enemies). Next: enter an enemy sector for the 0x28..0x2F slots and a wounded merc.
 - [x] Decode CD data (2026-10-18): speech archives, EDT quote text, NEWPROF.EDT, MISC patches — see Data Structures.
-      Open: credits.bin, FX\\*.BIN, SH.DAT / INV.DAT sprites, rom/INV narration indexing.
+      Open: credits.bin, FX\\*.BIN, SH.DAT / INV.DAT sprites, rom/INV narration indexing. (Done since in the port:
+      credits.bin in src/ending.rs, FX BIN cues in src/sound.rs, SH.DAT / INV.DAT in src/soldier.rs and src/invdraw.rs.)
 - [x] Save format (2026-10-18): `./t savefile` parses both formats from the original's own fwrite_ sequence
       (SaveGame / QuickSave via ioseq.calls) + tail; 19/19 local saves round-trip (`validate/diff/save_diff.py`).
       Spec: docs/spec/savegame.md. Named in the 0x229FA0 block (`./t varmap 0x229FA0 0x356` lists the rest):
@@ -1371,12 +1383,12 @@ Decided, no action: git history keeps the old screenshots; machine changes stay
       g_plants (processing plants, capacity + state; g_processCap), g_difficulty 0x22A0CC, g_statProgress +
       StatPractice 0x62A68 (stat gain rolls), g_options 0x1163B8 (16 Control Panel switches), g_sectorOrder 0x92DF0,
       g_notesFound 0x92ED2.
-      Day's verdict (asm read 2026-10-24, not yet spec/port; S[i] = byte 0x22A040+i = world `story`, A+o = `accounts`):
+      Day's verdict (asm read 2026-10-24, not yet spec/port; done since: docs/spec/strategic.md "The day's verdict", port verdict.rs; S[i] = byte 0x22A040+i = world `story`, A+o = `accounts`):
       DayEndVerdict 0x60680 (caller DayEndScreen? 0x65C39 after DayReplay + b5 clear; result -> 0x93449, != 0 = game
       over): crate check 0x62698 (crate_state 0x22A06B+k vs g_crateDrops day/sector/+3 flag, CrateLost 0x62780,
       A+0x90 += 10 per state 2 with flag 0), DayScore 0x61264 (all 16-bit: snapshots 0x229AC4 trees owned, 0x229ACC
       workable, 0x229AD4 tapped, 0x229AD8 sectors, 0x229AF4 processCap, 0x229AF8 plants are written with the death
-      counter resets in LoadTacticalSector? 0x2AFA3..0x2B016; the port's sector entry does not write them yet).
+      counter resets in LoadTacticalSector? 0x2AFA3..0x2B016; the port's sector entry does not write them yet) (superseded: port src/enter.rs writes them).
       Order: home 0x3B not owned -> StatusMessage "Home sector LOST!", 4; S[0xA]=1 and no owned sector with trees
       -> say 0xB2, 3; streak > 4 -> say 0x95, 2; DrawText rating word 0x965D6+12(score+3); S[0xB]=1 block (S[0x16],
       S[0x15], S[0x14] counter, flags 0x22A1F6..F8 for items 0x86/0x7A/0x5C, i16 tables 0x95CA8/0x95C7E/0x95C9C/
@@ -1389,10 +1401,10 @@ Decided, no action: git history keeps the old screenshots; machine changes stay
       = host op 302 guide_say; FindSquadItem EAX type, DL drop, BL 0x40 (all), CL probe. Open: ~130 unnamed bytes of the block (story flags 0x22A045..0x22A067, Walter
       0x22A0AE..0x22A0CA, tactical 0x22A0CD..0x22A10D, guard screen 0x22A10D..0x22A129) and 126 of the 144 quick-save
       blocks.
-- [ ] Video/input layer: VGA mode set (640x480 SVGA via VESA? intro is 640x400), mouse INT 33h, keyboard
-- [ ] Game state: merc struct (stats from manual: health, agility, dexterity, wisdom, marksmanship, medical,
+- [x] (closed 2026-12-27: the port draws and reads input through SDL2, so this layer is not needed) Video/input layer: VGA mode set (640x480 SVGA via VESA? intro is 640x400), mouse INT 33h, keyboard
+- [x] (done since: defs/types.toml) Game state: merc struct (stats from manual: health, agility, dexterity, wisdom, marksmanship, medical,
       explosives, mechanical, experience), sector/map struct, inventory items
-- [~] Combat rules (2026-10-18): to-hit, shot/move AP, bullet damage, hit location + armour diff-tested (spec
+- [x] (done since: TakeDamage, StatPractice, MeleeHit, Explode and the interrupts are diff-tested, see above) Combat rules (2026-10-18): to-hit, shot/move AP, bullet damage, hit location + armour diff-tested (spec
       combat.md). Open: verify TakeDamage, StatPractice; melee, thrown items and explosions (0x3843C, 0x38638,
       0x401B4); morale/interrupts. Pathfinder and AI decisions: done (item above).
 - [ ] Decide port target (C/SDL2 source port vs web) once core formats are known
@@ -1401,12 +1413,12 @@ Decided, no action: git history keeps the old screenshots; machine changes stay
 
 - Popup pointer rule (2026-11-30): every modal screen, list or box in the window prints
   `popup pointer NAME 0|1` when it is up (`popup_pointer` in port/ja1front/src/app/gfx.rs) and gets a row in the smoke
-  `window_popup_pointer` (validate/smoke_play.py) in the same commit. The row opens it with the mouse over the tactical
+  `window_popup_pointer` (validate/smoke_play.py) in the same commit. (Since 2026-12-19 the step is in validate/smoke/win_ui.py.) The row opens it with the mouse over the tactical
   map, where the system pointer is off, and asserts that the pointer shows while it is up.
 
 ### Documentation
 
-- [ ] docs/architecture_exe.md (module map, call graph, per-turn flow)
+- [x] (closed 2026-12-27: never written; docs/spec/README.md has one page per game system) docs/architecture_exe.md (module map, call graph, per-turn flow)
 
 ## Merc panel (tactical view, 2026-10-23)
 
@@ -1440,10 +1452,11 @@ the map window from g_backBuffer (32, 28) to (x [0x229CB8], y [0x229CC4]) = (48,
 tiles = 224 x 168, so the map fills x 48..271, y 14..181 between the two slot columns). At sector start
 LoadStripPccs? (0x2FB83) draws all 8 slots through 0x331A4 (slot from record +0x17A): +0x17F = 0 -> DrawMercSlot?,
 +0x17F = 1 -> 0x330C0 (the slot's item view: three items via DrawMaxAimLabel_, the name, the frames; not mirrored yet).
+(Done since: 0x330C0 is DrawSwitchView, diff-tested by panel_diff.py, labels.csv.)
 Redraw check (validate/screen_redraw.py, 2026-10-23): the mirror redraws the 8 slots of each dump's panel buffer;
 100 of 131 dumps with a merc in the sector come out the same. Mismatches: other screens using the buffer (office,
 AIM, outfit, eod), and 2..9 pixels in single slots (e.g. a30 slot 0, w30 slot 5: probably a change the original had not redrawn
-yet; not traced). The port (port/ja1front src/screen.rs) redraws all 8 slots every frame.
+yet; not traced). The port (port/ja1front src/screen.rs) redraws all 8 slots every frame. (validate/screen_redraw.py was removed on 2026-12-19.)
 Panel data (loaders, 2026-10-23; mirror tools/panel_data.py, test validate/diff/panel_data_diff.py in ./t check:
 14 dumps 375 checks 0 mismatches, `--all` = 132 dumps 3671 checks 0 mismatches, 4 hand mutants caught):
 - panel sheet [0x93454] = MAIN.DAT PANELS.PCC (320 x 160, pitch 320; LoadPanels 0x46EC4). Other screens (sunrise
@@ -1564,7 +1577,7 @@ Read 2026-10-24. The drawing is in docs/spec/cursor.md and is ported; the hover 
   Shows the walk square + AP "18" + the dotted path marks. (The DOSBox-X X-window grab under Xvfb stayed stale.)
 - Ground pass 0x169E8 also draws ground items (DAT/SINV.DAT bank at 0xA6C48, sprite = item table +4, tile byte 6 < 200,
   item b6 > 0, t1 < 0x75), t7 marks (high nibble: sprite 644 + v for v < 10 else 595; low nibble: 652 + v) and t3 1..9
-  animations: the front-end draws none of these yet.
+  animations: the front-end draws none of these yet. (Superseded: port src/render.rs draws the ground items, the path marks of tile byte 7 and the tile animations.)
 
 ## Game end and SAB scripts
 
@@ -1609,7 +1622,7 @@ Read 2026-10-25. The spec is docs/spec/ending.md; it corrects the notes below.
   0x12 bytes: +0 src ptr, +4 w, +6 h, +8 src pitch, +0xA save ptr, +0xE / +0x10 save x, y.
 - validate/diff/sab_diff.py: the original player in Unicorn on tac60 (stubs: files, timer, keys, palette (DAC model),
   sound, FLC); it plays LOS1 (2367 steps), LOS2 (1652) and WINGAME (5451) to the end; `--png DIR` = pictures (Jack at
-  the helicopter, Brenda + Jack, HELILIFT / HELILEAV films stubbed). `--port` waits for `ja1front --sab`.
+  the helicopter, Brenda + Jack, HELILIFT / HELILEAV films stubbed). `--port` waits for `ja1front --sab`. (Done since: `--sab` exists, and `./t check` runs sab_diff.py --port.)
 
 ## Control Panel
 

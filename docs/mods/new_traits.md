@@ -375,7 +375,7 @@ each kill he takes part of every stat in which the victim was better.
 |---|---|---|
 | Chance each morning | 5 % + 5 % per kill, at most 50 % | 25 % + 15 % per kill, at most 100 % |
 | Victim | a live teammate, not a native guide, level no higher than his | any level from Rank III |
-| Stat gain per kill | 1/4 of the gap (Rank II 1/3, Rank III 1/2), rounded up | the whole gap, + 3 to all 8 stats |
+| Stat gain per kill | 1/4 of the gap (Rank II 1/3, Rank III 1/2), to the nearest point (half goes up) | the whole gap, + 3 to all 8 stats |
 | Level experience | victim level x 500 | victim level x 1000 |
 | Top (Reuban only) | stats 100, level 10 | stats 127, level 20 |
 

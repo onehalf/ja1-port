@@ -625,7 +625,8 @@ prints it on the DOS screen.
   12 and 13 sprite blits, 14 nothing, 20 loop flag, 21 / 22 loops, 27 centre flag, 31 / 32 / 33 /
   34 flags, 35 draw target, 44 palette rotate, 45, 48 copy flag, 49 copy buffer 1 → buffer 0, 51
   key colour, 53, 64 / 65 cry sample load / play, 66 sample rate, 69 sample volume.
-- PlayTitleIntro with argument 1 (the films at the program start).
+- PlayTitleIntro with argument 1 (the films at the program start). (Specified since: "The title part (program
+  start)" above.)
 - The Santino scene in sector 0 is specified: the stage blasts (ops 91, 169, 170) in turns.md "Start a timed
   effect", "Home-sector stages"; stage 0 starts when Santino uses tile 291 after his quote (world_load.md section 8
   "Frames"; op 74 use_on_tile springs the trigger item 0x2C there, combat.md "Springing a ground item"), and the

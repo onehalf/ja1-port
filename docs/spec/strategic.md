@@ -1414,7 +1414,7 @@ gets colour 0x6E and no sector is current. A left or right click while a sector 
 the island map (above) with the current map mode; then the front-end redraws the cell and markers of s.
 
 Evidence (2026-10-23): StrategicScreen 0x432F4 loop (mouse y 0x229D04 < 0x8D), sector under the mouse 0x41410
-(it also stores s + 1 at 0x22A010 and draws that number on the panel: not specified yet), frame 0x4147C
+(it also stores s + 1 at 0x22A010 and draws that number on the panel: not specified yet; specified since: "The map panel", number field 15), frame 0x4147C
 (DrawFrame 0x46C44, sound 0x5622).
 
 ## The map panel
@@ -1513,7 +1513,7 @@ Number fields 0..4 sit in a **box** (the "box at" column). A left click with the
 x + 34 and box y ≤ y ≤ box y + 8) **presses** it: the click sound; element 38 (42, 124, 36 x 10; the pressed box) at
 the box; the field drawn as usual but without the background (mode 300, panel.md Text); wait until the left button is
 up; element 39 at the box; the field again (with its background 13). Then:
-- field 0 box (team pay): the inventory screen (inventory.md) opens; after it the island map is drawn again (front-end
+- field 0 box (team pay): the assignment screen opens (0x434E8, "The assignment screen" below); after it the island map is drawn again (front-end
   of the port: on the day map the box opens the assignment screen; on the key-M map view the click only presses the box);
 - field 4 box (balance after the day): The finance page (below).
 The strategic screen tests, in one pass with the left button down: the tabs, the field 0 box, the native wage box,
@@ -1774,7 +1774,7 @@ InitStrategicMap 0x43ECC and drawing, 0x5F5AC(0x98, 3), StatusMessage? 0x27D24 w
 
 The tree blight story (entry point `story_day`; the first step of Strategic screen opening). World fields: `story`
 (35 bytes; S[i] = byte i), `guide_queue` (7 bytes; Q[i] = byte i: the guide's messages of the day, read by the
-guide's advice, not specified yet), `sector_state` (entry s: flags = byte 0, trees = byte 6, unhealthy = byte 8),
+guide's advice, not specified yet; specified since: "The guide's advice"), `sector_state` (entry s: flags = byte 0, trees = byte 6, unhealthy = byte 8),
 `sectors` (record s = 177 bytes from 177 s; R(s, o) = byte o of record s), `soldiers` records 0..7, `stash_counts`,
 `difficulty`, `accounts` (sectors owned = the i32 at +0x74). Host ops 307 quest_record and 308 stash_take; Workable
 trees (above). "s8 x" = x read as a signed byte; every byte change is 8-bit (wraps).

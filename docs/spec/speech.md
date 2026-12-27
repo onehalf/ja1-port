@@ -82,7 +82,7 @@ The two-digit number in a name is a sector index (0-based; the game shows index 
 - `ITEM<nn>.BIN`: records of u16 tile + a 12-byte ground item; the item is placed on (or removed from) the tile.
 - Supply crates arrive on fixed days: sector index 35 on day 9, 17 on day 17, 42 on day 26, 3 on day 31.
 - Processing plants stand in sector indices 59 (home), 26, 53 and 30. When a plant sector is first set up, its
-  tiles come from LIVEPL (intact plant) or DEADPL (destroyed plant, depending on a story flag not yet traced) plus
+  tiles come from LIVEPL (intact plant) or DEADPL (destroyed plant, when the story byte 0x22A045 is below 2: labels.csv 0x62848, sector.rs `plant_sector`) plus
   its ITEM file. See savegame.md for the plant table.
 
 ## Evidence

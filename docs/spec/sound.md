@@ -158,7 +158,8 @@ walk marker 0x229CAC keeps its life. Footsteps are op 60 sfx with effects 26 / 2
 (soldier_update.md).
 
 **Sound option**: when the game's sound option is off, no request starts a sound (the original answers −1 to op
-60 then). This front-end has sound always on.
+60 then). The front-end does the same with the Control Panel switch Sound FX (sound.rs
+`fx_off`).
 
 ## Merc quotes
 

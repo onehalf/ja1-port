@@ -42,7 +42,7 @@ With the event log mod on and no `JA1_RECORD_DIR`, it writes only `events.log`:
   only with `JA1_SAVE_DIR`.
 - There are no day copies and no `meta.txt`.
 - Lines are only appended.
-- The file holds every kind of line, `ev rnd` included: about 0.2 MB for a quiet day, 0.7 MB for a day with a
+- The file holds every kind of line (the `ev rnd` lines went out on 2026-12-05). Size, measured before that: about 0.2 MB for a quiet day, 0.7 MB for a day with a
   15-turn fight.
 
 ## Names
@@ -68,6 +68,7 @@ of [docs/spec/](spec/README.md).
 | `ev shot A -> B miss ap P->Q` | a shot of A at B that did not wound B (closed by the next shot of A, the end of the turn or of the fight) |
 | `ev shot A -> tile T miss ap P->Q` | a shot at a tile with no soldier |
 | `ev hit B by A hp X->Y` | the bullet of A wounded B, a soldier that A did not aim at |
+| `ev hit B by A hp X->X armor` | armour stopped all of a hit of A on B, and no open shot of A aimed at B |
 | `ev hurt B hp X->Y` / `ev hurt B hp X->0 tile T` | a wound with no open shot (explosion, bleeding, a blow); a wound to 0 names the tile T |
 | `ev health B H M W` | health H, total health M (`hpMax`) or unbandaged wounds W (`wounds`) of B changed; M - H - W is the bandaged part (panel.md "Health bar") |
 | `ev kill B by A tile T` / `ev kill B tile T` | B dies (in play goes to 0 or health to 0); A = the last shooter that wounded B; T = B's tile |

@@ -499,6 +499,8 @@ cur_sector < 60 here), `bomb_count` (int32: type 0x3F ground items set off so fa
 | 91 | effect | int 0xC41, byte type, byte flag, int power, byte thrower, int last | none (the blast effect starts) |
 | 92 | open_tmp | int sector | int: −1 = no such file, else 0 |
 
+(done since: ops 90 and 91 are library ops too, port_api.md.)
+
 The tmp file (op 92) is the saved state of a sector the player left (`sec<nn>.tmp`). It is read with op 87 read
 and closed with op 88 close (batch 6). The host serves a whole file: a short read does not occur here.
 
@@ -741,6 +743,7 @@ int32_t ja1_action_ap(Ja1World *w, const Ja1Host *h, int32_t slot, int32_t tile,
 From this batch on, op 17 action_ap is a **library op** (same rule as batch 9; its slot argument names the
 record). The result is a byte 0..255 (callers keep the low byte). tile = a signed 32-bit value, flag = its low byte.
 New host calls inside (all exist in port_api.md): 45 shot_ap, 7 tile_dist, 14 reach_ap, 40 path_ap, 6 direction.
+(done since: all five are library ops, batch 13 and port_api.md "Library ops".)
 No new world field. s = the record of `slot`; me = s16 +0x114; kind = item_types[12 × (+0x00) + 2] (the main-hand
 item's kind byte). "ShotAP(t)" = the low byte of host op 45 shot_ap(slot, t).
 

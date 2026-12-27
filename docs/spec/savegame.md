@@ -31,7 +31,7 @@ the day layout first, as `./t savefile` does: only one layout accounts for every
 
 The fixed part is the list below, in order (blocks 0–8 are the same records as in the day save, but with all 48
 soldier slots and without the save name). Blocks marked "unnamed" are game variables whose meaning is not yet
-known; a port must still store and restore them byte for byte. Soldier records in a quick save hold a pointer
+known (many have a name since, "The blocks in the port's world" below); a port must still store and restore them byte for byte. Soldier records in a quick save hold a pointer
 turned into an offset at +0x98 (the game subtracts the address of its base table before writing).
 
 | # | Offset | Size | Contents |
@@ -218,7 +218,7 @@ keys, ASCII 0, then the scan code):
 
 - Alt+S (scan code 0x1F): Quick Save when `combat` = 0 or the hidden save-anywhere byte ≠ 0. Unlike the Control
   Panel, save byte 21285 (quick save in combat) is not read: in a fight the key does nothing. The save-anywhere byte
-  is 0 at the start of the program and only a cheat key changes it (the port keeps it 0).
+  is 0 at the start of the program and only a cheat key changes it (the port too since: Ctrl+F1 at debug level 4, debugkeys.rs).
 - Alt+R (scan code 0x13): Quick Restore (with argument 1, as the Control Panel) when the file `QUICK.SAV` exists;
   else nothing.
 

@@ -341,8 +341,12 @@ routine, Next animation, Animation end), 51 replace, 58 reserve_ap (sector_start
 33 radio_result (sector_start.md, batch 10), 44 quest_check (sector_start.md, batch 11), 17 action_ap
 (sector_start.md, batch 12), 45 shot_ap (sector_start.md, batch 13), 97 anim_next (ai.md, Next word), 98
 walk_blocked (soldier_update.md), 106 consume_trigger, 111 enemy_step, 117 step_noise, 122 throw_follow (soldier_update.md), 109
-take_ground_item (sector_start.md batch 4), 119 ai_think (ai.md, One tick), 1 idle, 29 walk_to, 40 path_ap, 41 find_path (soldier_update.md, Path ops), 137 active_frame, 138 soldier_frame (soldier_update.md, One frame), 6 direction, 7 tile_dist, 53 stop_anim (soldier_update.md, Small ops), 62 reveal_view (soldier_update.md, Merc view), 123 turn_banner, 131 itq_pop, 132 turn_hand_over, 133 round_end, 141 start_turn, 31 spend_ap, 134 new_turn, 114 next_turn, 113 merc_interrupt (turns.md), 81 launch, 136 projectile_step, 39 fire, 110 take_damage, 46 chance_to_hit, 48 hit_test, 79 start_attack, 80 attack_go, 30 click, 15 attack_ready, 14 reach_ap, 68 gun_jam (click.md), 173 shot_alert, 175 bullet_damage, 180 hit_location, 182 interrupt_check, 78 kill, 82 merc_dies (shooting.md), 140 move_order (soldier_update.md, Move order), 70 door_fx, 104 close_door, 107 break_object, 179 door_lookup (combat.md, Doors), 190 reloaded and 102 reload_check (combat.md, Reload; the same procedure), 127 make_noise, 211 hears, 212 noise_int (ai.md, Make noise, Hearing a noise, Noise interrupt), 214 leave_sector (soldier_update.md, Leaving the sector), 217 end_of_day, 43 connected_home (soldier_update.md, End of day, Joined to home). Wherever the library's code (a decision or another search) needs one of them, it
-218 resolve_battle, 201 sector_gained (strategic.md, Sector battles), runs its own procedure, unless the op's bit is set in host_ops: then it makes the host call as listed in the table.
+take_ground_item (sector_start.md batch 4), 119 ai_think (ai.md, One tick), 1 idle, 29 walk_to, 40 path_ap, 41 find_path (soldier_update.md, Path ops), 137 active_frame, 138 soldier_frame (soldier_update.md, One frame), 6 direction, 7 tile_dist, 53 stop_anim (soldier_update.md, Small ops), 62 reveal_view (soldier_update.md, Merc view), 123 turn_banner, 131 itq_pop, 132 turn_hand_over, 133 round_end, 141 start_turn, 31 spend_ap, 134 new_turn, 114 next_turn, 113 merc_interrupt (turns.md), 81 launch, 136 projectile_step, 39 fire, 110 take_damage, 46 chance_to_hit, 48 hit_test, 79 start_attack, 80 attack_go, 30 click, 15 attack_ready, 14 reach_ap, 68 gun_jam (click.md), 173 shot_alert, 175 bullet_damage, 180 hit_location, 182 interrupt_check, 78 kill, 82 merc_dies (shooting.md), 140 move_order (soldier_update.md, Move order), 70 door_fx, 104 close_door, 107 break_object, 179 door_lookup (combat.md, Doors), 190 reloaded and 102 reload_check (combat.md, Reload; the same procedure), 127 make_noise, 211 hears, 212 noise_int (ai.md, Make noise, Hearing a noise, Noise interrupt), 214 leave_sector (soldier_update.md, Leaving the sector), 217 end_of_day, 43 connected_home (soldier_update.md, End of day, Joined to home),
+218 resolve_battle, 201 sector_gained (strategic.md, Sector battles). Also library ops:
+13, 16, 19, 27, 28, 32, 50, 67, 69, 73..77, 90, 91, 108, 116, 118, 120, 121, 128, 150..152, 159..161, 169..171,
+176, 177, 181, 187, 191, 247, 248, 310..312, 329, 336, 340..343, 346, 358, 359 (the full set: `op::LIBRARY` and the
+`matches!` list in ai.rs). Wherever the library's code (a decision or another search) needs one of them, it
+runs its own procedure, unless the op's bit is set in host_ops: then it makes the host call as listed in the table.
 Every other op is always a host call.
 
 Argument kinds: **slot** = soldier slot 0..47; **tile** = tile number as a signed 16-bit value (0xC41 "none" is
@@ -522,7 +526,7 @@ match the original exactly (a test compares the whole call list).
 | 168 | sector_speech | slot, int sector (signed) | none |
 | 169 | stage_effects | (none) | none (library op: turns.md Home-sector stages) |
 | 170 | stage_five | (none) | none (library op: turns.md Home-sector stages, the enemies nobody sees leave) |
-| 171 | redraw_kept | (none) | none |
+| 171 | redraw_kept | (none) | none (library op: despite the name it starts the kept turn: Turn sightings (1), the seen enemies are counted, Next turn (1) when turn_moves ≠ 0; turns.rs kept_turn_start) |
 | 172 | enemy_focus | (none) | the merc to show during an enemy turn (low byte) (turns.md, Next turn) |
 | 173 | shot_alert | slot, byte flag | none (the target of the shot reacts; shooting.md) |
 | 174 | item_cond | int 0, slot, int 0, int 1 | none (the merc's item panel shows the new condition) |
@@ -688,6 +692,8 @@ match the original exactly (a test compares the whole call list).
 | 334 | battle_box | int s, int enemies, int guards, int tappers, int kind | none (the box "ENEMY ATTACKING SECTOR s + 1!" with the counts; kind 99 first picture, 0 an enemy fell, 1 a guard fell, 2 a tapper fell) |
 | 335 | battle_msg | int t, int n | none (status message t with the sector number n: 0 Mine explodes, killing enemy in sector n; 1 GUARDS REGAIN SECTOR n; 2 ENEMY DEFEATED IN SECTOR n; 3 ENEMIES GAIN SECTOR n; 4 NATIVES LOSE SECTOR n; 5 GUARDS DEFEATED IN SECTOR n; 1..5 as a 1500 ms box) |
 | 336 | explode_art | tile, int big | none (game logic, not a picture: the crater, ground items, the sector-0 story kill; big = 1 for kind 3; combat.md Craters and blast leftovers) |
+| 337 | aim_remark | int profile, int m | none (the named merc's name sample; strategic.md The A.I.M. screen) |
+| 338 | aim_removed | slot | none (the tooltip goes, then 500 ms) |
 | 340 | call_enemies | tile, int kind | none (library op: combat.md "Enemy call") |
 | 341 | take_patch | tile, byte type | none (library op: sector_start.md "Take ground patch") |
 | 342 | toggle_doors | byte mode, byte value | none (library op: combat.md "Toggling doors by value") |
@@ -702,6 +708,8 @@ match the original exactly (a test compares the whole call list).
 | 355 | replay_anim | int k, ... (strategic.md "The day replay") | bit 0 = Escape was pressed in the animation |
 | 356 | replay_draw | int k, int a | none (the island map from `sector_replay`) |
 | 357 | slide_view | int tile | none (SlideViewToTile? 0x3F578: the view slides to the tile; only fan fix F15 in EnemiesTurn? step 6) |
+| 358 | effect_pass | int limit | none (library op: the effect-record part of the projectile draw pass; blast.rs effect_pass) |
+| 359 | effect_hit | tile, int kind, int power | none (library op: combat.md Effect hit) |
 
 **Division by zero.** Where a spec step divides by a value that is 0, the original game crashes. The library
 then makes host call 47 div_zero (a test host treats it as the expected crash). If the host returns, the

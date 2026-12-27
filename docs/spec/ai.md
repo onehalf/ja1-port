@@ -23,6 +23,9 @@ procedures supply (the noise heard, a calling ally's position, a search position
 patrol tile, a retreat tile, the nearest dry tile), specified under Positions. Each returns "none" or
 a tile, and the decision falls through to the next option on "none".
 
+Where this page says "host X", X is the op of port_api.md; many of these ops are library ops now (port_api.md
+"Library ops").
+
 ## One tick
 
 Record names below are those of `defs/types.toml` (struct soldier). "Signed" bytes and words are two's complement;
@@ -85,7 +88,7 @@ soldier's tile, unless item entry 3 is 0x28 (mask).
 **Idle** (the library op idle, op 1): if the soldier's record byte +0x1FE is set, it forgets its
 attack: attack target slot and the slot at +0x1C2 become "none" (0x40), byte +0x1BE 0, the last target tile and
 the word at +0xDC "no tile"; then, if the current animation is one that steps on (column 2 of the per-animation
-table, 8 bytes per animation), the animation state advances one step (not yet specified).
+table, 8 bytes per animation), the animation state advances one step (Next animation, `ja1_anim_step`, below).
 
 ## Choosing an action
 
@@ -186,7 +189,7 @@ aiTarget, 1); others 0.
 9. Can walk: bypassToGreen = 30, return Calm.
 10. Nothing.
 
-**Attack-ready check** (the host op attack_ready; spec for when it is ported): −3 if the target is the soldier's own
+**Attack-ready check** (op 15 attack_ready, now a library op, click.md "Attack ready"): −3 if the target is the soldier's own
 tile; −2 in water; −4 if its current animation does not allow attacking (column 1 of the per-animation table); −6
 if the main hand holds neither a gun (items 1..16) nor a throwable (item kind 0x95); −5 if the main hand's count
 byte is 0; −1 if the animation does not allow acting (column 0); else 1 (ready). A gun counts as a gun whatever its
@@ -405,7 +408,7 @@ The nearest of them by world distance (from the soldier's pixel position to the 
 first new sighting replaces any noise found before it, and noises are not considered once a sighting exists;
 ties keep the earlier slot.
 
-With at least one new sighting or noise: a merc reacts (speech and interrupt handling, not yet specified) with
+With at least one new sighting or noise: a merc reacts (speech and interrupt handling: Share sightings step 3, below) with
 the nearest opponent and a code: none seen 0xFF; seen and none sees the merc back 0; else 2 with the reaction
 flag, 0xFF without; if it is the selected merc on the tactical screen it also stops (two routines) and sets its
 byte +0x197 to 1. A guard (slots 8..15) with a new sighting focuses the view on itself and, if the nearest is

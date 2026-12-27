@@ -3,6 +3,9 @@
 All arithmetic is integer; divisions truncate toward zero (C semantics). Stats are 0..100 unless noted.
 A *tile distance* d is measured in units of 15 per tile (5 tiles = 75).
 
+(done since these sections were written: many of the "host op N" calls here are library ops now, port_api.md
+"Library ops".)
+
 ## Action points per turn
 
 1. base = (10·level + 2·agility + maxHealth + dexterity + 10) / 20, kept as a byte (no upper limit; exact
@@ -31,11 +34,13 @@ Start from c = marksmanship (averaged with the gun's condition when that is lowe
 - +10 if the target tile is the same as the shooter's last target tile;
 - +10 per aim click;
 - enemy shooters: −10 / 0 / +10 by difficulty;
-- shooter state byte = 4 (meaning not identified yet): −20;
+- shooter state byte = 4 (meaning not identified yet; done since: it is +0x1B9, where 4 = the first aid patient
+  task, "First aid"): −20;
 - range: + (75 − d)/3 (0 at 5 tiles, −5 per tile beyond);
 - sun goggles: d shortened by 10 %; sniper scope with aim > 0: d shortened beyond 10 tiles;
 - target animation ≤ 3 or ≥ 0x39 (prone?): −(d − 20)/3 more; animation 5–7 or 14–16 (crouched? not confirmed): −20;
-- target beyond 5 tiles whose two state bytes b1B1 (set) and b1B3 (1, 2 or 4–7) match (meaning not identified): −5;
+- target beyond 5 tiles whose two state bytes b1B1 (set) and b1B3 (1, 2 or 4–7) match (meaning not identified; done since: +0x1B1 = camouflage, inventory.md
+  "Camouflage"; +0x1B3 = the ground class, ai.md "Make noise"): −5;
 - conscious target (health ≥ 15): tiles moved m = `tilesMoved` +0x1F2 (scaled by the AP it has spent this turn), plus agility/20 + level/2
   when it sees the shooter; every point of m above the gun's tracking value costs 5;
 - shooter wounds: −(c·2·lost/(3·maxHealth))·(100 − (level − 1)·10)/100;
@@ -335,7 +340,7 @@ Original: UseCost 0x59AE8 (EAX soldier, DX spot, BX tile, CL g, kind on the stac
 - 0x76: another tile, 10 AP, animation 0x0C. 0x87: another tile, 8 AP, animation 0x0C (sound −50); not
   affordable clears the task. 0x45 on a door-class tile: 5 AP, animation 0x2E.
 - 0x46 (the camera; message 5 is shared with the drinks, so it is no drink): with charges left, Random(100) below
-  its condition plays a sound and uses a charge (click.rs:526). No other game effect.
+  its condition plays a sound and uses a charge (click.rs, `it == 0x46`). No other game effect.
 - Any other item clears the task.
 After a click that did something the merc panel updates unless Ctrl is held.
 
@@ -840,7 +845,7 @@ flags clear.
   the same. A merc or guard (slots 0..15) and an enemy also clear their own row of last-known enemy tiles, unless
   their AI kind is 2 ("never acts"); an enemy that was the last spotter stops being it. Last, its knowledge level is 0.
 - **A merc**: the sector loses one merc from its count; a replay event records the death; every item it carries is
-  put on its tile (normal death) and removed from it (a quiet death keeps some items, not yet specified); the item
+  put on its tile (normal death) and removed from it (a quiet death keeps the items of a listed type: shooting.md "Kill"); the item
   panel refreshes when it was the selected merc; one fewer merc is on duty; the death counts as a merc death, or as
   a team-member death for non-merc profiles (which also sets a flag).
 - **A guard** (slots 8–15) or **another ally** (16–39): the sector's matching count drops, a death counter rises
@@ -1175,6 +1180,9 @@ tiles exchange their item references.
   no damage, no tile change (bug list #2 row 69; the port matches).
 When something happened the tile's object reacts (or, for a reset item, the item is re-placed for the merc).
 
+(done since: there is no op 339; where the steps below say "op 339 click", blast.rs `play_empty_click` does it,
+with step text 6 = op 129.)
+
 **Springing a ground item, exact steps** (library op 108 trigger_item (slot, tile, byte g, byte armed) → int; S =
 the soldier record of the slot, E = ground entry g, the 12 bytes at ground_items + 12 g (g of 200 or more: past the
 200 entries as in Mine spotted, "G for g of 200 or more"), armed = the low byte):
@@ -1280,7 +1288,8 @@ then remember the pair, and the attack target is cleared.
 not the soldier's own tile, some objects on it push the item one more tile in the same direction (table 0x95694,
 the ObjBlock rows from 0x37, value 0xB: objects 0x7F / 0x81 at directions 1 and 5, 0x80 / 0x82 at 3 and 7).
 The original does not bound the object: objects below 0x37 or above 0x82 read bytes outside the table (object 0xC9
-at direction 4 also hits 0xB). A port must keep those bytes or decide the case.
+at direction 4 also hits 0xB). A port must keep those bytes or decide the case. (done since: decided, "Burying a
+mine, exact steps" step 1; usetile.rs.)
 A mine (type 0x11) of condition 10 or more is armed (byte 1 = 1), put down with byte 6 = -1, adds 1 to the sector's
 mine count (+0xAF) and shows "Mine buried"; a weaker mine is only put down. Any other item is set off in place:
 condition 0xFF, its blast kind noted, effect 0x157BC at the tile with strength combat x (roll 0..1 + 1) as a byte

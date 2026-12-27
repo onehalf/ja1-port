@@ -366,7 +366,7 @@ of steps 1..3: see "Debug keys (level 4)"):
          whose bottom outline row would leave the view goes above the reticule (bottom outline 2 rows over the sprite
          place), and it moves sideways only as far as the view edges need: cursor.rs `aim_label_place`.)
    **Fire**: r = `ja1_click` (selected, T, hand type). If r ≠ 0: Target memory (S, T), S +0x197 = 0. Then ap =
-   0. (The original also plays the merc's "yes" sound; the front-end has no sound.)
+   0. (The original also plays the merc's "yes" sound; so does the front-end, cursor.rs `ok_sound`.)
 3. **Mode 0 or 1**:
    1. Hide marks; the library's hide gets force = 1 when path_preview ≠ 0.
    2. **Roof**: if t0_class[t0 of T] = 3, t3 of T ≠ 0, value ≠ 0xA4, and (gv_t3[t3] = 0 or t3 is 0x54, 0x5F
@@ -534,7 +534,7 @@ decimal.
    as at sector entry; ReplaceSoldier (S). Then TurnSightings (1). Then, when the world's turn flag 0x92DD0 ≠ 0:
    when selected < 8 the turn's "first merc" byte 0x284F0F = selected; NextTurn (1).
    No step code runs, so the tile triggers of a walk do not fire (port probe 2026-11-19, #61 c12761 slice 1, each
-   case once by a walk and once by Ctrl+T): a set mine on T (smoke_play step_mine_step, 1371) does not spring and
+   case once by a walk and once by Ctrl+T): a set mine on T (validate/smoke/tactical.py step_mine_step, 1371) does not spring and
    stays; a merc put on 977 does not find the story object on 1090 (step_story_find: the walk finds it); a merc put
    on P 0 tile 685 (quest_scenarios sapling_by_play save) gets no Santino scene until the next turn end (key D),
    where the walk to 685 starts it at once. The cheat bot's C5 rule: Ctrl+T only to a tile next to the goal, then

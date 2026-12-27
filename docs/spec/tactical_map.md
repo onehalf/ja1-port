@@ -228,7 +228,8 @@ objects have class 9, so moves, cover, shots and blasts do not change. The point
 cow in either state; saves keep it, because the state is only in the tiles. Game test: `validate/mapgen_port.py --check --cows`.
 
 Not covered yet (drawn by the game but not specified): soldier names and floating numbers (text),
-tile flag marks, projectiles, cursors and banners.
+tile flag marks, projectiles, cursors and banners. (Since written: soldier names and numbers in "Soldier texts"
+below, cursors and tile marks in cursor.md.)
 
 ## Soldiers
 

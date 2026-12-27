@@ -787,8 +787,8 @@ validate/diff/faceanim_diff.py --port.
 
 When Santino speaks (ai.md Think step 3, op 38), his voice starts (speech.md) and, with the Subtitles option off, his
 face slides in as a speech balloon over the tactical screen. With the Subtitles option on, the face-and-text box of
-the question box shows instead (question box face text: speaker 0x42, name "Santino", the quote text; the port keeps
-Subtitles off, so this branch is not drawn).
+the question box shows instead (question box face text: speaker 0x42, name "Santino", the quote text; the port does
+not draw this branch).
 
 1. **Face.** The MAIN.DAT member "66" goes to the face sheet F as in "Speech balloon" step 1 (no hurt face).
 2. **Place.** The face point is fixed: (X, Y) = (134, 50), so the balloon rectangle is 58 x 52 at (119, 36).
@@ -1131,7 +1131,7 @@ sounds"), the pressed face, wait until the left button is up, the up face, the r
 (TacticalKeyHandler 0x13490, mouse y ≥ 1 and above the map view, `screen_drawn` ≠ 0): `done` only when `turn_shown`
 ≠ 0 (end the turn when `combat` ≠ 0 and selected < 8); `trav` and `inv` when selected < 8 and the sector's mercs byte
 ≠ 0 (traverse prompt; inventory when the selected merc's hp > 14); `map` (the guard screen 0x1328C); the sector box
-(286, 3, 306, 11) when `map` is not hit (toggle 0x22A129, not described); `opt` (control panel); `abort`.
+(286, 3, 306, 11) when `map` is not hit (toggle 0x22A129, "Pause (key P) and the clock"); `opt` (control panel); `abort`.
 Evidence: button table 0x9345A entries 0x13..0x18 (kind 6), press 0x35DA4, up 0x35C0C,
 label 0x35AB8 (x + dx − 1 − p, y + dy − 3 − p, fg 0x2A + p, shadow 3 − p); mappanel_diff.py "strip" cases (port
 ja1f_map_field 28 + 2 i + p).
@@ -1463,8 +1463,8 @@ both on each 10 ms tick, in the same gate as the blink timer), the handler's loc
 
 1. Arrow key cases (scan codes): 0x48 up 0x137F1 dy = -14, 0x4B left 0x1382F dx = -16, 0x4D right 0x13850 dx = 16,
    0x50 down 0x13815 dy = 14 (14 / 16 = 0x229D10 / 0x229D0C, set once by 0x377B0). Each sets the key-scroll byte (and
-   the direction byte 0x284F17: no reader). The mouse at a screen edge also sets dx / dy (0x14250..0x146A5; not in
-   the port yet).
+   the direction byte 0x284F17: no reader). The mouse at a screen edge also sets dx / dy (0x14250..0x146A5; in the
+   port since: "Mouse-edge scroll" below).
 2. End of the handler 0x14721: no step -> hover = 200, done. Else go = Alt Scroll 0x1163BB ? Alt held : (Alt up and
    hover <= 0). If go or key scroll: when delay <= 0 or Fast Scroll 0x1163BA is on, step 0x1EDAC; else the steps wait.
    If neither: both steps = 0.
@@ -1573,11 +1573,11 @@ WaitLeftUp, Unlock: 0x119B8 / 0x119C2; also 0x11B63 / 0x11D29), TacticalKeyHandl
   0x331A4 / 0x320A0, busy delay 0x67250(10)); the "is dead!" box follows (MsgMercText 0x3A65C, 800 ms); the
   window mixes the sound by wall time in the frames and in every tactical box wait (the original's sound runs on
   the timer interrupt; Insert #14823 B: the death sound went quiet in the box), before
-  the next death: two loud deaths in one batch of ticks show morph, box, morph, box (the port keeps a queue). Speaker slot = 0xFF (no speech balloons yet); AP warned = the world's
+  the next death: two loud deaths in one batch of ticks show morph, box, morph, box (the port keeps a queue). Speaker slot = 0xFF (no speech balloons yet when written; done since: balloon.rs, "Speech balloon"); AP warned = the world's
   per-slot flags. A slot whose +0x17F is 1 shows the switch view ("The switch view"; right button on a slot).
   Then the interface strips ("The interface strips", top = 1, keep = 0) with opt = opt_onscreen, combat, the
-  current sector's bytes, strip flag 1, `selected`, turn slot = the world's turn slot when the port keeps one, else
-  64, time meter width = `day_bar`, small panel 0, the front-end's blink byte (the one of the inventory screen),
+  current sector's bytes, strip flag 1, `selected`, turn slot 64 (the port keeps
+  none), time meter width = `day_bar`, small panel = the world's `small_panel`, the front-end's blink byte (the one of the inventory screen),
   combat seen = a front-end byte (start 0). The drawing flips the blink byte while enemies are in the sector; the
   front-end keeps the new value only on the first frame after a blink step of the loop ("Pause (key P) and the
   clock": blink_timer ≤ 0, then 800 or 400 ms) and else puts the old value back, so the sector box changes at each
@@ -1588,13 +1588,13 @@ WaitLeftUp, Unlock: 0x119B8 / 0x119C2; also 0x11B63 / 0x11D29), TacticalKeyHandl
   each frame while the left button is down after a press on a reacting button; the action runs when the left
   button comes up (also when the mouse left the button meanwhile): `done` = the end-turn key D, `inv` = key I, `map`
   = key M, `abort` = key A (world_load.md section 8), `trav` = the traverse popup, `opt` = key F10 (the Control
-  Panel). The sector box does nothing.
+  Panel). The sector box (286, 3, 306, 11) pauses the game ("Pause (key P) and the clock").
 - Control Panel (key F10 / `opt`, "The Control Panel"): over a fresh frame; one pass each 10 ms; a left press acts
   when the button comes up, at the place of the press. The window holds the real mouse in the map view (it warps
   the mouse back while the window has the input focus) and the pass clamps the mouse position into it. Key F10
   puts the cursor item back first ("Cursor item back"). Quick Save and
   Quick Restore close the panel, then run savegame.md "Quick Save and Quick Restore: the steps". The Sound FX switch stops
-  the tactical effects only (the screens' own sounds still play). Script line `opt X Y [L]` (one pass, L = left
+  the tactical effects and the screens' own sounds (app/modals.rs sets `fx_off` on both). Script line `opt X Y [L]` (one pass, L = left
   click; the first line opens it) and `opt esc` write `opt X Y hover H switch K value V close R` (K = −1: no
   switch changed, R = −2: still open); JA1_PANEL_PNG (with JA1_SCREEN_PNG) = the end screen with the last panel. Clicks on the strip boxes: "Clicks on the bottom strip"; while `cursor_drop` ≠ 0 the window holds the mouse inside x 1..318, y 190..197.
 - Mouse: moving over a bar area makes that slot the hover slot (else 0xFF). A left click on a portrait area =

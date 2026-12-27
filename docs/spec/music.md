@@ -20,7 +20,7 @@ An XMI file is an IFF file: `FORM XDIR` (an `INFO` chunk: u16 LE sequence count)
 |---|---|---|---|---|
 | all | 0 | 0.1 s | no | driver set-up only (controllers, no notes) |
 | INTRO | 1 | 87 s | no | the title part (credits scroll); the main menu is silent |
-| INTRO | 2..4 | | | intro and end films (film scripts; not used by the front-end) |
+| INTRO | 2..4 | | | intro and end films (the film scripts start them, ending.md) |
 | MENUS | 1 | 72 s | yes | the office |
 | MENUS | 2 | 69 s | yes | the island map before the day, and the day replay prompt after the day |
 | MENUS | 3 | 64 s | yes | A.I.M. |
@@ -291,7 +291,7 @@ the playing theme (-1 = none), the notes started and the theme changes since the
 a start, `stop` for a stop, `-` for none), e.g. `music DAY 3 notes 41 changes DAY:2 DAY:3`. `JA1_WAV` holds the music in the mix. `JA1_MUSIC=0` turns the
 music off (the Control Panel switch).
 
-**Level.** The chip imitation's output scale (music.rs `VOICE_SCALE` 4200) comes from a DOSBox-X capture of the
+**Level.** The chip imitation's output scale (music.rs `VOICE_SCALE`; 4200 at that capture, 4900 since 2026-11-09, f5ff288e) comes from a DOSBox-X capture of the
 original (2026-11-05, #31 evidence): DAY theme 1 in sector 59 of DAY_day3, 21 s matched to the port's song time
 23.96..44.96 s by the band spectrum. The battle samples (ATTACK, DIE0) have the same gain in both mixes (172..178 per
 sample unit), so the digital path is the common reference. The mix of the original has rms 1455; the effects

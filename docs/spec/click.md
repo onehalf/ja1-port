@@ -13,6 +13,9 @@ tile_standable(t), t0 / t1 of a tile, column(t) / row(t) (ai.md "Tile parts"), W
 (t0, t1) and In water (soldier_update.md), the current animation (shooting.md batch 5), cdiv. Record values are
 bytes unless written u16 / s16; "s8" = the signed byte.
 
+(done since these sections were written: many of the "host op N" calls here are library ops now, port_api.md
+"Library ops".)
+
 ## Entry points
 
 ```c
@@ -125,7 +128,7 @@ Result 1 = a walk to a use spot started, else 0.
     - 0x87: if tile = me: Finish. d = Face point (tile). If AP check (8, 0) = 1: +0x1A6 = 0x87; +0x1A2 = d; u16
       +0x134 = tile; op 52 set_anim (slot, 0xC, 0, 1); op 31 spend_ap (slot, 8, −50). Else Clear the task (1).
       done = yes. Finish.
-    - 0x46 (a drink): if s8 +0x01 > 0 and random(100) < s8 +0x02: op 60 sfx (0x2C, 0x2B11, 0x58, 1); if
+    - 0x46 (a drink; done since: item 70 is the camera, combat.md "Using an item at a tile"): if s8 +0x01 > 0 and random(100) < s8 +0x02: op 60 sfx (0x2C, 0x2B11, 0x58, 1); if
       opt_step_text ≠ 0: host op 125 message (5); +0x01 = +0x01 − 1; if selected = slot: op 174 item_cond (0, slot,
       0, 1). Then as below.
     - any other item (and 0x46 after its step): done = yes; Clear the task (1); Finish.

@@ -265,7 +265,7 @@ one constant in port/ja1logic/src/perks.rs.
   turns.rs spend AP skips alone_tire), HANDS_RANK 3 = perks::steady_hands: duties.rs repair p x HANDS_REPAIR after the
   tool kit factor, doors.rs door_fx lock pick and usetile.rs use_special keep their Random call but skip the wear.
   rank_label renames "Nervous Alone" (Steady Alone / Steady Hands, no number). Units steady_alone_by_rank,
-  steady_hands_kit_wear (safe site; the door and repair sites have no unit test yet).
+  steady_hands_kit_wear (door and safe), steady_hands_repair.
 
 ## OverEnth = relentless (the strategy guide's name)
 

@@ -1,5 +1,9 @@
 # Front-end requests (draft)
 
+(done since: these requests are the host ops of port_api.md, which port/ja1front answers. All the addresses in
+"Calls not analysed yet" have names in labels.csv. A host call is synchronous (port_api.md "Host"). This page is the
+2026-10-19 draft.)
+
 The library never draws, plays sound or reads input. Where the original game logic does one of these in the
 middle of a rule, the library must ASK the front-end and wait for it. This list is the planned set of such
 requests. It is a DRAFT (2026-10-19): it comes from the screen, sound and timing routines that the tested game

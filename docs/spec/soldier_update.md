@@ -6,7 +6,7 @@ things that happen on each new tile (AP, sector triggers, mines, sightings, the 
 
 The tactical loop runs, per frame and for each soldier in the sector and in play (+0x188 = 0) whose timer
 u32 +0xB0 ran out: **Active frame** for the soldier whose turn it is (and for any merc out of combat), else
-**Soldier frame**. (The loop itself, its timers and the turn hand-over are not part of this page yet.)
+**Soldier frame**. (The soldier part of the loop, the turn hand-over and the timers: "One frame", "Loop head" and "Timer tick" below.)
 
 Conventions as in ai.md "Search procedures": s = the soldier record of `slot`, NONE = 0xC41, px(t) / py(t) =
 the pixel point of tile t, occupant(t), step(t, k), dirStep(d), tile_standable(t), Occupy, Vacate, In water,
@@ -17,6 +17,9 @@ does not move the soldier); **can act**(a) = anim_table[8 × a + 0]; **turns**(a
 "Seen" = s8 +0x9C > 0. "Merc" = slot < 8, "enemy" = slot ≥ 0x28. All tests of a record byte are on the
 unsigned byte unless "s8" is written. "Host op N name (args)" = a host call (port_api.md); its result is a raw
 32-bit value, and the step says which part counts.
+
+(done since these sections were written: many of the "host op N" calls here are library ops now, port_api.md
+"Library ops".)
 
 Library ops used here (the library runs them itself unless their host_ops bit is set): 52 set_anim, 84
 anim_step, 97 anim_next (= ai.md "Next word"), 98 walk_blocked (this page), 106 consume_trigger (this page,
@@ -539,7 +542,8 @@ int32_t ja1_tile_dist(int32_t a, int32_t b);                             /* op 7
 void    ja1_stop_anim(Ja1World *w, const Ja1Host *h, int32_t slot, int32_t flag);   /* op 53; flag: low byte */
 ```
 
-New host op 139 step_sound_stop (byte slot, int 1): the soldier's step sound stops.
+New host op 139 step_sound_stop (byte slot, int 1): the soldier's step sound stops. (done since: despite the name
+it plays no sound, port_api.md op 139.)
 
 ### Direction (op 6 direction)
 
@@ -887,7 +891,8 @@ leave_sector (int flag; library op), 215 fade (int 0, int 0x38, int 0x100, int 0
 numbers are the original's fade arguments, the palette is the game palette), 216 music_stop () (the music stops;
 the front-end also clears its mouse hover flag and its "next music" number), 217 end_of_day () (the end-of-day
 screen), 218 resolve_battle (int sector, int 1) (the strategic layer settles the battle in the sector), 219
-save_tmp () (the sector's temporary save), 220 timer_off () (the game timer stops). Existing ops used: 85
+save_tmp () (the sector's temporary save), 220 timer_off () (the game timer stops). (done since: 201 and 218 are
+library ops too, port_api.md "Library ops".) Existing ops used: 85
 cursor_back, 89 replay_event, 201 sector_gained, and the library ops 78 kill and 82 merc_dies.
 
 **Leave path:**

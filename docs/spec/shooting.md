@@ -14,6 +14,9 @@ may do anything). "Step from a tile" = ai.md "Search procedures" (the leave-map 
 a host call (port_api.md). All record values are bytes unless written u16 / s16 / u32 / s32; "s8" = the signed
 byte, other byte tests are unsigned. 16-bit fields wrap at 16 bits.
 
+(done since these sections were written: many of the "host op N" calls here are library ops now, port_api.md
+"Library ops".)
+
 Projectile fields of the record (all u16 unless written): +0xC8 flown pixels, +0xCA height cap (0 = none), +0xCC
 (u32) frame timer, +0xDC target tile, +0xDE / +0xE0 end point x / y, +0xE2 end height, +0xE4 / +0xE6 point x / y,
 +0xE8 slope, +0xEA down slope, +0xF2 height, +0xF6 shadow x, +0x9E shadow y, +0xF8 error, +0xFA / +0xFC x / y

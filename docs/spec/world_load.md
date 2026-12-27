@@ -383,7 +383,8 @@ section 7:
 - **Loop head.** Every pass starts with `ja1_loop_head` (soldier_update.md "Loop head"; turn timers, combat start
   and end, the busy and fast timer starts), before the inputs of the pass. Its result counts like the results of
   `ja1_frame` and `ja1_update_end` below. (It replaces the front-end's own fast-timer restart.) Host op 208 strip:
-  result 0, no world change, as every other op; the weapon status text of the loop head is not drawn yet.
+  result 0, no world change, as every other op; the weapon text of the loop head (JAMMED, NO AMMO ...) shows in the
+  speech balloon (soldier_update.md "Merc sighting", panel.md "Speech balloon").
 - **Frames.** After the ticks of one pass, first **Santino's step**: if s8 `santino_spoke` = 1 (his quote was
   spoken this sector), `santino_spoke` = 2, host op 99 focus (0x28, 1), then `ja1_click` (0x28, 291, 0): Santino
   uses tile 291 by hand (the use animation reaches op 74 use_on_tile, combat.md, which springs the trigger there).
@@ -461,7 +462,8 @@ section 7:
 - **Choose a merc.** Keys 1..8 = merc k = 0..7: if record k has +0x182 ≠ 0, +0x138 ≠ 0, s8 +0x183 > 0 and
   +0x188 = 0: `ja1_select_merc` (k, 1, 0) (select.md).
 - **End turn.** Key D, only while combat ≠ 0, screen_drawn ≠ 0 and turn_shown ≠ 0: `ja1_end_turn` (turns.md).
-  (The original first puts an item on the mouse cursor back, op 85; the front-end has no cursor item.)
+  (The original first puts an item on the mouse cursor back, op 85; the front-end had no cursor item then; it does
+  this since, panel.md "Cursor item back".)
 - **Time compression.** Key C and the "any key or click turns it off" rule: turns.md "Time compression" (the
   front-end's key handling). The pass that holds the input does nothing else with that key or click. The window
   shows the clock in its status line as `H:MM` (`clock_hour`, `clock_minute`, the minutes with two digits) and
@@ -470,7 +472,7 @@ section 7:
   tests see New turn's result and the end-of-day screen follows.
 - **Abort or restart the day.** Key A (only through the same key path as key C, turns.md "Time compression": while
   time_compress ≠ 0 the key only turns time compression off), or a click on the abort button of the top strip
-  (inventory.md Buttons, button 5 at x 234, y 1; the tactical top strip is not drawn yet). The question box asks
+  (inventory.md Buttons, button 5 at x 234, y 1; the top strip is drawn since, panel.md "Clicks on the top strip"). The question box asks
   "ABORT this day?" (panel.md "Abort and restart questions"; keys Y / O / Enter = yes, N / Escape = no, or the
   buttons). No: nothing more. Yes: the question box asks "RESTART this day?". Then play stops at once: the rest of the pass
   does not run, and the leave path, the end-of-day screen and the day loop's morning do not run.
@@ -496,7 +498,8 @@ section 7:
   `ja1_stat_practice` with those four arguments (the amount as a signed 16-bit number), so training, doctoring and
   repairs give practice.
 - **Sector battles.** Ops 218 and 201 are library ops (strategic.md Sector battles). 332 battle_ui, 333 battle_wait
-  (result 0: no skip, no wait) and 334 battle_box: nothing yet. 335 battle_msg (t, n): t = 0 the text goes to the
+  (result 0: no skip, no wait) and 334 battle_box: nothing yet (done since: the window plays
+  the steps of 332..334, strategic.md "The battle show", play/cb.rs). 335 battle_msg (t, n): t = 0 the text goes to the
   status line, else a message box with a 1500 ms limit (panel.md "Tactical messages"; a play script writes
   `msgbox TEXT`).
 - **Inventory screen.** Key I, with selected < 8 and s = record `selected`: only when s +0x138 ≠ 0, (combat = 0 or
@@ -532,10 +535,12 @@ section 7:
        the result of `ja1_select_soldier` (slot, show, quote).
      - ops 247 mine_spotted and 248 disarm are library ops (host_ops 0): the library answers them itself
        (combat.md "Mine spotted" and "Disarming an explosive", with the disarm prompt). Op 249 pick_up (slot, tile, 0): `ja1_take_ground_item`
-       (tile, 1) (the ground item goes to `held`; inventory.md Pick up; the story-item quotes are left out).
+       (tile, 1) (the ground item goes to `held`; inventory.md Pick up). Since then the port calls
+       `ja1_pick_up`, which also has the four story items and their quotes (combat.md "Picking up a ground item").
      - op 250 inv_put_item (tile, d0, d1, d2, b6, exact, note, near): `ja1_put_item` (tile, the 12 bytes of
        d0..d2 little-endian, b6, exact, note, near).
-     - every other op: result 0 and no world change (no sound, text, tooltips or prompts; merge_prompt 0 = no).
+     - every other op: result 0 and no world change (no sound, text, tooltips or prompts; merge_prompt 0 = no). (Done since: the screen's sounds, texts and
+       merge prompt, invscreen.rs.)
   3. After the screen: +0x1BB and +0x130 of the 8 mercs = 0; `ja1_reserve_ap` (S slot) for the merc shown last;
      opt_onscreen gets its old value. An item still on the cursor (the right click under the panel) stays in
      `held` (the front-end does not drop it).
@@ -576,14 +581,15 @@ section 7:
     y 63, wrap 190, font 2, line height 11), no box; show S with D and wait ms milliseconds, with no key read. The
     text stays on S until the next 260.
   - 215 fade (while open): show S with D one last time; the screen closes (the window shows the map again).
-  - 60 sfx, 258 eod_sound_stop, 259 overhead_sounds: result 0, nothing (no sound yet).
+  - 60 sfx, 258 eod_sound_stop, 259 overhead_sounds: result 0, nothing (no sound yet; done since: sound.md "Requests", sound.rs).
   - every op answers 0 and changes no world data, except the results of 257 above.
   Play script: a line `eod N` (N ≥ 0) before the pass that ends the sector makes poll number N (counted from 0
   for this screen) answer 1; every other poll answers 0; nothing waits. The environment variable JA1_EOD_PNG=PATH
   writes the last frame shown (S with D) as a PNG, and stderr gets one line when the screen closes:
   `eod frames F polls Q texts T` (F = frames shown by op 207, Q = polls, T = texts drawn by ops 256 and 57).
 - **Host calls during play.** random = section 5, going on from the seed at the end of the sector entry. Ops 6, 7, 40, 41, 53 and the other library ops run in the
-  library. Every other op: result 0 and no world change (a viewer has no sound, text or panel yet); the front-end
+  library. Every other op: result 0 and no world change (a viewer has no sound, text or panel yet; the play window has them since: sound.md,
+  panel.md); the front-end
   writes each new op number once to stderr (`host op N`). The out buffer of such an op stays as it is.
 
 **Play script (test command).** `ja1-port ISO EXE --script SAVE SEED SCRIPT OUT` runs play without a window and
@@ -683,9 +689,9 @@ leave path ran, with the end-of-day screen), the next day comes in this order:
    Then **the strategic screen opening**: `ja1_strategic_open` (strategic.md Strategic screen opening). Host ops:
    306 map_show: nothing (the map opens in step 4); 305 merc_gone (profile p): the front-end keeps the text
    "<nickname of p> seems to have disappeared!" (nickname = profile bytes from +0x00 up to the first 0, at most
-   15); the last such text shows on the status line when the map opens; 302 guide_say: nothing (no speech yet);
+   15); the last such text shows on the status line when the map opens; 302 guide_say: nothing (no speech yet; done since: panel.md "The guide's and Brenda's balloons");
    307 quest_record (n): bytes 250 (n − 5) .. + 249 of `DAT/QUESTS.DAT` (the game-folder file first, else the CD: the 1.13b patch file; bytes past the file end, or
-   no file: 0); 308 stash_take (type, take): the item store records (port_api.md; the first record of that type, take ≠ 0 takes it out); the guide_queue stays in the world (no guide yet);
+   no file: 0); 308 stash_take (type, take): the item store records (port_api.md; the first record of that type, take ≠ 0 takes it out); the guide_queue stays in the world (no guide yet at that date);
    264 stash_put (type, count, condition): the sorted insert into the item store (strategic.md "Store an item"); every other op as in "Host calls during play" (result 0).
 4. **The island map** opens (the map view of section 8 with its status line, mode 0 = team). Clicks work as in the map view. Key T is the
    Subtitles switch (MapKeyHandler? 0x426D0, mapkey_diff); P, G, Escape and M do nothing here (the day must start). Enter: the start checks
@@ -992,7 +998,7 @@ start opens the office at day 0; SaveGame of that memory (build/probe/cont/save.
 
 ## Game speed (speed survey 2026-10-27)
 
-The original under DOSBox-X 2026.10.01 (validate/speed_survey.py, live) at `cycles=fixed 23880` (the DOSBox-X menu
+The original under DOSBox-X 2026.10.01 (validate/speed_survey.py, live; script removed 2026-12-19) at `cycles=fixed 23880` (the DOSBox-X menu
 entry "486DX2 66MHz", src/gui/menu_callback.cpp) and at `cycles=max` (the GOG setting), and the port window:
 
 | event | 486DX2-66 | cycles=max | port window | what sets the speed |

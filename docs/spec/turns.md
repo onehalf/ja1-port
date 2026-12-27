@@ -10,6 +10,9 @@ records through a table of 48 pointers that always points at the records in orde
 signed byte, every other byte test is on the unsigned byte. "In play"(k) = +0x182 ≠ 0 and +0x138 ≠ 0 and s8
 +0x183 ≥ 15. "Host op N name (args)" = a host call (port_api.md).
 
+(done since these sections were written: many of the "host op N" calls here are library ops now, port_api.md
+"Library ops".)
+
 ## Entry points
 
 ```c
@@ -45,7 +48,8 @@ New host ops: 140 move_order is a library op (above). 141 start_turn (slot): the
 op: Start of a soldier's turn, below). 142 mouse_hide (). 143 deselect (int 0). 144
 panel_redraw (int 0x18). 145 mouse_off (). 146 mouse_move (int 0x50, int 8). 147 mouse_save (). 148
 panel_slots (int 1). 149 portrait_refresh (byte slot, int 1). 150 timed_effect (byte kind, int a, int b, byte
-owner, int c). None of them returns anything that is read. Existing host ops used: 19 mission_cancel, 34
+owner, int c). None of them returns anything that is read. (done since: port_api.md names op 150 ground_blast, a
+library op.) Existing host ops used: 19 mission_cancel, 34
 share_sightings, 63 enemy_turned, 64 guard_turned, 65 effect_slot, 90 explode, 99 focus, 116 ask_interrupt, 120
 low_ap_stop (here: select the soldier; result 0 = not selected), 128 ask_merc_interrupt; library op 123 turn_banner
 (Turn start, below).
@@ -553,6 +557,7 @@ count, int number): the status line message "1 Guard arrives in sector N" (count
 "COUNT Guards arrive in sector" (count > 1: the original passes an unrelated number here; the port passes
 sector + 1 and the front-end does not show it). Existing ops used: 112 tac_redraw (int 1), 89 replay_event,
 218 resolve_battle, 43 connected_home (library op).
+(done since: 310, 311, 312 and 218 are library ops too, port_api.md "Library ops".)
 
 Tables (constants of the original, per difficulty d = 0, 1, 2): wave_day = 3, 2, 1; wave_period = 4, 3, 2.
 
