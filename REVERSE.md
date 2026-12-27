@@ -1407,7 +1407,7 @@ Decided, no action: git history keeps the old screenshots; machine changes stay
 - [x] (done since: TakeDamage, StatPractice, MeleeHit, Explode and the interrupts are diff-tested, see above) Combat rules (2026-10-18): to-hit, shot/move AP, bullet damage, hit location + armour diff-tested (spec
       combat.md). Open: verify TakeDamage, StatPractice; melee, thrown items and explosions (0x3843C, 0x38638,
       0x401B4); morale/interrupts. Pathfinder and AI decisions: done (item above).
-- [ ] Decide port target (C/SDL2 source port vs web) once core formats are known
+- [x] Decide port target: Rust with SDL2, `port/ja1logic` + `port/ja1front`
 
 ### Port
 
