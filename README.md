@@ -13,7 +13,7 @@ game files.
 
 | ![Hut village: a rifle shot and a Thompson burst drop two enemies](docs/shots/readme/village.gif) | ![A Thompson burst up a town street drops an enemy, a rifle shot drops the next](docs/shots/readme/burst.gif) |
 |:---:|:---:|
-| Hut village, sector 16 | Town street, sector 32: a burst is three rounds, a roll for each |
+| **Hut village**, sector 16 | **Town street**, sector 32 |
 
 ## Mods
 
@@ -27,20 +27,21 @@ Item voice.
 New guns, bursts on key B, attachments, armor piercing and hollow point rounds. Each old gun gets a job of its own,
 and dead enemies can drop theirs.
 
-| ![Eighteen gun pictures. New guns: Sharps, Winchester 66, Python, Thompson, MP5, Sawed-off, FN FAL, Remington 700, Steyr AUG, Uzi. Old guns, drawn again: S&W .38, Ruger GP100, Colt .45, Beretta, Ithaca 37, Mossberg 590, M14, M16](docs/shots/readme/new_guns.png) | ![The full item card of the Uzi: damage, range, action points, burst, noise, ammo, attachments](docs/shots/readme/item_card.png) |
+![Eighteen gun pictures. New guns: Sharps, Winchester 66, Python, Thompson, MP5, Sawed-off, FN FAL, Remington 700, Steyr AUG, Uzi. Old guns, drawn again: S&W .38, Ruger GP100, Colt .45, Beretta, Ithaca 37, Mossberg 590, M14, M16](docs/shots/readme/new_guns.png)
+
+**New guns** in yellow, the old guns with new pictures in white.
+
+| ![The full item card of the Uzi: damage, range, action points, burst, noise, ammo, attachments](docs/shots/readme/item_card.png) | ![Micky O'Brien, the gun dealer, over the island map: his face, his talk, a Thompson and a Remington 700 for sale](docs/shots/readme/micky.png) |
 |:---:|:---:|
-| **New guns** (yellow) and the old guns with new pictures (white) | **Item stats** |
+| **Item stats**: the full card of a gun | **Micky**: a gun dealer on some mornings |
 
-![Micky O'Brien, the gun dealer, over the island map: his face, his talk, a Thompson and a Remington 700 for sale](docs/shots/readme/micky.png)
-
-**Micky**, the gun dealer, visits on some mornings. He sells guns, ammo and gear, and buys what you do not need. He needs
-the files of [Deadly Games](docs/PLAYER.md).
+Micky and the Uzi need your own copy of **Jagged Alliance: Deadly Games**: see [docs/PLAYER.md](docs/PLAYER.md).
 
 ### See more of the fight
 
 | ![A hit chance of 58 percent under the aim box of a rifle shot](docs/shots/readme/hit_chance.png) | ![Red eye marks on the faces of Mike and Hitman, and busts of the two enemies in the top bar](docs/shots/readme/face_marks.png) | ![The event log: Hitman shoots two enemies dead, the fight ends](docs/shots/readme/event_log.png) |
 |:---:|:---:|:---:|
-| **Hit chance** under the aim box | **Face marks** and **Enemy row** | **Event log**, key J |
+| **Hit chance**: under the aim box | **Face marks**, **Enemy row**: who sees whom | **Event log**: key J |
 
 Also here: Menu bar, Item ping, Noises, Stat costs, Stat bars, Short text, Task chance.
 
@@ -48,14 +49,13 @@ Also here: Menu bar, Item ping, Noises, Stat costs, Stat bars, Short text, Task 
 
 ![The seven bodies of Merc looks, side by side, walking and turning: average, strong, tall and slim, tall woman, short, short and wide, short and slim](docs/shots/readme/merc_bodies.gif)
 
-**Merc looks**: seven bodies, with the hair and skin of each merc.
+**Merc looks** in seven bodies, with the hair and skin of each merc.
 
 | ![Larry's stat card with the traits Lab Rat and Forgetful, and a dose of dexterity +12](docs/shots/readme/traits.png) | ![The A.I.M. grid: 24 faces with prices, sort and filter](docs/shots/mods/aim_grid.png) | ![Faces of the nine added mercs: Malice, Mouse, Postie, Nails, Scope, Leon, Dyno, Buzz, Spam](docs/shots/readme/dg_mercs.png) |
 |:---:|:---:|:---:|
-| **New traits**: Larry is a Lab Rat | **A.I.M. grid**: 24 mercs a page | **Deadly Games**: nine more mercs to hire, with their voices |
+| **New traits**: Larry is a Lab Rat | **A.I.M. grid**: 24 mercs a page | **DG mercs**: nine more to hire |
 
-The Deadly Games rows need your own copy of **Jagged Alliance: Deadly Games**: [docs/PLAYER.md](docs/PLAYER.md) tells
-you how to add it.
+The nine mercs come with their voices. They need Deadly Games too.
 
 ### More barks
 
@@ -63,7 +63,7 @@ New battle barks for 73 mercs, and strained ones when a merc is hurt or out of b
 pack is a separate download:
 
 1. Download `ja1-port-voices-*.zip` from the [Releases page](https://github.com/onehalf/ja1-port/releases).
-2. Unzip it into the folder of `ja1-port`, or into your game folder. It adds one folder, `BARKS`.
+2. Unpack it into the folder of `ja1-port`, or into your game folder. It adds one folder, `BARKS`.
 3. Set **More barks** to on (CAMPAIGN tab). The row **Barks** picks what plays: Orig (the 1994 barks), Mixed (both) or
    New (only the new barks).
 
