@@ -59,7 +59,8 @@ pack is a separate download:
 
 1. Download `ja1-port-voices-*.zip` from the [Releases page](https://github.com/onehalf/ja1-port/releases).
 2. Unzip it into the folder of `ja1-port`, or into your game folder. It adds one folder, `BARKS`.
-3. Set **More barks** to on (CAMPAIGN tab).
+3. Set **More barks** to on (CAMPAIGN tab). The row **Barks** picks what plays: Orig (the 1994 barks), Mixed (both) or
+   New (only the new barks).
 
 ### All switches
 

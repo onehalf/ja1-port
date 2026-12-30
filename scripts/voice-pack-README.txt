@@ -7,8 +7,9 @@ Install
   1. Unzip this file into the ja1-port folder (the folder with ja1-port or ja1-port.exe).
      It adds one folder: BARKS/.
   2. Start setup (setup.sh / setup.bat), tab CAMPAIGN: switch "More barks" on.
-  3. Leave the row "Barks" under it on MIXED: this pack holds only that set. ORIG plays the 1994 barks.
-     In the game you can change it on the MODS page of the H card.
+  3. The row "Barks" under it picks what plays: ORIG = the 1994 barks, MIXED = the 1994 barks and the new ones,
+     NEW = only the new ones. In the game you can change it on the MODS page of the
+     H card.
 
 Without the pack the "More barks" row stays off and dim.
 A subfolder also works (for example ja1-port/ja1-port-voices-@VERSION@/BARKS/), and so does BARKS/ in the game folder.
