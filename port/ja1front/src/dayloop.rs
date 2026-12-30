@@ -87,10 +87,13 @@ impl DayLoop {
         }
         let p = dir.join(name);
         // Insert #14698 part A: only the write is atomic (the deletes above keep the 1.13b order).
-        if !crate::savewrite::write_save(&p, &w.save_bytes(), &w.profiles, &w.stash_records) {
+        let s = w.save_bytes();
+        if !crate::savewrite::write_save(&p, &s, &w.profiles, &w.stash_records) {
             self.trace_line(format!("save failed {}", name));
         } else {
-            crate::events::saved("continue", w.day);
+            let h = fnv(&s);
+            crate::events::keep_hash(name, Some(h));
+            crate::events::saved("continue", w.day, w.cur_sector, h);
         }
     }
 }
@@ -883,8 +886,12 @@ impl Play {
         // Insert #16326 part 5: the two copies first. A load sets the trait states, the DAY LOG, the campaign seed and the
         // start-of-day rows of the run, and the day goes on with those of QUICK.SAV.
         let (day, office) = (load("DAY.SAV"), load("OFFICE.SAV"));
+        let hash = |f: &str| dir.as_ref().and_then(|d| std::fs::read(crate::iso::any_case(&d.join(f))).ok()).map(|b| fnv(&b));
+        for f in ["OFFICE.SAV", "DAY.SAV"] {
+            crate::events::keep_hash(f, hash(f));
+        }
         let t = self.quick_restore(w)?;
-        crate::events::loaded("continue");
+        crate::events::loaded("continue", hash("QUICK.SAV"));
         self.day.day_save = Some(day.map_or_else(|| day_copy(w), Box::new));
         self.day.office = office.map(Box::new);
         self.day.trace_at("tactical 1", w);
@@ -901,7 +908,7 @@ impl Play {
         if !restart {
             if let Some(o) = self.day.office.as_ref() {
                 back_to(w, o);
-                crate::events::loaded("continue");
+                crate::events::loaded("continue", crate::events::kept_hash(true));
                 crate::ctlpanel::put_sound_switches(w, keep);
                 self.day.trace_at("load OFFICE.SAV", w);
                 self.left = true;
@@ -913,7 +920,7 @@ impl Play {
         }
         let d = self.day.day_save.as_ref().ok_or("abort: no day start copy of the world")?;
         back_to(w, d);
-        crate::events::loaded("continue");
+        crate::events::loaded("continue", crate::events::kept_hash(false));
         crate::ctlpanel::put_sound_switches(w, keep);
         self.day.trace_at("load DAY.SAV", w);
         let (iso, exe) = self.files.clone().ok_or("abort: no CD image / JA.EXE for the sector entry")?;
@@ -1034,7 +1041,7 @@ impl Play {
         crate::savewrite::write_side(&dir.join(QUICK_STS), &day_stats_file(&f, &w.day_stats,
             &crate::progview::day_rows_bytes(&crate::progview::day_rows())));
         crate::sidesave::after_write(&qp, &f, &w.profiles, &w.stash_records);
-        crate::events::saved("quick", w.day);
+        crate::events::saved("quick", w.day, w.cur_sector, fnv(&f));
         Ok(f.len())
     }
 
@@ -1057,7 +1064,7 @@ impl Play {
         let theme = crate::quicksave::restore(w, &jagged, &q)?;
         ja1logic::guns::volleys_clear(); // Insert #16326 part 5: no pellet of the game before
         crate::gunsave::stash_load(&dir.join("QUICK.SAV"), &q, &mut w.stash_records);
-        crate::events::loaded("quick");
+        crate::events::loaded("quick", Some(fnv(&q)));
         // Insert #14895: an old QUICK.SAV may hold Wink's baseball in the eyes place.
         ja1logic::perks::ball_place_fix(&mut w.soldiers);
         crate::gunsave::retire_snubs(&mut w.soldiers, &mut w.ground_items, &mut w.tmp_files);

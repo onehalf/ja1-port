@@ -268,6 +268,9 @@ pub fn out(line: &str) {
     if HOLD.with(|h| h.borrow_mut().as_mut().map(|v| v.push(line.to_string())).is_some()) {
         return;
     }
+    if let Some(t) = team_first(line) {
+        out(&t);
+    }
     #[cfg(test)]
     tests::LINES.with(|l| l.borrow_mut().push(line.to_string()));
     if !on() {
@@ -278,6 +281,50 @@ pub fn out(line: &str) {
     }
     crate::record::event(line);
     crate::eventlog::push(line);
+}
+
+/// Who stands in the merc slots 0..7: `now` = the `ev team` line of the last poll, `out` = the last one written since
+/// the newest scope line (eventlog::scope).
+#[derive(Default)]
+struct Team {
+    now: String,
+    out: String,
+    /// The event log mod at the last poll: its file has no team line from the time it was off.
+    log: bool,
+}
+
+thread_local! {
+    static TEAM: std::cell::RefCell<Team> = std::cell::RefCell::new(Team::default());
+}
+
+/// The `ev team` line that must come before `line`: a slot number is no merc for ever (team_compact moves the mercs up
+/// when one leaves), so the first line with a merc after each scope line and after each change of the team gets one.
+fn team_first(line: &str) -> Option<String> {
+    TEAM.with(|t| {
+        let mut t = t.borrow_mut();
+        if crate::eventlog::scope(line) {
+            t.out.clear();
+        }
+        if t.now.is_empty() || t.now == t.out || !crate::eventlog::names_merc(line) {
+            return None;
+        }
+        t.out = t.now.clone();
+        Some(t.now.clone())
+    })
+}
+
+/// `ev team SLOT:PROFILE:NAME ...` of the soldier records (a blank in a name = `_`); empty = no merc.
+fn team_line(sol: &[u8]) -> String {
+    let mut l = String::new();
+    for k in 0..8 {
+        let r = &sol[k * REC..(k + 1) * REC];
+        let name: String = r[0x16E..0x16E + 9].iter().take_while(|&&b| b != 0)
+            .map(|&b| if b.is_ascii_graphic() && b != b':' { b.to_ascii_uppercase() as char } else { '_' }).collect();
+        if !name.is_empty() && r[0x179] != 99 {
+            l += &format!(" {}:{}:{}", k, r[0x179], name);
+        }
+    }
+    if l.is_empty() { l } else { format!("ev team{l}") }
 }
 
 macro_rules! ev_out {
@@ -450,9 +497,41 @@ fn who(k: usize) -> String {
 }
 
 /// The kind of the last load (Insert #15332 part 2): `quick` (Quick Restore), `day` (Restore Game), `continue`
-/// (Continue, Continue last day); the next poll writes `ev load <kind> day <N>` with the loaded world's day.
-/// true = the line is out already (a save came before the poll).
-static LOADED: std::sync::Mutex<Option<(&'static str, bool)>> = std::sync::Mutex::new(None);
+/// (Continue, Continue last day), `new` (a new game); the next poll writes `ev load <kind> day <N> sector <S>` with the
+/// loaded world's day and sector, then ` hash <H>` when the save bytes are known.
+struct Loaded {
+    kind: &'static str,
+    hash: Option<u64>,
+    /// The line is out already (a save came before the poll).
+    out: bool,
+}
+
+impl Loaded {
+    fn line(&self, day: i32, sector: u8) -> String {
+        if self.kind == "new" {
+            return format!("ev new day {} sector {}", day, sector);
+        }
+        let h = self.hash.map_or(String::new(), |h| format!(" hash {:016x}", h));
+        format!("ev load {} day {} sector {}{}", self.kind, day, sector, h)
+    }
+}
+
+static LOADED: std::sync::Mutex<Option<Loaded>> = std::sync::Mutex::new(None);
+
+/// The hashes of the saves that the kept worlds of "Abort this day" (OFFICE.SAV) and "Restart this day" (DAY.SAV) equal.
+static KEPT: std::sync::Mutex<[Option<u64>; 2]> = std::sync::Mutex::new([None; 2]);
+
+/// The save file `name` holds the bytes with hash `h` (other names: nothing).
+pub fn keep_hash(name: &str, h: Option<u64>) {
+    if let (Some(i), Ok(mut g)) = (["OFFICE.SAV", "DAY.SAV"].iter().position(|n| *n == name), KEPT.lock()) {
+        g[i] = h;
+    }
+}
+
+/// The hash of the kept world: OFFICE.SAV or DAY.SAV.
+pub fn kept_hash(office: bool) -> Option<u64> {
+    KEPT.lock().ok().and_then(|g| g[!office as usize])
+}
 
 /// Whether a pending line (load, sector entry) will be written: the lines run or will run (before EvLog::new).
 fn wanted() -> bool {
@@ -460,12 +539,13 @@ fn wanted() -> bool {
 }
 
 /// A load happened (the last call before a poll wins: Continue last day = a Quick Restore + `continue`).
-pub fn loaded(kind: &'static str) {
+/// `hash` = dayloop::fnv of the save bytes (None: not known): it names the `ev save` line that this load goes back to.
+pub fn loaded(kind: &'static str, hash: Option<u64>) {
     if !wanted() {
         return;
     }
     if let Ok(mut g) = LOADED.lock() {
-        *g = Some((kind, false));
+        *g = Some(Loaded { kind, hash, out: false });
     }
     // #143 part 3: the records of the world before the load give no line.
     ja1logic::trace::take_rolls();
@@ -498,21 +578,27 @@ pub fn exit_flush(code: i32) {
 }
 
 /// The `ev load` line of a pending load, taken (empty = it is out already).
-fn load_line(day: i32) -> Option<String> {
-    LOADED.lock().ok()?.take().map(|(k, out)| if out { String::new() } else { format!("ev load {} day {}", k, day) })
+fn load_line(day: i32, sector: u8) -> Option<String> {
+    LOADED.lock().ok()?.take().map(|l| if l.out { String::new() } else { l.line(day, sector) })
 }
 
-/// Insert #16426 part 1: a save file was written: `ev save <kind> day <N>`, the kind words of `ev load` (`quick` =
+/// Insert #16426 part 1: a save file was written: `ev save <kind> day <N> hash <H>`, the kind words of `ev load` (`quick` =
 /// QUICK.SAV, `day` = a Restore Game slot, `continue` = OFFICE.SAV and DAY.SAV). A failed write gives no line.
 /// The line of a load before it comes first: a reader cuts from the load back to the newest save before it (#143).
-pub fn saved(kind: &str, day: i32) {
+/// `sector` = the world's sector, `hash` = dayloop::fnv of the save bytes.
+pub fn saved(kind: &str, day: i32, sector: u8, hash: u64) {
     if on() {
-        let load = LOADED.lock().ok().and_then(|mut g| g.as_mut().filter(|l| !l.1).map(|l| (std::mem::replace(&mut l.1, true), l.0).1));
-        if let Some(k) = load {
-            ev_out!("ev load {} day {}", k, day);
+        let load = LOADED.lock().ok().and_then(|mut g| {
+            g.as_mut().filter(|l| !l.out).map(|l| {
+                l.out = true;
+                l.line(day, sector)
+            })
+        });
+        if let Some(l) = load {
+            out(&l);
         }
     }
-    ev_out!("ev save {} day {}", kind, day);
+    ev_out!("ev save {} day {} hash {:016x}", kind, day, hash);
 }
 
 /// A sector entry (Insert #15332 part 3): the library's sector entry or traverse setup ran (host.rs); the next poll
@@ -545,6 +631,7 @@ impl EvLog {
         crate::eventlog::keep(crate::eventlog::on());
         ja1logic::trace::set_rolls(on);
         ON.store(on, std::sync::atomic::Ordering::Relaxed);
+        TEAM.with(|t| *t.borrow_mut() = Team::default());
         EvLog { on, ..Default::default() }
     }
 
@@ -553,6 +640,13 @@ impl EvLog {
     fn log_switch(&mut self) {
         let log = crate::eventlog::on();
         crate::eventlog::keep(log);
+        TEAM.with(|t| {
+            let mut t = t.borrow_mut();
+            if log && !std::mem::replace(&mut t.log, log) {
+                t.out.clear();
+            }
+            t.log = log;
+        });
         if log && !self.on {
             self.on = true;
             self.snap = None;
@@ -572,7 +666,7 @@ impl EvLog {
             return;
         }
         let w = &*w;
-        self.compare(w, load_line(w.day), ENTERED.swap(false, std::sync::atomic::Ordering::Relaxed));
+        self.compare(w, load_line(w.day, w.cur_sector), ENTERED.swap(false, std::sync::atomic::Ordering::Relaxed));
     }
 
     /// `poll` with the line of a load and the flag of a sector entry since the last one.
@@ -590,13 +684,17 @@ impl EvLog {
         if load.is_some() {
             self.forget();
         }
+        let sol = std::slice::from_raw_parts(w.soldiers as *const u8, SLOTS * REC);
         if entered {
             self.leave_sector();
             ev_out!("ev enter sector {}", w.cur_sector);
+        }
+        // (after the last lines of the old sector or world: they belong to the team before)
+        TEAM.with(|t| t.borrow_mut().now = team_line(sol));
+        if entered {
             morning_lines();
         }
         self.take_rolls();
-        let sol = std::slice::from_raw_parts(w.soldiers as *const u8, SLOTS * REC);
         let st = std::slice::from_raw_parts(w.sector_state as *const u8, SECTORS * 9);
         let codes = if w.move_codes.is_null() { None } else { Some(std::slice::from_raw_parts(w.move_codes as *const u8, 2 * 3136)) };
         let water = |t: u16| {
@@ -1445,6 +1543,13 @@ impl EvLog {
             self.end_all(&cur);
         }
     }
+
+    /// `flush` of a copy, at a `--serve` sync: the run goes on, so its next merc line still gets its team line.
+    pub fn flush_copy(&self) {
+        let out = TEAM.with(|t| t.borrow().out.clone());
+        self.clone().flush();
+        TEAM.with(|t| t.borrow_mut().out = out);
+    }
 }
 
 #[cfg(test)]
@@ -1516,6 +1621,49 @@ mod tests {
         fn look(&mut self) -> Vec<String> {
             self.step(vec![], &[])
         }
+    }
+
+    /// `ev team`: before the first merc line after a scope line and after a change of the team, and at no other time.
+    #[test]
+    fn the_team_line_comes_before_a_merc_line() {
+        let mut s = Scene::new();
+        let hire = |s: &mut Scene, k: usize, p: u8, n: &[u8]| {
+            s.put(k, 0x16E, &[0; 9]);
+            s.put(k, 0x16E, n);
+            s.put(k, 0x179, &[p]);
+        };
+        hire(&mut s, 0, 12, b"Fox");
+        hire(&mut s, 1, 7, b"Dr. Q");
+        assert!(s.look().is_empty(), "no merc line, no team line");
+        let old = "ev team 0:12:FOX 1:7:DR._Q";
+        assert_eq!(s.step(vec![], &[(0, 70)]), [old, "ev hurt merc 0 hp 75->70"]);
+        assert_eq!(s.step(vec![], &[(0, 65), (42, 60)]), ["ev hurt merc 0 hp 70->65", "ev hurt enemy 42 hp 75->60"]);
+        // A sync writes the open lines of a copy: the run's own next line gets its team line all the same.
+        s.step_at(vec![], &[], None, true);
+        s.tile(0, 150);
+        s.look();
+        for _ in 0..2 {
+            LINES.with(|l| l.borrow_mut().clear());
+            s.e.flush_copy();
+            assert_eq!(LINES.with(|l| l.borrow().clone()), [old, "ev walk merc 0 100 -> 150"]);
+        }
+        // Fox leaves (team_compact): Dr. Q has slot 0. The open lines of the old sector keep the old team.
+        s.tile(0, 200);
+        hire(&mut s, 0, 7, b"Dr. Q");
+        hire(&mut s, 1, 99, b"");
+        assert_eq!(s.step_at(vec![], &[], None, true), [old, "ev walk merc 0 100 -> 150", "ev enter sector 0"]);
+        assert_eq!(s.step(vec![], &[(0, 60)]), ["ev team 0:7:DR._Q", "ev hurt merc 0 hp 65->60"]);
+        // A load: again, also with the same team.
+        assert_eq!(s.step_at(vec![], &[], Some("ev load quick day 1 sector 0"), false), ["ev load quick day 1 sector 0"]);
+        assert_eq!(s.step(vec![], &[(0, 50)]), ["ev team 0:7:DR._Q", "ev hurt merc 0 hp 60->50"]);
+    }
+
+    #[test]
+    fn load_lines() {
+        let l = |kind, hash| Loaded { kind, hash, out: false }.line(3, 49);
+        assert_eq!(l("quick", Some(0xAB)), "ev load quick day 3 sector 49 hash 00000000000000ab");
+        assert_eq!(l("continue", None), "ev load continue day 3 sector 49");
+        assert_eq!(l("new", None), "ev new day 3 sector 49");
     }
 
     /// #143 part 3: rounds that go into a gun are a reload, never a pickup; a jam, a clear and a change of hands are none.

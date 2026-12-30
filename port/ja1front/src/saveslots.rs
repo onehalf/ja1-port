@@ -492,7 +492,7 @@ pub fn finish(w: &mut crate::world::World, sl: &SlotList, out: Outcome, dir: Opt
         let s = w.save_bytes();
         let ok = crate::savewrite::write_save(&path, &s, &w.profiles, &w.stash_records);
         if ok {
-            crate::events::saved("day", w.day);
+            crate::events::saved("day", w.day, w.cur_sector, crate::dayloop::fnv(&s));
         }
         return format!("slots {} {}", if ok { "saved" } else { "failed" }, n);
     }
@@ -505,7 +505,8 @@ pub fn finish(w: &mut crate::world::World, sl: &SlotList, out: Outcome, dir: Opt
             // strategic.md "The day replay": no load writes replay_carry (the original's byte is not in a save).
             nw.replay_carry = w.replay_carry;
             *w = nw;
-            crate::events::loaded("day");
+            let h = std::fs::read(crate::iso::any_case(&path)).ok().map(|b| crate::dayloop::fnv(&b));
+            crate::events::loaded("day", h);
             format!("slots restored {} day {}", n, w.day)
         }
         Err(e) => {

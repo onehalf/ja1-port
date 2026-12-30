@@ -912,6 +912,7 @@ pub(crate) fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g
         let w = match o {
             ja1front::menu::Outcome::NewGame(d, q) => {
                 ja1front::record::start(exe, "new game");
+                ja1front::events::loaded("new", None);
                 let mut n = ja1front::world::World::new_game_after(iso, exe, d, q, world.as_ref())
                     .unwrap_or_else(|e| die(format!("world: {}", e)));
                 // strategic.md "The day replay": no new game writes replay_carry (the original's byte is not in a save).
@@ -924,7 +925,7 @@ pub(crate) fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g
             // Section 12: Continue at the program start uses the program-start world.
             ja1front::menu::Outcome::Continue => match {
                 ja1front::record::start(exe, "continue");
-                ja1front::events::loaded("continue");
+                ja1front::events::loaded("continue", None);
                 world.take()
             } {
                 Some(w) => w,

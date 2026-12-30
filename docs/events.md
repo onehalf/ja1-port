@@ -47,17 +47,28 @@ With the event log mod on and no `JA1_RECORD_DIR`, it writes only `events.log`:
 - The file holds every kind of line (the `ev rnd` lines went out on 2026-12-05). Size, measured before that: about 0.2 MB for a quiet day, 0.7 MB for a day with a
   15-turn fight.
 
-Each time the game opens `events.log`, the first line it writes is `ev session T port C mods M extras X portfix P`:
+Each time the game opens `events.log`, the first line it writes is `ev session T port C mods M extras X portfix P ver V fmt F`:
 
 - T = unix seconds, C = the port commit.
 - M = the fan fixes mask (bit n-1 = fix Fnn, `fanfix::mask()`), X = the extras mask (bit n-1 = Xnn, keys in
   `fanfix::EXTRA_KEYS` in `port/ja1logic/src/fanfix.rs`), P = the port fixes mask (`fanfix::port_mask()`). All three
   are in hex.
+- V = the version of the port, F = the format number (see "Format number").
 - The line goes to the file only, never to stderr. It is not in the log window.
+
+## Format number
+
+`fmt` at the end of `ev session` = `FMT` in record.rs. It goes up at each change that an old reader gets wrong. No `fmt` = 1.
+
+- 2 (2026-12-30): `ev team` and `ev new`; `sector` and `hash` on `ev load`; `hash` on `ev save`; `ver` and `fmt` on `ev session`.
+
+Rules for a change: a new kind of line, or a new `key value` pair at the line end before ` id N`, needs no new number (a
+reader skips what it does not know). Never change the place or the meaning of an old field without one.
 
 ## Names
 
-- `merc K`: slot 0..7 (the player's mercs).
+- `merc K`: slot 0..7 (the player's mercs). A slot is no merc for ever: when a merc leaves, the mercs after him move up
+  one slot. The newest `ev team` line before a line says who has the slot. A log from before format 2 has no such line.
 - `native K`: slot 8..39 (guards, tappers, natives, Santino's people).
 - `enemy K`: slot 40..47.
 - Tiles are 56 x 56 tile indexes (row = tile / 56, column = tile % 56).
@@ -106,10 +117,12 @@ of [docs/spec/](spec/README.md).
 | `ev reload A rounds N` | the gun in A's main hand got rounds and now has N (Reload: a clip from a pocket); also a gun that was not empty. No line for a jam, a clear, or a change of place with another gun of the same type |
 | `ev walk A F -> T` / `ev walk A F -> T water` | at the end of a turn (or of the fight, or of the run): A moved from tile F to tile T; `water` = T has move code 5000 or 3600. Also just before the `ev kill` line of A, before `ev enter`, and when the game ends. A dead soldier does not walk |
 | `ev wave sector S enemies N` | the enemy count of sector S (0..60) goes up to N, and no enemies left a sector in the same clock minute |
+| `ev team K:P:NAME ...` | the mercs: slot K has profile P and the name NAME (`_` = a blank); an empty slot is not there. It comes before the first line that names a merc after each `ev enter`, `ev day`, `ev load`, `ev new` and program start, and after each change of the team. So a reader that goes back from a merc line finds it before the next of those lines. The log window takes the names and the quote texts from it |
+| `ev new day N sector S` | a new game started in this folder. It comes at the first save or the first poll |
 | `ev day N sector S` | the day counter of the world changes to N (sunrise); S = current sector (255 = none yet, as at each sunrise before the landing) |
 | `ev enter sector S` | a sector entry or traverse setup ran (host.rs enter_sector / setup_sector); S = the new current sector. Written at the next poll. The open `ev shot` and `ev walk` lines of the old sector come before it, then `ev combat off` with the old sector if its fight was on; the change of soldiers gives no line. The combat flag can still be on in the new sector: then `ev combat on` comes again |
-| `ev load K day N` | a load: K = `quick` (Quick Restore), `day` (Restore Game), `continue` (Continue, Continue last day, Restart Day and Abort Day); N = the loaded world's day. Written at the first poll after the load, or before the first `ev save` line after it. That poll takes a new snapshot and writes no difference line (no kill, drop, walk, wave or sector line of the world before); the open shots and rolls of the world before give no line. A load into a fight writes `ev combat on sector S` after it, and the `ev turn` line comes at the next poll; a fight of the world before ends with no `ev combat off` line |
-| `ev save K day N` | a save file was written: K = `quick` (QUICK.SAV), `day` (a Restore Game slot), `continue` (OFFICE.SAV or DAY.SAV, the files that Continue reads); N = the world's day. A failed write gives no line. A reader cuts a replayed part from `ev load K` back to the newest `ev save K`. Abort Day goes back to the office, but the newest `ev save continue` is the start of the day: the lines between the two saves stay (no fight is there). Not in the log window |
+| `ev load K day N sector S [hash H]` | a load: K = `quick` (Quick Restore), `day` (Restore Game), `continue` (Continue, Continue last day, Restart Day and Abort Day); N = the loaded world's day. Written at the first poll after the load, or before the first `ev save` line after it. That poll takes a new snapshot and writes no difference line (no kill, drop, walk, wave or sector line of the world before); the open shots and rolls of the world before give no line. A load into a fight writes `ev combat on sector S` after it, and the `ev turn` line comes at the next poll; a fight of the world before ends with no `ev combat off` line |
+| `ev save K day N hash H` | a save file was written: K = `quick` (QUICK.SAV), `day` (a Restore Game slot), `continue` (OFFICE.SAV or DAY.SAV, the files that Continue reads); N = the world's day. A failed write gives no line. H = FNV-1a of the save bytes (dayloop.rs `fnv`), 16 hex digits. A reader cuts a replayed part from `ev load` back to the newest `ev save` with the same H; with no H or no such line (an old log, a save that the CHEATS tab changed) back to the newest `ev save K`. Abort Day goes back to the office save of that day (its H), so the day start is cut too. Not in the log window |
 | `ev roll hit C R` / `ev roll dmg B F D [P I A O]` / `ev roll loc P I A O` | the numbers of a shot, after its `ev shot` line: C = chance to hit, R = the roll; B = base damage, F = factor, D = damage; P = body part (1 head, 2 torso, 3 legs), I = damage in, A = armour, O = damage out. In the log window only with ROLLS on. A shot of pellets or a burst prints all its `hit` and `dmg` lines under its one `ev shot` line. Pellets that land after that line came (the target died) give no `ev roll dmg` line: their `ev wound` lines have the numbers |
 | `ev fire A gun G round R mode M n N aim C chance H from F at T [B] dist D ap P cost X rounds K cond Q` | one attack with a gun by A (merc, native or enemy), written when the shot starts (aim.rs fire_gun, after the chance to hit): G = item row of the gun in hand (139 and up = our guns, the Modified form has its own row), R = the type of its rounds (0 normal, else the ammo_types type), M = `single`, `burst` or `pellets`, N = bullets or pellets, C = aim clicks (0 in a burst), H = the chance of the first bullet (in a burst its own, lower chance), F = A's tile, T = the target tile, B = the soldier on T (none = no soldier there), D = tile distance, P = A's AP before the AP spend of the shot, X = that spend (aim clicks and the burst AP are in it), K and Q = rounds and condition of the gun before the bullets leave. A turn to face the target costs 1 AP earlier (aim posture) and is not in X; raising the gun costs no AP. Not in the log window |
 | `ev held A n K` | K bullets of the attack stayed in the gun: a jam, a failed try to clear a jam, or a burst that stops because A is down or changed his item. All bullets held: the attack has no `ev shot` line and no `ev roll` lines. Some held: the bullets in flight still count, and the `ev shot` line comes later; its `ev roll hit` lines also have the rolls of the bullets that stayed. Not in the log window (it shows the jam) |

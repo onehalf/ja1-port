@@ -55,7 +55,7 @@ pub(crate) fn serve_out(w: &ja1front::world::World, play: &ja1front::play::Play,
     std::fs::write(out, w.image()).unwrap_or_else(|m| die(format!("{}: {}", out, m)));
     // The open shots and walks close as at a script end, on a copy: the run goes on with them open.
     ja1front::elog!("\x01sync");
-    play.host.ev.clone().flush();
+    play.host.ev.flush_copy();
     ja1front::elog!("\x01end");
     println!("\x01report");
     print!("{}", ja1front::play::script_report(w, play));
@@ -138,13 +138,14 @@ pub(crate) fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, ou
             let w = match o {
                 Some(ja1front::menu::Outcome::NewGame(d, q)) => {
                     ja1front::record::start(exe, "new game");
+                    ja1front::events::loaded("new", None);
                     let mut n = new_world(d, q);
                     n.sound_cfg_options(exe);
                     n
                 }
                 Some(ja1front::menu::Outcome::Continue) => {
                     ja1front::record::start(exe, "continue");
-                    ja1front::events::loaded("continue");
+                    ja1front::events::loaded("continue", None);
                     ja1front::world::World::program_start(iso, exe).unwrap_or_else(|m| die(format!("world: {}", m)))
                 }
                 _ if serve => die("serve: sync inside a menu".into()),
@@ -504,6 +505,7 @@ pub(crate) fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, ou
         match o {
             Some(ja1front::menu::Outcome::NewGame(d, q)) => {
                 ja1front::record::start(exe, "new game");
+                ja1front::events::loaded("new", None);
                 // world_load.md section 11: the save name, options, sector order and notes of the game before stay.
                 let mut n = ja1front::world::World::new_game_after(iso, exe, d, q, Some(&e.world))
                     .unwrap_or_else(|m| die(format!("world: {}", m)));
@@ -512,7 +514,7 @@ pub(crate) fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, ou
             }
             Some(ja1front::menu::Outcome::Continue) => {
                 ja1front::record::start(exe, "continue");
-                ja1front::events::loaded("continue");
+                ja1front::events::loaded("continue", None);
             }
             _ => break,
         }

@@ -21,11 +21,12 @@ use std::sync::{Arc, Mutex};
 /// The port commit, from .git at build time (build.rs); "unknown" outside a git tree.
 pub const COMMIT: &str = env!("JA1_COMMIT");
 
-/// Insert #16426 part 3: `ev session <unix seconds> port <commit> mods <hex> extras <hex> portfix <hex>`, the first
+/// Insert #16426 part 3: `ev session <unix seconds> port <commit> mods <hex> extras <hex> portfix <hex> ver <version> fmt <n>`, the first
 /// line each time the game opens events.log. mods = `fanfix::mask()` (bit n-1 = fix Fnn), extras =
 /// `fanfix::extra_mask()` (bit n-1 = Xnn, keys `fanfix::EXTRA_KEYS`), portfix = `fanfix::port_mask()` (the port
 /// fixes of `fixes = all`). It goes to the file only: the clock would break the stderr compare of record_diff.
 /// The switches are set once at the program start (main.rs), so no `ev mods` line exists.
+/// fmt = `FMT`.
 pub fn session_line() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     session_text(t)
@@ -33,8 +34,13 @@ pub fn session_line() -> String {
 
 fn session_text(t: u64) -> String {
     use ja1logic::fanfix;
-    format!("ev session {t} port {COMMIT} mods {:x} extras {:x} portfix {:x}", fanfix::mask(), fanfix::extra_mask(), fanfix::port_mask())
+    format!("ev session {t} port {COMMIT} mods {:x} extras {:x} portfix {:x} ver {} fmt {FMT}", fanfix::mask(), fanfix::extra_mask(), fanfix::port_mask(),
+            env!("CARGO_PKG_VERSION"))
 }
+
+/// The format of the lines (docs/events.md "Format number"): one more at each change that an old reader gets wrong. A
+/// session line without it = 1.
+pub const FMT: u32 = 2;
 
 struct Rec {
     dir: PathBuf,
@@ -287,7 +293,7 @@ mod tests {
         fanfix::set(f);
         fanfix::extra_set(x);
         fanfix::port_set(p);
-        assert_eq!(t, format!("ev session 1800000000 port {COMMIT} mods 200000000000000040 extras 80000 portfix 5"));
+        assert_eq!(t, format!("ev session 1800000000 port {COMMIT} mods 200000000000000040 extras 80000 portfix 5 ver {} fmt 2", env!("CARGO_PKG_VERSION")));
         assert!(session_line().split(' ').nth(2).unwrap().parse::<u64>().unwrap() > 1_700_000_000);
     }
 

@@ -31,6 +31,8 @@ pub const CHAR_W: i32 = 4;
 
 static PUSH: AtomicBool = AtomicBool::new(false);
 static LINES: Mutex<(VecDeque<String>, u64)> = Mutex::new((VecDeque::new(), 0));
+/// The team line in force before the ring's first line (its own line left the ring).
+static BASE_TEAM: Mutex<Option<String>> = Mutex::new(None);
 
 /// Whether the mod is on (live: the H card MODS page flips it).
 pub fn on() -> bool {
@@ -84,7 +86,9 @@ pub fn push(line: &str) {
     }
     let mut g = LINES.lock().unwrap_or_else(|e| e.into_inner());
     if g.0.len() == RING {
-        g.0.pop_front();
+        if let Some(l) = g.0.pop_front().filter(|l| scope(l) || is_team(l)) {
+            *BASE_TEAM.lock().unwrap_or_else(|e| e.into_inner()) = is_team(&l).then_some(l);
+        }
     }
     g.0.push_back(line.to_string());
     g.1 += 1;
@@ -101,6 +105,109 @@ pub fn clear() {
     let mut g = LINES.lock().unwrap_or_else(|e| e.into_inner());
     g.0.clear();
     g.1 = 0;
+    *BASE_TEAM.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// A scope line: after it the `ev team` line comes again before the first line that names a merc (events.rs
+/// team_first). So the search for the team of a line ends here, and a line with no team before it is from an old log.
+pub fn scope(line: &str) -> bool {
+    ["ev enter ", "ev day ", "ev load ", "ev new ", "ev session "].iter().any(|p| line.starts_with(p))
+}
+
+fn is_team(line: &str) -> bool {
+    line.starts_with("ev team ")
+}
+
+/// Whether `line` names a merc slot (`ev msg` holds free text).
+pub fn names_merc(line: &str) -> bool {
+    !line.starts_with("ev msg ")
+        && line.match_indices(" merc ").any(|(i, m)| line.as_bytes().get(i + m.len()).is_some_and(|b| (b'0'..=b'7').contains(b)))
+}
+
+/// The mercs of an `ev team` line: (profile, name) per slot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Team([Option<(u8, String)>; 8]);
+
+impl Team {
+    fn of(line: &str) -> Team {
+        let mut t = Team::default();
+        for f in line.split_whitespace().skip(2) {
+            let mut p = f.splitn(3, ':');
+            if let (Some(Ok(k)), Some(Ok(pr)), Some(n)) = (p.next().map(str::parse::<usize>), p.next().map(str::parse::<u8>), p.next()) {
+                if let Some(s) = t.0.get_mut(k) {
+                    *s = Some((pr, n.replace('_', " ")));
+                }
+            }
+        }
+        t
+    }
+
+    fn names(&self) -> impl Iterator<Item = String> + '_ {
+        self.0.iter().flatten().map(|m| m.1.clone())
+    }
+}
+
+/// The search back for the team of line `i`.
+enum Before {
+    Team(usize),
+    /// A scope line came first: an old log, or no merc line yet.
+    Nobody,
+    /// The start of `lines` came first.
+    Unknown,
+}
+
+/// The team line in force at `lines[i]` (that line itself counts).
+fn team_at(lines: &[String], i: usize) -> Before {
+    for j in (0..lines.len().min(i + 1)).rev() {
+        if is_team(&lines[j]) {
+            return Before::Team(j);
+        }
+        if scope(&lines[j]) {
+            return Before::Nobody;
+        }
+    }
+    Before::Unknown
+}
+
+/// `lines` from line `i` on, with the team line in force there as the first one (`base` = the one before `lines`).
+fn cut_from(lines: &[String], i: usize, base: Option<String>) -> Vec<String> {
+    let first = match team_at(lines, i) {
+        Before::Team(j) if j < i => Some(lines[j].clone()),
+        Before::Unknown if i < lines.len() => base,
+        _ => None,
+    };
+    first.into_iter().chain(lines[i..].iter().cloned()).collect()
+}
+
+fn base_team() -> Option<String> {
+    BASE_TEAM.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The words of a line whose `ev team` line is `team` (None = an old log: the mercs of now).
+struct TeamWords<'a> {
+    base: &'a dyn Words,
+    team: Option<&'a Team>,
+}
+
+impl Words for TeamWords<'_> {
+    fn name(&self, slot: usize) -> String {
+        match self.team {
+            Some(t) if slot < 8 => t.0[slot].as_ref().map_or_else(|| format!("MERC {}", slot), |m| m.1.clone()),
+            _ => self.base.name(slot),
+        }
+    }
+    fn quote(&self, slot: usize, q: i32) -> Option<String> {
+        match self.team {
+            Some(t) if slot < 8 => t.0[slot].as_ref().and_then(|m| self.base.quote_of(m.0, q)),
+            _ => self.base.quote(slot, q),
+        }
+    }
+    fn quote_of(&self, p: u8, q: i32) -> Option<String> {
+        self.base.quote_of(p, q)
+    }
+    fn item(&self, t: usize) -> String {
+        self.base.item(t)
+    }
 }
 
 /// The kind of a ring line (the H card LOG tab filters by it).
@@ -234,6 +341,8 @@ pub trait Words {
     fn name(&self, slot: usize) -> String;
     /// The text of quote q of soldier slot k (None: unknown).
     fn quote(&self, slot: usize, q: i32) -> Option<String>;
+    /// The text of quote q of profile p.
+    fn quote_of(&self, p: u8, q: i32) -> Option<String>;
     /// The short name of item row `t`.
     fn item(&self, t: usize) -> String;
 }
@@ -359,6 +468,7 @@ pub fn render(line: &str, words: &dyn Words) -> Vec<(Kind, Shown)> {
             }
         }
         "load" => out.push((Kind::Divider, Shown::GreyHead("LOAD".into()))),
+        "new" => out.push((Kind::Divider, Shown::Head("NEW GAME".into()))),
         "combat" => {
             let t = if w.get(2) == Some(&"on") { "FIGHT STARTS" } else { "FIGHT ENDS" };
             out.push((Kind::Fight, runs(vec![(t.into(), WORD)])));
@@ -645,8 +755,44 @@ fn fight_start(lines: &[String]) -> Option<Option<usize>> {
         if l.starts_with("ev combat on ") {
             return Some(Some(i));
         }
-        if l.starts_with("ev combat off ") || l.starts_with("ev enter ") {
+        // (a load into a fight writes `ev combat on` after it)
+        if ["ev combat off ", "ev enter ", "ev load ", "ev new "].iter().any(|p| l.starts_with(p)) {
             return Some(None);
+        }
+    }
+    None
+}
+
+/// The number after the word `key` in `line`.
+fn num(line: &str, key: &str) -> Option<i32> {
+    let mut w = line.split(' ').skip_while(|w| *w != key);
+    w.nth(1)?.parse().ok()
+}
+
+/// The start of the DAY or SECTOR span: the newest `ev day` / `ev enter` line, or a new game. A load into another day
+/// or sector than the lines before it starts the span too (such a load gives no `ev day` line, and `ev enter` only when
+/// the sector loads again).
+fn last_start(lines: &[String], s: Span) -> Option<usize> {
+    let (head, key) = if s == Span::Day { ("ev day ", "day") } else { ("ev enter ", "sector") };
+    // The oldest load of a row of loads with the same day / sector, and that number.
+    let mut load: Option<(usize, i32)> = None;
+    for (i, l) in lines.iter().enumerate().rev() {
+        let new = l.starts_with("ev new ");
+        let at_load = l.starts_with("ev load ");
+        if !(new || at_load || l.starts_with(head) || s == Span::Day && l.starts_with("ev save ")) {
+            continue;
+        }
+        let n = num(l, key);
+        if let (Some((j, m)), Some(n)) = (load, n) {
+            if m != n {
+                return Some(j);
+            }
+        }
+        if new || l.starts_with(head) {
+            return Some(i);
+        }
+        if let (true, Some(n)) = (at_load, n) {
+            load = Some((i, n));
         }
     }
     None
@@ -656,7 +802,6 @@ fn fight_start(lines: &[String]) -> Option<Option<usize>> {
 /// start that is not there is the file start. Else None = the start is not in `lines` (read events.log).
 /// TURN: the third newest merc turn line of the fight (this turn + the 2 before), else the fight start.
 pub fn span_start(lines: &[String], s: Span, whole: bool) -> Option<usize> {
-    let newest = |p: &str| lines.iter().rposition(|l| l.starts_with(p));
     let r = match s {
         Span::Turn => match fight_start(lines) {
             Some(Some(c)) => {
@@ -668,8 +813,7 @@ pub fn span_start(lines: &[String], s: Span, whole: bool) -> Option<usize> {
             None if whole => return span_start(lines, Span::Sector, whole),
             None => None,
         },
-        Span::Sector => newest("ev enter "),
-        Span::Day => newest("ev day "),
+        Span::Sector | Span::Day => last_start(lines, s),
         Span::All => None,
     };
     r.or(whole.then_some(0))
@@ -679,14 +823,11 @@ pub fn span_start(lines: &[String], s: Span, whole: bool) -> Option<usize> {
 /// no file: the whole ring).
 pub fn span_lines(ring: &[String], s: Span, file: impl FnOnce() -> Option<Vec<String>>) -> Vec<String> {
     if let Some(i) = span_start(ring, s, false) {
-        return ring[i..].to_vec();
+        return cut_from(ring, i, base_team());
     }
     match file() {
-        Some(f) => {
-            let i = span_start(&f, s, true).unwrap_or(0);
-            f[i..].to_vec()
-        }
-        None => ring.to_vec(),
+        Some(f) => cut_from(&f, span_start(&f, s, true).unwrap_or(0), None),
+        None => cut_from(ring, 0, base_team()),
     }
 }
 
@@ -695,15 +836,30 @@ pub fn span_lines(ring: &[String], s: Span, file: impl FnOnce() -> Option<Vec<St
 pub fn view(ring: &[String], f: &Filter, words: &dyn Words, chars: usize, back: usize) -> Vec<Shown> {
     let end = ring.len().saturating_sub(back);
     let mut out = vec![];
+    let mut team = None;
     for l in &ring[..end] {
-        for (k, s) in render(l, words) {
-            if !f.passes(k) {
-                continue;
-            }
-            match s {
-                Shown::Runs(r) => out.extend(wrap(&r, chars).into_iter().map(Shown::Runs)),
-                h => out.push(h),
-            }
+        next_team(&mut team, l);
+        out.extend(view_line(l, f, &TeamWords { base: words, team: team.as_ref() }, chars));
+    }
+    out
+}
+
+/// The team after line `l`, from the one before it.
+fn next_team(team: &mut Option<Team>, l: &str) {
+    if is_team(l) {
+        *team = Some(Team::of(l));
+    } else if scope(l) {
+        *team = None;
+    }
+}
+
+/// The window lines of one ring line.
+fn view_line(l: &str, f: &Filter, words: &dyn Words, chars: usize) -> Vec<Shown> {
+    let mut out = vec![];
+    for (_, s) in render(l, words).into_iter().filter(|x| f.passes(x.0)) {
+        match s {
+            Shown::Runs(r) => out.extend(wrap(&r, chars).into_iter().map(Shown::Runs)),
+            h => out.push(h),
         }
     }
     out
@@ -811,36 +967,57 @@ pub fn bar_press(dy: i32, h: i32) -> Option<(usize, usize, usize)> {
 }
 
 thread_local! {
-    /// Part 5: the merc filter (slot 0..7), None = all lines (this run only).
-    static MERC: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Part 5: the merc filter (his name: his slot changes when a merc leaves), None = all lines (this run only).
+    static MERC: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// The text runs of the last draw: (y, x0, x1, text) inside the window (the name clicks).
     static HITS: std::cell::RefCell<Vec<(i32, i32, i32, String)>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The merc names of slots 0..7 at the last window_lines.
     /// The first merc name run printed for JA1_LOG_SRC (y x0 x1 NAME).
     static LAST_NAME: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-    static NAMES: std::cell::RefCell<[String; 8]> = std::cell::RefCell::new(Default::default());
+    /// The merc names at the last window_lines: slots 0..7 now, then the teams of the shown lines.
+    static NAMES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The lines of merc slot `k` in `src`: each line that names him (shooter, target, speaker, ...), the roll lines under
-/// his shots, and the turn heads and dividers.
-pub fn merc_lines(src: &[String], k: usize) -> Vec<String> {
-    let mut out = vec![];
-    let mut rolls = false;
-    for l in src {
-        if l.starts_with("ev roll ") {
-            if rolls {
-                out.push(l.clone());
-            }
-            continue;
-        }
-        let w: Vec<&str> = l.split(' ').collect();
-        let his = (0..w.len()).any(|i| slot_at(&w, i) == Some(k));
-        rolls = his && l.starts_with("ev shot ");
-        if his || ["ev turn ", "ev day ", "ev enter ", "ev load "].iter().any(|p| l.starts_with(p)) {
-            out.push(l.clone());
-        }
+/// The lines of the merc `name`: each line that names him (shooter, target, speaker, ...), the roll lines under his
+/// shots, the turn heads and dividers, and the team lines (the view needs them). `take` reads only the new lines of the
+/// source: a long ALL span is not read again at each draw.
+struct Mine {
+    name: String,
+    lines: Vec<String>,
+    /// The source lines read.
+    read: usize,
+    team: Option<Team>,
+    rolls: bool,
+}
+
+impl Mine {
+    fn new(name: &str) -> Mine {
+        Mine { name: name.into(), lines: vec![], read: 0, team: None, rolls: false }
     }
-    out
+
+    fn take(&mut self, src: &[String], words: &dyn Words) {
+        for l in &src[self.read.min(src.len())..] {
+            next_team(&mut self.team, l);
+            if l.starts_with("ev roll ") {
+                if self.rolls {
+                    self.lines.push(l.clone());
+                }
+                continue;
+            }
+            let w: Vec<&str> = l.split(' ').collect();
+            let who = TeamWords { base: words, team: self.team.as_ref() };
+            let his = names_merc(l) && (0..w.len()).any(|i| slot_at(&w, i).is_some_and(|k| k < 8 && who.name(k) == self.name));
+            self.rolls = his && l.starts_with("ev shot ");
+            if his || is_team(l) || scope(l) || l.starts_with("ev turn ") {
+                self.lines.push(l.clone());
+            }
+        }
+        self.read = src.len();
+    }
+}
+
+/// Whether `t` is a merc name of the last draw: its place in `NAMES`.
+fn name_place(t: &str) -> Option<usize> {
+    NAMES.with(|n| n.borrow().iter().position(|x| !x.is_empty() && !x.starts_with("MERC ") && x == t))
 }
 
 /// The header line of the merc filter: the name (yellow) and X.
@@ -853,23 +1030,23 @@ pub fn merc_head(name: &str) -> Shown {
 pub fn name_press(dx: i32, dy: i32) -> Option<String> {
     let t = HITS.with(|h| h.borrow().iter().find(|r| (r.0 - 1..r.0 + LINE_H - 1).contains(&dy) && (r.1..r.2).contains(&dx))
         .map(|r| r.3.clone()))?;
-    let set = |m: Option<usize>| {
-        MERC.with(|c| c.set(m));
+    let set = |m: Option<String>| {
+        MERC.with(|c| *c.borrow_mut() = m);
         SCROLL.with(|s| s.set(Scroll { back: 0, seen: s.get().seen, new: 0 }));
     };
-    if t.trim() == "X" && MERC.with(|m| m.get()).is_some() {
+    if t.trim() == "X" && merc_filter().is_some() {
         set(None);
         return Some("off".to_string());
     }
     let name = t.trim().trim_end_matches(':').trim();
-    let k = NAMES.with(|n| n.borrow().iter().position(|x| !x.is_empty() && !x.starts_with("MERC ") && x == name))?;
-    set(Some(k));
+    let k = name_place(name)?;
+    set(Some(name.to_string()));
     Some(format!("{} {}", k, name))
 }
 
-/// Part 5: the merc filter slot (None = all lines).
-pub fn merc_filter() -> Option<usize> {
-    MERC.with(|m| m.get())
+/// Part 5: the name of the merc filter (None = all lines).
+pub fn merc_filter() -> Option<String> {
+    MERC.with(|m| m.borrow().clone())
 }
 
 /// Part 5: Esc while the filter is on = all lines again (scroll to the end). True when a filter was on.
@@ -877,18 +1054,14 @@ pub fn clear_merc() -> bool {
     if merc_filter().is_none() {
         return false;
     }
-    MERC.with(|c| c.set(None));
+    MERC.with(|c| *c.borrow_mut() = None);
     SCROLL.with(|s| s.set(Scroll { back: 0, seen: s.get().seen, new: 0 }));
     true
 }
 
 /// The merc name runs of the last draw (y, x0, x1, NAME) inside the window: JA1_LOG_SRC prints them for the smoke.
 pub fn name_runs() -> Vec<(i32, i32, i32, String)> {
-    let names = NAMES.with(|n| n.borrow().clone());
-    HITS.with(|h| h.borrow().iter().filter(|r| {
-        let t = r.3.trim().trim_end_matches(':').trim();
-        names.iter().any(|x| !x.is_empty() && !x.starts_with("MERC ") && x == t)
-    }).cloned().collect())
+    HITS.with(|h| h.borrow().iter().filter(|r| name_place(r.3.trim().trim_end_matches(':').trim()).is_some()).cloned().collect())
 }
 
 /// The `N NEW` line (yellow) for `n` new lines.
@@ -957,10 +1130,12 @@ impl Words for WorldWords<'_> {
     }
 
     fn quote(&self, slot: usize, q: i32) -> Option<String> {
-        let p = *self.soldiers.get(slot * 0x200 + 0x179)? as usize;
-        let at = (33 * p + q.clamp(0, 32) as usize) * 200;
-        let rec = self.quotes.get(at..at + 200)?;
-        quote_words(p as u8, rec)
+        self.quote_of(*self.soldiers.get(slot * 0x200 + 0x179)?, q)
+    }
+
+    fn quote_of(&self, p: u8, q: i32) -> Option<String> {
+        let at = (33 * p as usize + q.clamp(0, 32) as usize) * 200;
+        quote_words(p, self.quotes.get(at..at + 200)?)
     }
 
     fn item(&self, t: usize) -> String {
@@ -1001,10 +1176,7 @@ pub fn window_lines(words: &dyn Words, rows: usize, chars: usize) -> Vec<Shown> 
             // After a DEBUG flip: from events.log, not the ring (no file: the ring).
             let lines = if FILE_NEXT.with(|x| x.replace(false)) {
                 match file() {
-                    Some(f) => {
-                        let i = span_start(&f, span, true).unwrap_or(0);
-                        f[i..].to_vec()
-                    }
+                    Some(f) => cut_from(&f, span_start(&f, span, true).unwrap_or(0), None),
                     None => span_lines(&ring, span, || None),
                 }
             } else {
@@ -1012,7 +1184,7 @@ pub fn window_lines(words: &dyn Words, rows: usize, chars: usize) -> Vec<Shown> 
             };
             // The clock after the read: a slow read (events.log over sshfs) must not start the next draw with a read
             // again (bug 12-04: J froze the game, then it stuttered while the window showed).
-            *c = Some(Src { span, lines, count, drawn: crate::dostime::Instant::now() });
+            *c = Some(Src { span, lines, count, drawn: crate::dostime::Instant::now(), mine: None });
             if std::env::var_os("JA1_LOG_SRC").is_some() {
                 // Part 4b test (validate/smoke_play window_event_log): each source line is one events.log line, in order.
                 let l = &c.as_ref().unwrap().lines;
@@ -1022,21 +1194,23 @@ pub fn window_lines(words: &dyn Words, rows: usize, chars: usize) -> Vec<Shown> 
                 }
             }
         }
-        let src = c.as_ref().unwrap();
+        let src = c.as_mut().unwrap();
         let (back, new) = SCROLL.with(|s| {
             let mut v = s.get();
             v.follow(count, src.lines.len());
             s.set(v);
             (v.back, v.new)
         });
-        NAMES.with(|n| *n.borrow_mut() = std::array::from_fn(|k| words.name(k)));
         // Part 5: the merc filter: that merc's lines under a `NAME X` header line.
-        let merc = MERC.with(|m| m.get());
-        let mine;
-        let lines: &[String] = match merc {
-            Some(k) => {
-                mine = merc_lines(&src.lines, k);
-                &mine
+        let merc = merc_filter();
+        let lines: &[String] = match &merc {
+            Some(n) => {
+                if src.mine.as_ref().is_none_or(|m| m.name != *n) {
+                    src.mine = Some(Mine::new(n));
+                }
+                let m = src.mine.as_mut().unwrap();
+                m.take(&src.lines, words);
+                &m.lines
             }
             None => &src.lines,
         };
@@ -1045,10 +1219,21 @@ pub fn window_lines(words: &dyn Words, rows: usize, chars: usize) -> Vec<Shown> 
         let f = filter();
         let shown_rows = rows - (new > 0) as usize;
         let (mut v, at, cut) = view_tail_cut(lines, &f, words, chars, back, shown_rows);
+        NAMES.with(|n| {
+            let mut n = n.borrow_mut();
+            *n = (0..8).map(|k| words.name(k)).collect();
+            let first = match team_at(lines, at.0) {
+                Before::Team(j) => Some(j),
+                _ => None,
+            };
+            for j in first.into_iter().chain((at.0..at.1).filter(|&j| is_team(&lines[j]))) {
+                n.extend(Team::of(&lines[j]).names());
+            }
+        });
         // Bug 12-04: the wheel steps (a hidden line, e.g. under a LOG switch, is no step). The scan above the top row
         // runs again only when the shown part, the source or the filter changes.
-        let shows = |l: &str| !view(std::slice::from_ref(&l.to_string()), &f, words, chars, 0).is_empty();
-        let key = (lines.len(), at, f.to_words(), merc, chars, shown_rows);
+        let shows = |l: &str| !view_line(l, &f, words, chars).is_empty();
+        let key = (lines.len(), at, f.to_words(), merc.clone(), chars, shown_rows);
         let above = ABOVE.with(|c| {
             let mut c = c.borrow_mut();
             if let Some((_, a)) = c.as_ref().filter(|(k, _)| *k == key) {
@@ -1062,8 +1247,8 @@ pub fn window_lines(words: &dyn Words, rows: usize, chars: usize) -> Vec<Shown> 
         if new > 0 {
             v.push(new_line(new));
         }
-        if let Some(k) = merc {
-            v.insert(0, merc_head(&words.name(k)));
+        if let Some(n) = merc {
+            v.insert(0, merc_head(&n));
         }
         BAR.with(|b| b.set((lines.len(), at)));
         v
@@ -1096,8 +1281,9 @@ fn file_tail(p: &std::path::Path, s: Span) -> Option<Vec<String>> {
         if from == 0 {
             return Some(lines);
         }
-        if let Some(i) = span_start(&lines, s, false) {
-            return Some(lines[i..].to_vec());
+        // (the team line of the span's first line can be in the next chunk)
+        if let Some(i) = span_start(&lines, s, false).filter(|&i| !matches!(team_at(&lines, i), Before::Unknown)) {
+            return Some(cut_from(&lines, i, None));
         }
         chunk *= 4;
     }
@@ -1111,6 +1297,8 @@ struct Src {
     /// The ring push count at the last draw.
     count: u64,
     drawn: crate::dostime::Instant,
+    /// The lines of the merc filter.
+    mine: Option<Mine>,
 }
 
 impl Src {
@@ -1138,7 +1326,8 @@ impl Src {
                 s => span_start(&self.lines, s, false),
             };
             if let Some(i) = start.filter(|&i| i > 0) {
-                self.lines.drain(..i);
+                self.lines = cut_from(&self.lines, i, None);
+                self.mine = None;
             }
         }
         Some(())
@@ -1163,11 +1352,20 @@ fn view_tail_cut(src: &[String], f: &Filter, words: &dyn Words, chars: usize, ba
     let end = src.len().saturating_sub(back);
     let mut out: Vec<Shown> = vec![];
     let mut first = end;
+    // The team of the lines from `from` on (`from` = its line, or the scope line that ends the search).
+    let (mut team, mut from): (Option<Team>, usize) = (None, end);
     for (i, l) in src[..end].iter().enumerate().rev() {
         if out.len() >= rows {
             break;
         }
-        let v = view(std::slice::from_ref(l), f, words, chars, 0);
+        if i < from {
+            (team, from) = match team_at(src, i) {
+                Before::Team(j) => (Some(Team::of(&src[j])), j),
+                Before::Nobody => (None, src[..=i].iter().rposition(|l| scope(l)).unwrap_or(0)),
+                Before::Unknown => (None, 0),
+            };
+        }
+        let v = view_line(l, f, &TeamWords { base: words, team: team.as_ref() }, chars);
         out.splice(0..0, v);
         first = i;
     }
@@ -1196,7 +1394,7 @@ thread_local! {
     /// Bug 12-04: the wheel steps of the last window_lines (source lines for one shown line up, down).
     static STEP: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
     /// Bug 12-04: (key of the shown part, a shown line above the top row) of the last scan.
-    static ABOVE: std::cell::RefCell<Option<((usize, (usize, usize), String, Option<usize>, usize, usize), bool)>> =
+    static ABOVE: std::cell::RefCell<Option<((usize, (usize, usize), String, Option<String>, usize, usize), bool)>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1312,6 +1510,9 @@ mod tests {
         }
         fn quote(&self, slot: usize, q: i32) -> Option<String> {
             (slot == 0 && q == 1).then(|| "I'M DRAWING ENEMY FIRE!".into())
+        }
+        fn quote_of(&self, p: u8, q: i32) -> Option<String> {
+            Some(format!("LINE {} OF {}", q, p))
         }
     }
 
@@ -1582,6 +1783,76 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    /// A slot is no merc for ever: old lines keep the name and the quote of the merc who had the slot then, in each
+    /// way to read them; a log with no `ev team` line shows the mercs of now.
+    #[test]
+    fn old_lines_keep_their_merc() {
+        let l = ls(&["ev say merc 0 quote 4 tile 9 turn 1", "ev enter sector 3", "ev team 0:12:FOX 1:7:DR._Q",
+                     "ev kill enemy 41 by merc 1 tile 9", "ev say merc 0 quote 4 tile 9 turn 1", "ev team 0:7:DR._Q",
+                     "ev shot merc 0 -> enemy 41 miss ap 9->2", "ev roll hit 20 90", "ev door tile 9 open",
+                     "ev walk merc 1 5 -> 6"]);
+        let f = Filter { debug: true, rolls: true, ..Default::default() };
+        let all: Vec<String> = view(&l, &f, &T, 90, 0).iter().map(flat).collect();
+        assert_eq!(all, ["GRUNTY: QUOTE 4", "-- SECTOR 4", "ENEMY DEAD, BY DR. Q", "FOX: LINE 4 OF 12", "DR. Q SHOOTS ENEMY: MISS",
+                         "AP     DR. Q 9 TO 2", "  TO HIT 20, ROLL 90", "WALK   MERC 1 5 TO 6"].map(String::from));
+        for rows in 1..9 {
+            for back in 0..l.len() {
+                let v = view(&l, &f, &T, 90, back);
+                assert_eq!(view_tail(&l, &f, &T, 90, back, rows), v[v.len().saturating_sub(rows)..], "{rows} {back}");
+            }
+        }
+        // The filter follows the name, not the slot, also when the lines come in parts.
+        for part in 0..l.len() {
+            let mut m = Mine::new("DR. Q");
+            m.take(&l[..part], &T);
+            m.take(&l, &T);
+            let v: Vec<String> = view(&m.lines, &f, &T, 90, 0).iter().map(flat).collect();
+            assert_eq!(v, ["-- SECTOR 4", "ENEMY DEAD, BY DR. Q", "DR. Q SHOOTS ENEMY: MISS", "AP     DR. Q 9 TO 2", "  TO HIT 20, ROLL 90"].map(String::from));
+        }
+        // A cut keeps the team in force; at a scope line it needs none; before the first line `base` counts.
+        assert_eq!(cut_from(&l, 4, None)[..2], [l[2].clone(), l[4].clone()]);
+        assert_eq!(cut_from(&l, 1, None), l[1..]);
+        assert_eq!(cut_from(&l, 5, None), l[5..]);
+        assert_eq!(cut_from(&l[6..], 1, Some(l[5].clone()))[..2], [l[5].clone(), l[7].clone()]);
+        assert_eq!(cut_from(&[], 0, Some(l[5].clone())), Vec::<String>::new());
+        assert!(names_merc("ev hurt merc 7 hp 9->0") && !names_merc("ev msg SEE merc 1") && !names_merc("ev turn 1 side merc"));
+        assert!(!names_merc("ev merc 8"));
+    }
+
+    /// The TURN span of a long file: the team line stands before the first chunk.
+    #[test]
+    fn file_tail_finds_the_team() {
+        let p = std::env::temp_dir().join(format!("ja1_team_tail_{}", std::process::id()));
+        let mut t = "ev msg MORE THAN ONE CHUNK\n".repeat(9000) + "ev enter sector 3\nev team 0:12:FOX\nev combat on sector 3\n";
+        for i in 0..9000 {
+            t += &format!("ev turn {i} side merc\n");
+        }
+        std::fs::write(&p, &t).unwrap();
+        assert_eq!(file_tail(&p, Span::Turn).unwrap(), ls(&["ev team 0:12:FOX", "ev turn 8997 side merc", "ev turn 8998 side merc", "ev turn 8999 side merc"]));
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    /// A load into another day or sector, and a new game, start the DAY and SECTOR spans.
+    #[test]
+    fn loads_start_the_span() {
+        let l = ls(&["ev day 1 sector 255", "ev enter sector 3", "ev save quick day 1 hash 1", "ev day 2 sector 255", "ev enter sector 5",
+                     "ev msg A", "ev load quick day 1 sector 3 hash 1", "ev msg B", "ev load quick day 1 sector 3 hash 1", "ev msg C"]);
+        for s in [Span::Day, Span::Sector, Span::Turn] {
+            assert_eq!(span_start(&l, s, true), Some(6), "{s:?}");
+            assert_eq!(span_start(&l[6..], s, false), None, "{s:?}: the lines before the load tell");
+        }
+        // The same day and sector: the start stays.
+        let same = ls(&["ev day 2 sector 255", "ev enter sector 5", "ev save quick day 2", "ev load quick day 2 sector 5"]);
+        assert_eq!((span_start(&same, Span::Day, true), span_start(&same, Span::Sector, true)), (Some(0), Some(1)));
+        // An old load line has no sector.
+        assert_eq!(span_start(&ls(&["ev enter sector 5", "ev msg A", "ev load quick day 2"]), Span::Sector, true), Some(0));
+        let new = ls(&["ev day 9 sector 255", "ev enter sector 5", "ev combat on sector 5", "ev new day 0 sector 255", "ev msg A"]);
+        for s in [Span::Day, Span::Sector, Span::Turn] {
+            assert_eq!(span_start(&new, s, true), Some(3), "{s:?}");
+        }
+        assert_eq!(one("ev new day 0 sector 255"), [(Kind::Divider, "-- NEW GAME".into())]);
+    }
+
     /// Part 4: the start of each span in a ring, and in all of events.log (`whole`).
     #[test]
     fn span_starts() {
@@ -1620,7 +1891,7 @@ mod tests {
         let t0 = crate::dostime::Instant::now();
         let ring = ls(&["ev enter sector 3", "ev combat on sector 3", "ev turn 1 side merc", "ev turn 2 side merc",
                         "ev turn 3 side merc"]);
-        let mut s = Src { span: Span::Turn, lines: ring[..2].to_vec(), count: 2, drawn: t0 };
+        let mut s = Src { span: Span::Turn, lines: ring[..2].to_vec(), count: 2, drawn: t0, mine: None };
         assert_eq!(s.go_on(Span::Turn, &ring, 5, t0), Some(()));
         assert_eq!(s.lines, ring[2..].to_vec());
         let mut r2 = ring.clone();
@@ -1653,7 +1924,7 @@ mod tests {
     fn source_goes_on_or_reads_again() {
         use std::time::Duration;
         let t0 = crate::dostime::Instant::now();
-        let src = |span: Span, lines: &[&str], count: u64| Src { span, lines: ls(lines), count, drawn: t0 };
+        let src = |span: Span, lines: &[&str], count: u64| Src { span, lines: ls(lines), count, drawn: t0, mine: None };
         let ring = ls(&["ev msg A", "ev msg B", "ev enter sector 9", "ev msg C"]);
         // New lines = the whole ring: added; one more than the ring holds: read again.
         let mut s = src(Span::Sector, &["ev enter sector 3"], 10);
@@ -1725,35 +1996,38 @@ mod tests {
             "ev roll hit 70 12", "ev shot merc 3 -> enemy 41 miss", "ev roll hit 50 80", "ev say merc 3 quote 4 tile 9 turn 1",
             "ev hurt merc 2 hp 30->20", "ev shot enemy 41 -> merc 2 hit 10", "ev roll hit 40 3", "ev rnd 40 12",
             "ev say merc 12 quote 1 tile 9 turn 1"].map(String::from).to_vec();
-        let ml = merc_lines(&l, 2);
+        let mut m = Mine::new("MERC 2");
+        m.take(&l[..3], &T);
+        m.take(&l, &T);
+        let ml = m.lines;
         let m: Vec<&str> = ml.iter().map(|s| s.as_str()).collect();
         assert_eq!(m, ["ev day 3 sector 50", "ev turn 1 side merc", "ev shot merc 2 -> enemy 41 hit 7", "ev roll hit 70 12",
                        "ev hurt merc 2 hp 30->20", "ev shot enemy 41 -> merc 2 hit 10", "ev roll hit 40 3"],
                    "his shots with rolls, shots at him, his wounds; not merc 3, not merc 12 (2 is no prefix match)");
         assert_eq!(merc_head("IVAN"), Shown::Runs(vec![("IVAN".to_string(), YEL), ("  X".to_string(), WORD)]));
         // a press on a name run, then on the X
-        NAMES.with(|n| *n.borrow_mut() = std::array::from_fn(|k| if k == 2 { "IVAN".to_string() } else { format!("MERC {k}") }));
+        NAMES.with(|n| *n.borrow_mut() = (0..8).map(|k| if k == 2 { "IVAN".to_string() } else { format!("MERC {k}") }).collect());
         HITS.with(|h| *h.borrow_mut() = vec![(5, 6, 26, "IVAN".to_string()), (13, 6, 26, "ENEMY:".to_string())]);
-        MERC.with(|c| c.set(None));
+        clear_merc();
         assert_eq!(name_press(10, 14), None, "ENEMY is no merc");
         assert_eq!(name_press(30, 5), None, "right of the name");
         assert_eq!(name_press(10, 5), Some("2 IVAN".to_string()));
-        assert_eq!(MERC.with(|c| c.get()), Some(2));
+        assert_eq!(merc_filter(), Some("IVAN".into()));
         // The run of y 5 takes dy 4..=11 (one px above the text, LINE_H rows).
-        MERC.with(|c| c.set(None));
+        clear_merc();
         assert_eq!((name_press(10, 3), name_press(10, 12)), (None, None), "above and below the name line");
         assert_eq!(name_press(10, 4), Some("2 IVAN".to_string()), "top row");
         assert_eq!(name_press(10, 11), Some("2 IVAN".to_string()), "bottom row");
         HITS.with(|h| *h.borrow_mut() = vec![(5, 6, 22, "IVAN".to_string()), (5, 22, 34, "  X".to_string())]);
-        MERC.with(|c| c.set(None));
+        clear_merc();
         assert_eq!(name_press(30, 6), None, "the X with no filter: no merc name");
-        MERC.with(|c| c.set(Some(2)));
+        MERC.with(|c| *c.borrow_mut() = Some("IVAN".into()));
         assert_eq!(name_press(30, 6), Some("off".to_string()));
-        assert_eq!(MERC.with(|c| c.get()), None);
+        assert_eq!(merc_filter(), None);
         // Esc: clears an active filter only; the name runs list only merc names (the X run comes apart).
         assert!(!clear_merc(), "no filter: Esc is not taken");
         assert_eq!(name_press(10, 5), Some("2 IVAN".to_string()));
-        assert_eq!(merc_filter(), Some(2));
+        assert_eq!(merc_filter(), Some("IVAN".into()));
         assert!(clear_merc() && merc_filter().is_none());
         assert_eq!(name_runs(), vec![(5, 6, 22, "IVAN".to_string())]);
     }
