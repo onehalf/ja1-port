@@ -1282,6 +1282,9 @@ mod tests {
     #[test]
     fn the_enemy_spotted_cry() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom/");
+        if !std::path::Path::new(&format!("{root}JA1.gog")).exists() {
+            return; // no game files in this checkout
+        }
         let (exe, jag, save) = crate::world::tests::files(&[]);
         let cries = |p: Option<u8>, mute: u8| {
             let mut w = World::from_files(&exe, &jag, &save).unwrap();
@@ -1301,6 +1304,9 @@ mod tests {
     #[test]
     fn a_second_balloon_has_no_voice_yet() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom/");
+        if !std::path::Path::new(&format!("{root}JA1.gog")).exists() {
+            return; // no game files in this checkout
+        }
         let mut h = PlayHost::new(1);
         h.log = false;
         h.sound = crate::sound::Sound::with_files(&format!("{root}JA1.gog"), &format!("{root}JA.EXE"));
