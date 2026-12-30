@@ -15,7 +15,7 @@ Understand the original function from the asm and the decompiler output first; t
 - **C interface**: `include/ja1logic.h`, described in [docs/spec/port_api.md](../../docs/spec/port_api.md).
 - **Diff tests**: with `--port` they load the .so through `validate/diff/port_lib.py` (ctypes) and compare it
   with the original in Unicorn. `JA1_PORT_LIB` points them at another copy. `./t check` builds the library first.
-- **Fix switches**: `src/fanfix.rs` (the 1.15m fixes F01..F75 and the port fixes P01..P28).
+- **Fix switches**: `src/fanfix.rs` (the 1.15m fixes F01..F75 and the port fixes P01..P32).
 
 ## History (slice notes, oldest first)
 

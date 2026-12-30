@@ -13,7 +13,8 @@ For players:
 - **Start**: [Starting the port](#starting-the-port) (setup screen, defaults, games, quick saves and cheats),
   [Game version](#game-version)
 - **Fixes**: [Fan fixes](#fan-fixes), [Port fixes](#port-fixes)
-- **Keys and clicks** (tab CONTROLS): [Quick keys](#quick-keys), [Turn warning](#turn-warning), [Hand](#hand),
+- **Keys and clicks** (tab CONTROLS): [Quick keys](#quick-keys), [Turn warning](#turn-warning),
+  [Restore list](#restore-list), [Hand](#hand),
   [Quiet pickup](#quiet-pickup), [Help card](#help-card-mod)
 - **Rules and campaign** (tabs RULES, CAMPAIGN): [Extras](#extras-115m-switches) (with Arrow keys and New
   Game+), [OverEnth fix](#overenth-fix-mod), [Cover](#cover-mod), [Sweep](#sweep-mod), [New traits](#new-traits-mod),
@@ -25,7 +26,7 @@ For players:
   `ja1.cfg`
 - **Cards and boxes** (tab DISPLAY): [A.I.M. grid](#aim-grid-mod), [Stat costs](#stat-costs-mod),
   [Stat bars](#stat-bars-mod), [Item box mods](#item-box-mods) (Item stats, Short text, Item voice),
-  [Task chance](#task-chance-mod)
+  [Task chance](#task-chance-mod), [Merc looks](#merc-looks-mod)
 
 Questions and bug reports: https://github.com/onehalf/ja1-port/issues
 
@@ -162,9 +163,9 @@ The music and sound volume (volume keys, VOLUME gauges on the H card) is also
 kept there for the next start. With no volume line, the game starts at the 1.13b volume. The game changes only an
 existing ja1.cfg.
 
-The setup screen keeps its choices in `ja1.cfg`. The music and sound volume (volume keys, VOLUME gauges on the H
-card) is also kept there for the next start. With no volume line, the game starts at the 1.13b volume. The game
-changes only an existing `ja1.cfg`.
+If the game crashes, it adds a report to `crash.txt` beside ja1.cfg: the time, the kind of crash and the last 32 log
+lines. Each crash adds one more report. Above 256 KB, the old file becomes `crash.old.txt`. Send `crash.txt` with a
+bug report.
 
 ### Defaults
 
@@ -902,7 +903,7 @@ Put the GOG Deadly Games folder in the `game` folder beside the program (or leav
 When a DG row has no files yet, the setup finds Deadly Games and converts it into the Jagged Alliance game folder. It says `Deadly Games found: 9 mercs, voices and faces added.` There is no question and no Python.
 
 - It reads `DG.EXE`, `EDT/` and the CD image `jadg.gog` of Deadly Games.
-- It writes about 220 files beside `JA.EXE`.
+- It writes 295 files beside `JA.EXE`.
 - It saves the 7 original files that it changes in `DGMOD-BACKUP/` there.
 - The next start of the setup does not convert again. A newer port converts again by itself.
 

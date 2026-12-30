@@ -916,7 +916,7 @@ pub const ROWS: &[Row] = &[
     r(1, 0, "HOLD RIGHT", "HINT BOX OF THE WAYS", Need::HoldHint, &["Right button hold (Hold hint on)"]),
     r(1, 0, "REST ON A MARK", "THE MARK'S CARD", Need::SpottedEye, &["Rest the mouse on a merc mark (Face marks on)"]),
     // (key B too: the KEYS page has no free row with all mods on)
-    r(1, 0, "B, LEFT ON III", "GUN: SINGLE / BURST", Need::Burst, &["B (burst gun in the hand, Uzi + burst or New guns on)", "Left click on the three cartridges of a burst gun (Uzi + burst or New guns on)"]),
+    r(1, 0, "B, LEFT ON III", "GUN: SINGLE / BURST", Need::Burst, &["B (burst gun in the hand, Guns & ammo on)", "Left click on the three cartridges of a burst gun (Guns & ammo on)"]),
 ];
 
 /// The rows of `page`, column `col`, that show with switches `s`: the 1.13b rows, then the mod rows.

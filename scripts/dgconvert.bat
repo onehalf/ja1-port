@@ -1,5 +1,5 @@
 @echo off
-rem Deadly Games mods (dg_mercs, dg_voices, dg_faces): convert YOUR OWN GOG "Jagged Alliance: Deadly Games" into
+rem Deadly Games mods (dg_mercs, dg_voices, dg_lines, dg_faces): convert YOUR OWN GOG "Jagged Alliance: Deadly Games" into
 rem the Jagged Alliance game folder of the port. Needs Python 3 (python.org). No Deadly Games file ships with the port.
 rem   dgconvert.bat              find both games (C:\GOG Games\... is the GOG default), convert
 rem   dgconvert.bat --dg DIR     Deadly Games folder (the one with DG.EXE and jadg.gog); --ja DIR = Jagged Alliance

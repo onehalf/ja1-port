@@ -20,7 +20,7 @@ pub fn run(iso: &str, exe: &str) -> ! {
         for line in s.label_widths() {
             println!("{}", line);
         }
-        std::process::exit(0);
+        ja1front::logout::exit(0);
     }
     // Insert #14014: convert Deadly Games by itself (dgconvert.rs). JA1_DG_AUTO=0 = off (tests); JA1_DG_BASE = the
     // folder searched in place of the program's own (tests).
@@ -134,7 +134,7 @@ pub fn run(iso: &str, exe: &str) -> ! {
         s.draw();
         let pal = ja1front::eod::scale_palette(&s.pal);
         super::write_png_wh(&png, &s.buf, &pal, 320, 200).unwrap_or_else(|m| super::die(format!("{}: {}", png, m)));
-        std::process::exit(0);
+        ja1front::logout::exit(0);
     }
     ja1front::gamecfg::keep_copy(&path);
     // The setup window uses the desktop pointer; the game process gets the environment as it was.
@@ -142,7 +142,7 @@ pub fn run(iso: &str, exe: &str) -> ! {
     std::env::set_var("JA1_MOUSE", "desktop");
     let act = window(iso, exe, &mut s, &path);
     if act != Act::Play {
-        std::process::exit(0);
+        ja1front::logout::exit(0);
     }
     let me = std::env::current_exe().unwrap_or_else(|e| super::die(format!("setup: {}", e)));
     let mut cmd = std::process::Command::new(me);
@@ -155,7 +155,7 @@ pub fn run(iso: &str, exe: &str) -> ! {
     ja1front::logout::flush(); // the lines so far come before those of the game
     // Insert #15893 part 2: a signal ends the setup with 128 + N and a log line (crashlog::child_end).
     let code = cmd.status().map(|st| ja1front::crashlog::child_end(&st)).unwrap_or_else(|e| super::die(format!("setup: game: {}", e)));
-    std::process::exit(code)
+    ja1front::logout::exit(code)
 }
 
 fn save(s: &mut Setup, path: &std::path::Path) {

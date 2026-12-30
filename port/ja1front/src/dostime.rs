@@ -328,6 +328,7 @@ mod tests {
             ("datacache.rs", "", "loader thread: waits on the preload thread, a 10 s real-time limit"),
             ("sound.rs", "", "audio callback: speech drift = wall time vs sound time (diagnostic)"),
             ("setupwin.rs", "", "setup launcher before the game: no game time"),
+            ("dgconvert.rs", "", "the setup waits for another conversion (#147): before the game, no game time"),
             ("crashlog.rs", "", "crash record: seconds since the start and the JA1_CRASH_WAIT test wait (no game time)"),
         ];
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

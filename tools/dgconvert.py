@@ -42,12 +42,14 @@ the face row y (0..23) where rows y, y + 1 hold the most pixels equal to both st
 JAGGED.DAT byte for 59 of the 60 mercs; face 6 is the one other (rule 10, file 11: strip 0 equals face row 10
 exactly, so the file row is one low; the original draws it there, the mod does not touch face 6).
 """
+import contextlib
 import functools
 import re
 import os
 import shutil
 import struct
 import sys
+import time
 
 RE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(RE, "tools"))
@@ -553,6 +555,7 @@ MICK_LINES = {                              # line numbers of MICKY.EDT by momen
     "leave": (74, 76, 77),              # the player leaves without a deal
     "bye": (162, 163, 164),             # the player leaves after a deal
 }
+LOCK = "DGMOD.LCK"                          # in the JA1 game folder: see locked()
 BACKUP = "DGMOD-BACKUP"                     # in the JA1 game folder: the replaced originals + FILES.TXT
 GOG_JA, GOG_DG = "Jagged Alliance", "Jagged Alliance - Deadly Games"   # GOG folder names (goggame-1207658689 / -90)
 
@@ -609,6 +612,31 @@ def find_install(base, gog_name, need, given):
     sys.exit(f"dgconvert: {gog_name} not found (looked for {' + '.join(need)}). Give the folder with "
              f"--{'dg' if 'DG.EXE' in need else 'ja'} DIR.\nSearched:\n  "
              + "\n  ".join(f for f, _ in search_roots(base, gog_name)))
+
+
+@contextlib.contextmanager
+def locked(ja, wait=60):
+    """#147: one conversion or removal at a time per game folder: the same lock as dgconvert.rs `lock`. The empty file
+    DGMOD.LCK stays; the lock ends with the process, so a stopped run blocks nobody."""
+    with open(os.path.join(ja, LOCK), "ab") as f:
+        end = time.monotonic() + wait
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except (BlockingIOError, PermissionError):
+                if time.monotonic() >= end:
+                    sys.exit("dgconvert: another setup converts the files now; close it and start again")
+                time.sleep(0.05)
+            except OSError:                     # a file system with no locks: go on without one
+                break
+        yield
 
 
 def remove(ja):
@@ -926,6 +954,7 @@ def player_route(files):
         r = subprocess.run([py, "-I", me, "--remove", "--ja", ja], capture_output=True, text=True, cwd=d)
         after = {os.path.relpath(os.path.join(r_, f), ja): rd(os.path.join(r_, f)) for r_, _, fs in os.walk(ja) for f in fs
                  if not f.upper().endswith(".GOG")}
+        before[LOCK] = b""                      # #147: the empty lock file stays
         if r.returncode or after != before:
             errs.append(f"player --remove rc {r.returncode}: {len(set(after) ^ set(before))} files differ in name, "
                         f"{sum(after.get(k) != v for k, v in before.items())} in bytes")
@@ -966,6 +995,22 @@ def player_route(files):
         if r.returncode or after != before:
             errs.append(f"port remove rc {r.returncode}: {len(set(after) ^ set(before))} files differ in name, "
                         f"{sum(after.get(k) != v for k, v in before.items())} in bytes")
+        # #147: port and Python converters at once: each run waits for the other; the files and the originals stay whole
+        for lag in (0, 0.02, 0.05):
+            ps = []
+            for cmd in ([port, "--dgconvert", "install", ja, os.path.join(DG, "rom")],
+                        [py, "-I", __file__, "--install", "--ja", ja, "--dg", os.path.join(DG, "rom")],
+                        [port, "--dgconvert", "install", ja, os.path.join(DG, "rom")]):
+                ps.append(subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                time.sleep(lag)
+            rc = [p.wait() for p in ps]
+            got = walk()
+            if any(rc) or got != want:
+                errs.append(f"three installs at once ({lag} s apart): rc {rc}, "
+                            f"{sum(got.get(k) != want.get(k) for k in set(got) | set(want))} files differ")
+            r = subprocess.run([port, "--dgconvert", "remove", ja], capture_output=True, text=True)
+            if r.returncode or walk() != before:
+                errs.append(f"remove after three installs at once ({lag} s apart): rc {r.returncode}, not the originals")
     return errs
 
 
@@ -1564,9 +1609,11 @@ def main():
         base = a[a.index("--base") + 1] if "--base" in a else os.getcwd()
         ja = find_install(base, GOG_JA, ["JA1.gog", "JA.EXE"], a[a.index("--ja") + 1] if "--ja" in a else None)
         if "--remove" in a:
-            sys.exit(remove(ja))
+            with locked(ja):
+                sys.exit(remove(ja))
         dg = find_install(base, GOG_DG, ["jadg.gog", "DG.EXE"], a[a.index("--dg") + 1] if "--dg" in a else None)
-        sys.exit(install(ja, dg))
+        with locked(ja):
+            sys.exit(install(ja, dg))
     if not a or a[0].startswith("-"):
         print(__doc__)
         sys.exit(2)

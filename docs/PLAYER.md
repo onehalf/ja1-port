@@ -50,7 +50,8 @@ GOG folders.
 | `ja1.cfg` | Your settings. The setup screen writes it. [ja1.cfg.example](../ja1.cfg.example) lists every setting. |
 | `ja1.cfg.bak` | A copy of `ja1.cfg`. If `ja1.cfg` is lost, the next start puts the copy back. |
 | `GAME.CFG` | In the folder of each game: its RULES and CAMPAIGN settings. |
-| `logs/` | `logs/setup.log` holds the messages of the last setup start. Send it with a bug report. |
+| `crash.txt` | Beside `ja1.cfg`, only after a crash: the time, the kind of crash and the last log lines. Send it with a bug report. |
+| `logs/` | Linux: `logs/setup.log` holds the messages of the last setup start. Send it with a bug report. |
 | [keys.md](keys.md) | Every key and click, per screen. |
 | [README-dev.md](README-dev.md) | The long project page: all settings and mods in detail. |
 | [NEW_TRAITS.md](mods/new_traits.md) | Every rule of the setup row "New traits": the new merc traits and the new trait names. |

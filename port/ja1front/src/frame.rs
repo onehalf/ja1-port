@@ -2232,7 +2232,7 @@ pub fn input_start() {
     let path = std::env::var("JA1_INPUT").ok();
     if path.is_some() && !ja1front::dostime::test_clock() {
         ja1front::elog!("JA1_INPUT needs JA1_TEST_CLOCK=1");
-        std::process::exit(2);
+        ja1front::logout::exit(2);
     }
     if ja1front::dostime::test_clock() {
         ja1front::dostime::set_pause_hook(test_tick);
@@ -2240,11 +2240,11 @@ pub fn input_start() {
     let Some(path) = path else { return };
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
         ja1front::elog!("JA1_INPUT {}: {}", path, e);
-        std::process::exit(2)
+        ja1front::logout::exit(2)
     });
     let lines = ja1front::testinput::parse(&text).unwrap_or_else(|e| {
         ja1front::elog!("{}", e);
-        std::process::exit(2)
+        ja1front::logout::exit(2)
     });
     ja1front::elog!("input lines {} from {}", lines.len(), path);
     *INJ.lock().unwrap_or_else(|e| e.into_inner()) = Some(Inj { lines, next: 0, x: 0, y: 0, bits: 0, mods_off: None, held: 0 });
@@ -2482,7 +2482,7 @@ unsafe fn input_act(frame: u64, act: &ja1front::testinput::Act) {
             let sym = sys::SDL_GetKeyFromName(cname.as_ptr());
             if sym == 0 {
                 ja1front::elog!("JA1_INPUT: no key {:?}", name);
-                std::process::exit(2);
+                ja1front::logout::exit(2);
             }
             let mut m = 0u16;
             for (bit, k) in [(1, sys::SDL_Keymod::KMOD_LSHIFT), (2, sys::SDL_Keymod::KMOD_LCTRL), (4, sys::SDL_Keymod::KMOD_LALT)] {
@@ -2523,7 +2523,7 @@ unsafe fn input_act(frame: u64, act: &ja1front::testinput::Act) {
             let sym = sys::SDL_GetKeyFromName(cname.as_ptr());
             if sym == 0 {
                 ja1front::elog!("JA1_INPUT: no key {:?}", name);
-                std::process::exit(2);
+                ja1front::logout::exit(2);
             }
             let m = {
                 let mut g = INJ.lock().unwrap_or_else(|e| e.into_inner());
@@ -2556,7 +2556,7 @@ unsafe fn input_act(frame: u64, act: &ja1front::testinput::Act) {
         }
         Act::Quit => {
             ja1front::elog!("input quit at frame {}", frame);
-            std::process::exit(0);
+            ja1front::logout::exit(0);
         }
     }
 }

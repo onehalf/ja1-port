@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deadly Games mods (dg_mercs, dg_voices, dg_faces): convert YOUR OWN GOG "Jagged Alliance: Deadly Games" into the
+# Deadly Games mods (dg_mercs, dg_voices, dg_lines, dg_faces): convert YOUR OWN GOG "Jagged Alliance: Deadly Games" into the
 # Jagged Alliance game folder of the port. Needs Python 3. No Deadly Games file ships with the port.
 #   ./dgconvert.sh                 find both games, convert (replaced originals go to <game>/DGMOD-BACKUP/)
 #   ./dgconvert.sh --dg DIR        Deadly Games folder (the one with DG.EXE and jadg.gog); --ja DIR = Jagged Alliance

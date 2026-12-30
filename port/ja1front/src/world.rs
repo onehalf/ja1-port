@@ -2034,7 +2034,7 @@ pub fn run_cmd_word(w: &CmdWord) {
     let _ = std::io::stdout().write_all(&cmd_word_line(w));
     match w {
         CmdWord::AllowSave => ALLOW_SAVE_WORD.store(true, std::sync::atomic::Ordering::Relaxed),
-        CmdWord::Unknown(_) => std::process::exit(0),
+        CmdWord::Unknown(_) => crate::logout::exit(0),
         _ => {}
     }
 }

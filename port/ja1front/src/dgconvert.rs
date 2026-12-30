@@ -14,6 +14,10 @@ use crate::iso::Iso;
 /// The converter version in DGMOD-BACKUP/FILES.TXT (`version` row): a folder made by an older one converts again.
 pub const VERSION: u32 = 6;
 pub const BACKUP: &str = "DGMOD-BACKUP";
+/// #147: the lock file in the game folder. It stays there, empty: its lock is the operating system's and ends with the
+/// process, so a stopped run blocks nobody (tools/dgconvert.py takes the same lock).
+pub const LOCK: &str = "DGMOD.LCK";
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 pub const GOG_DG: &str = "Jagged Alliance - Deadly Games";
 
 const SHIFT: usize = 7;
@@ -785,11 +789,36 @@ pub fn done(ja: &Path) -> bool {
     })
 }
 
+/// #147: one conversion or removal at a time per game folder. Waits up to `wait` for another process; true = it had to
+/// wait. A file system with no locks gives no error: the work goes on without one.
+fn lock(ja: &Path, wait: std::time::Duration) -> io::Result<(fs::File, bool)> {
+    let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(ja.join(LOCK))?;
+    let t = std::time::Instant::now();
+    let mut waited = false;
+    while let Err(fs::TryLockError::WouldBlock) = f.try_lock() {
+        if t.elapsed() >= wait {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "another setup converts the files now; close it and start again"));
+        }
+        waited = true;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok((f, waited))
+}
+
+/// Undo an install (`remove_files`) under the lock.
+pub fn remove(ja: &Path) -> io::Result<bool> {
+    if !ja.join(BACKUP).is_dir() {
+        return Ok(false);
+    }
+    let _lock = lock(ja, LOCK_WAIT)?;
+    remove_files(ja)
+}
+
 /// Undo an install (tools/dgconvert.py remove): delete the written files, put the originals back, delete the new
 /// folders and the backup. Ok(false) when there was nothing to remove. Insert #14698 C: every backup is checked first
 /// (a missing or unreadable one = an error that names it, and nothing changes); each original goes back by a copy to
 /// a temp name and a rename over the installed file; the backup folder goes only after every file is back.
-pub fn remove(ja: &Path) -> io::Result<bool> {
+fn remove_files(ja: &Path) -> io::Result<bool> {
     let Some(rows) = backup_rows(ja) else { return Ok(false) };
     let bk = ja.join(BACKUP);
     let path = |r: &str| r.split('/').fold(ja.to_path_buf(), |p, s| p.join(s));
@@ -828,14 +857,20 @@ pub fn remove(ja: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// Convert (`install_locked`) under the lock.
+pub fn install(ja: &Path, dg: &Path) -> io::Result<usize> {
+    let _lock = lock(ja, LOCK_WAIT)?;
+    install_locked(ja, dg)
+}
+
 /// Convert the DG install `dg` into the JA1 game folder `ja` (tools/dgconvert.py install): an older conversion goes
 /// first; each replaced original goes to DGMOD-BACKUP/, FILES.TXT lists what was written (before the write, so a
 /// stopped run can be removed). Returns the number of files. On an error the folder is put back as it was.
-pub fn install(ja: &Path, dg: &Path) -> io::Result<usize> {
-    remove(ja)?;
+fn install_locked(ja: &Path, dg: &Path) -> io::Result<usize> {
+    remove_files(ja)?;
     let r = install_files(ja, dg);
     if let Err(e) = &r {
-        if let Err(e2) = remove(ja) {
+        if let Err(e2) = remove_files(ja) {
             return Err(io::Error::new(e.kind(), format!("{}; putting the folder back failed too: {}", e, e2)));
         }
     }
@@ -955,10 +990,17 @@ pub fn auto(ja: &Path, base: &Path, need: bool) -> Auto {
     }
     match find_dg(base) {
         None => Auto::NotFound(dg_installer(base)),
-        Some(dg) => match install(ja, &dg) {
-            Ok(n) => Auto::Converted(n),
-            Err(e) => Auto::Failed(e.to_string()),
-        },
+        Some(dg) => {
+            let r = lock(ja, LOCK_WAIT).and_then(|(_lock, waited)| {
+                // #147: a second setup start waited while the first one converted: its files are there now.
+                if waited && done(ja) { Ok(None) } else { install_locked(ja, &dg).map(Some) }
+            });
+            match r {
+                Ok(None) => Auto::Nothing,
+                Ok(Some(n)) => Auto::Converted(n),
+                Err(e) => Auto::Failed(e.to_string()),
+            }
+        }
     }
 }
 
@@ -979,6 +1021,25 @@ mod tests {
         assert_eq!(a.len(), 3 * 0x20 + 3);
         assert_eq!(arc_read(&a), vec![("A.8".to_string(), vec![1, 2]), ("B".to_string(), vec![3])]);
         assert!(placeholder(&edt_encode("Member 12 Bug 3")) && !placeholder(&edt_encode("Member Bug ")));
+    }
+
+    /// #147: a second conversion waits for the first, gives up after its time, and a lock file left behind blocks nobody.
+    #[test]
+    fn one_conversion_at_a_time() {
+        use std::time::Duration;
+        let d = std::env::temp_dir().join(format!("ja1_dglock_{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join(LOCK), "").unwrap();
+        let (first, waited) = lock(&d, Duration::ZERO).unwrap();
+        assert!(!waited, "an old lock file with no owner blocks");
+        assert_eq!(lock(&d, Duration::from_millis(60)).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        let d2 = d.clone();
+        let t = std::thread::spawn(move || lock(&d2, Duration::from_secs(20)).unwrap().1);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!t.is_finished(), "the second one did not wait");
+        drop(first);
+        assert!(t.join().unwrap(), "it waited and does not say so");
+        fs::remove_dir_all(&d).unwrap();
     }
 
     /// Insert #16242 part 3: an entry of an offset bank ends at the next offset, the last one at the file end.

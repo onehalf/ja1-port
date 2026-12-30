@@ -21,7 +21,7 @@ use ja1front::{palette, render_view, sector_tileset};
 pub(crate) fn exit(code: i32) -> ! {
     ja1front::events::exit_flush(code);
     ja1front::sound::save_kept_volumes();
-    std::process::exit(code)
+    ja1front::logout::exit(code)
 }
 
 pub(crate) const COLS: i32 = 14;
@@ -661,7 +661,7 @@ fn main() {
                 None => ja1front::config::dg_files(key).first().copied(),
             };
             if let Some(f) = miss.filter(|_| key == "more_barks") {
-                ja1front::elog!("{key} off: no {f} (BARKS/ beside ja1-port or in the game folder, README \"Voice pack\")");
+                ja1front::elog!("{key} off: no {f} (BARKS/ beside ja1-port or in the game folder, README \"More barks\")");
                 std::env::set_var(env, "0");
             } else if let Some(f) = miss {
                 ja1front::elog!("{key} off: no {f} in the game folder (run dgconvert.sh / dgconvert.bat, README \"Deadly Games mods\")");

@@ -3,7 +3,7 @@
 //! network; in the main thread the pellets of one shot then landed one after another and a scroll step came late.
 //!
 //! The lines keep their order, and lines that wait together go out in one write. [`flush`] waits until all is out: at the
-//! program end (`atexit`), before a panic record, before the setup starts the game, and before a read of events.log.
+//! program end ([`exit`]; `atexit` is the net under it), before a panic record, before the setup starts the game, and before a read of events.log.
 //! Only the program starts the thread ([`start`]); in the library (validate/diff reads stderr right after a call) each
 //! line goes out at once.
 //! A signal crash (crashlog.rs) does not wait: its record has the last lines from the ring.
@@ -139,6 +139,13 @@ pub fn flush() {
     }
 }
 
+/// The program's end from any place: the lines that wait go out first. On Windows `std::process::exit` is `ExitProcess`:
+/// it stops the log thread and no `atexit` call helps (#149). Use this in place of `std::process::exit`.
+pub fn exit(code: i32) -> ! {
+    flush();
+    std::process::exit(code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,12 +199,28 @@ mod tests {
             assert_eq!(std::fs::read_to_string(Path::new(&d).join("a")).unwrap(), "now\n");
             start();
             (0..100_000).for_each(|_| [&a, &b].iter().for_each(|f| f.line("x"))); // two files in turn: one write per line
+            if std::env::var("JA1_LOGOUT_OWN").is_ok() {
+                exit(0);
+            }
             std::process::exit(0);
         }
+        for own in [true, false] {
+            if !own && cfg!(windows) {
+                continue; // ExitProcess: only `exit` keeps the lines
+            }
+            end_keeps_all(KEY, own);
+        }
+    }
+
+    fn end_keeps_all(key: &str, own: bool) {
         let d = std::env::temp_dir().join(format!("ja1logout_end_{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let o = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["logout::tests::no_line_is_lost_at_the_end", "--exact", "--nocapture"]).env(KEY, &d).output().unwrap();
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+        c.args(["logout::tests::no_line_is_lost_at_the_end", "--exact", "--nocapture"]).env(key, &d);
+        if own {
+            c.env("JA1_LOGOUT_OWN", "1");
+        }
+        let o = c.output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let len = |n: &str| std::fs::read(d.join(n)).unwrap().len();
         assert_eq!((len("a"), len("b")), (200_004, 200_000));

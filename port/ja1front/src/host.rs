@@ -607,7 +607,7 @@ unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs:
             // "Any other op during the entry is an error: stop and name the op." Unwinding out of a C callback is
             // not possible, so the process stops here.
             crate::elog!("ja1-port: sector entry stopped: {}", e);
-            std::process::exit(1)
+            crate::logout::exit(1)
         }
     }
 }
