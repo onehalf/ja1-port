@@ -1,22 +1,22 @@
 #!/bin/sh
 # The optional voice pack of the setup row "More barks": dist/ja1-port-voices-VERSION.zip (+ .sha256).
 #   scripts/build-voice-pack.sh [SRC]
-# SRC holds one folder per voice (s2pro/ omnivoice/ voxcpm2/), each with one Sir-tech archive per merc profile
-# (file name = profile number). Default SRC = $JA1_VOICES_SRC, else ~/projects/voice-lab/output/casts/ja1-barks/packs.
+# SRC holds the folder mixed/ (only the approved takes) with one Sir-tech archive per merc profile (file name = profile
+# number). Default SRC = $JA1_VOICES_SRC, else ~/projects/ja1-play/game/BARKS. The one-voice packs do not ship.
 # VERSION = $VOICES_VERSION, else "v1".
 #
 # The zip holds one folder, BARKS/, so the player unzips it into the folder of ja1-port and nothing else lands there.
 # The port also finds BARKS/ in the game folder or one folder under the program (an "Extract All" subfolder).
-# The pack is not in git (about 60 MB of audio) and has its own release tag, pack-voices-VERSION (not v*, so
+# The pack is not in git (about 34 MB of audio) and has its own release tag, pack-voices-VERSION (not v*, so
 # release.yml does not run). Publish it by hand:
 #   ONLY after the maintainer approved the voices and said "publish the voice pack":
 #   gh release create pack-voices-v1 dist/ja1-port-voices-v1.zip dist/ja1-port-voices-v1.zip.sha256 \
 #     --title "Voice pack v1 (optional)" --notes-file build/ja1-port-voices-v1/BARKS/README.txt --latest=false
 set -e
 cd "$(dirname "$0")/.."
-SRC=${1:-${JA1_VOICES_SRC:-$HOME/projects/voice-lab/output/casts/ja1-barks/packs}}
+SRC=${1:-${JA1_VOICES_SRC:-$HOME/projects/ja1-play/game/BARKS}}
 VERSION=${VOICES_VERSION:-v1}
-PACKS="s2pro omnivoice voxcpm2"
+PACKS="mixed"
 N=ja1-port-voices-$VERSION
 OUT=build/$N
 [ -d "$SRC" ] || { echo "build-voice-pack: no folder $SRC" >&2; exit 1; }
@@ -53,7 +53,12 @@ for p in packs:
             off, size = struct.unpack_from("<II", b, i * 0x20 + 0x10)
             if off + size > len(b):
                 sys.exit(f"build-voice-pack: {p}/{f}: member {i} past the end")
-        total += count - 1
+            name = b[i * 0x20:i * 0x20 + 0x10].split(b"\0")[0].decode("latin1").upper()
+            if name.endswith(".W"):         # the weight of a line, not a bark
+                if size != 1 or not 1 <= b[off] <= 9:
+                    sys.exit(f"build-voice-pack: {p}/{f}: bad weight {name}")
+            else:
+                total += 1
     print(f"{p}: {len(files)} mercs")
 names = []
 for root, _, fs in os.walk(out):
