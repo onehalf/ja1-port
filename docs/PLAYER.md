@@ -65,8 +65,8 @@ voice. [README-dev.md](README-dev.md) describes each one.
 | Group | Setup tab | Mods |
 | --- | --- | --- |
 | Keys and clicks | CONTROLS | Quick keys, Arrow keys, Turn warning, Restore list, Hand, Quiet pickup, Help card |
-| Tactical view | DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises |
-| Cards and boxes | DISPLAY | A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance, Merc looks (own body, haircut and colours per A.I.M. merc; Item voice is on the MODS page of the H card) |
+| Tactical view | DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises, Merc looks (each A.I.M. merc has a body, a haircut and colours of his own) |
+| Cards and boxes | DISPLAY | A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance (Item voice is on the MODS page of the H card) |
 | Rules | RULES | Fixes (the bug fixes of the 1.15m patch at level 1.15m, plus those of this port at level All), Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover, Sweep (with Quest items) |
 | Campaign | CAMPAIGN | New Game+ (a fourth level), New traits with Joke traits (rules: [NEW_TRAITS.md](mods/new_traits.md)), Traits (how the traits show) |
 | Guns & ammo (experimental) | CAMPAIGN | One switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds (Ctrl + click on a stack marks the type that loads next), guns from dead enemies and new pictures. Each campaign hides one of each new gun in the closed crates and cabinets of the island, with ammo. With Deadly Games also the Uzi and Micky, a gun dealer on some mornings, who sells gun kits. |
@@ -76,7 +76,7 @@ voice. [README-dev.md](README-dev.md) describes each one.
 
 ## Deadly Games (optional)
 
-Three switches on the tab CAMPAIGN add mercs, voices and faces from **Jagged Alliance: Deadly Games**. The Uzi,
+Four switches on the tab CAMPAIGN add mercs, voices, lines and faces from **Jagged Alliance: Deadly Games**. The Uzi,
 the gun dealer and the picture of the Python (Guns & ammo) also need it.
 
 - You need your own GOG copy of Deadly Games, installed.

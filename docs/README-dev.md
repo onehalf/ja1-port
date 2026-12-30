@@ -691,7 +691,7 @@ max and bandaged health do not count. Winded means breath at 40 or below. The ro
 
 "Barks" is also live on the MODS page of the H card while "More barks" is on.
 
-- The [voice pack](../README.md#more-barks) `ja1-port-voices-*.zip` is a separate download (about @MB@ MB). Unzip it into the folder of
+- The [voice pack](../README.md#more-barks) `ja1-port-voices-*.zip` is a separate download (about 25 MB). Unzip it into the folder of
   `ja1-port`: it adds one folder, `BARKS/`. A `BARKS/` in the game folder or one folder under the program also works.
 - Without the pack the row is dead (off and dim, cannot be switched on) and the game keeps `more_barks` off.
 - To remove the pack, delete `BARKS/`.
@@ -870,7 +870,7 @@ Three rows change the item box (the box that an item opens in the inventory scre
 
 Setup tab DISPLAY, row **Merc looks**. Default: off. The H card (page MODS) switches it during the game.
 
-- Each of the 60 A.I.M. mercs gets an own body in the sector: 6 body shapes, 5 haircuts, 4 skin colours and 7 hair colours.
+- Each of the 60 A.I.M. mercs gets an own body in the sector: 7 body shapes, 5 haircuts, 4 skin colours and 7 hair colours.
 - Fidel wears a beret and Ivan wears a fur hat.
 - The game builds the pictures from the `SH.DAT` of your own copy. The short, fat, strong and tall bodies are the exception: their pictures ship with the port (`port/ja1front/art/`), made from the soldier pictures of the game.
 - Enemies, guards, natives and the Deadly Games mercs keep the 1.13b body.
