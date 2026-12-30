@@ -1,30 +1,70 @@
 # ja1-port: a Rust port of Jagged Alliance (1994)
 
+![A squad at the gate of a walled fort: a Thompson burst drops one enemy, a grenade takes two more](docs/shots/readme/gate.gif)
+
 Play Sir-tech / Madlab's **Jagged Alliance** (DOS, 1994) on today's Linux and Windows. This is a rewrite in Rust,
 made by reverse engineering the original `JA.EXE`. By default it plays exactly as version 1.13b does, bugs
-included. Fixes, new guns and other mods are optional. The whole game runs, but
-expect bugs: see [Status](#status).
+included. Fixes, new guns and other mods are optional. The whole game runs, but expect bugs: see [Status](#status).
 
 **You need your own copy of the game.** The port reads its data from your GOG install. This repository holds no
 game files.
 
-**[Download](https://github.com/onehalf/ja1-port/releases)** · [How to install](#play) · [Keys](docs/keys.md)
+**[Download](https://github.com/onehalf/ja1-port/releases)** · [How to install](#play) · [Mods](#mods) · [Keys](docs/keys.md)
 
-On this page:
+| ![Two shots in a hut village: an Uzi burst from the trees, then a rifle shot past the hut](docs/shots/readme/village.gif) | ![A squad crosses a river, three on the bridge and four in the water; enemies hold the far bank](docs/shots/readme/bridge.png) |
+|:---:|:---:|
+| Hut village, sector 16 | River crossing, sector 26 |
 
-- **For players**: [Play](#play) · [Setup screen](#setup-screen) · [Fixes](#fixes) · [Mods](#mods) · [The 1.13b patch is built in](#the-113b-patch-is-built-in) · [Status](#status)
-- **For developers**: [Build](#build) · [Repository layout](#repository-layout) · [Contributing](#contributing) · [Credits](#credits) · [Legal](#legal)
+## Mods
 
-<!-- SCREENSHOTS -->
-![A sector fight with the new guns: a rifle kill in an interrupt, a sawed-off shot, an Uzi burst, a grenade that hits two enemies](docs/shots/game/fight.gif)
+**[All mods in detail](docs/README-dev.md)** · [Every new trait, merc by merc](docs/mods/new_traits.md) · [Deadly Games setup](docs/PLAYER.md)
 
-| ![A town fight from a played campaign: two mercs at the doors of a wooden building](docs/shots/game/town_fight.png) | ![The island map of a campaign in progress: the east coast is taken, 55 guards hold it](docs/shots/game/island_map.png) | ![A.I.M. grid with 24 faces, sort and filter](docs/shots/mods/aim_grid.png) |
-|:---:|:---:|:---:|
-| Town fight | Island map | A.I.M. grid |
-| ![Eight of the new guns: Sharps, Winchester 66, Python, Thompson, MP5, FN FAL, Remington 700, Steyr AUG](docs/shots/mods/new_guns.png) | ![Item stats card of the Uzi: damage, range, burst and AP](docs/shots/mods/guns_uzi_card.png) | ![Ivan's inventory with the Python revolver in his hand](docs/shots/mods/guns_inventory.png) |
-| New guns (experimental) | Item stats | Inventory |
-| ![Hit chance: 99% under the aim box over an enemy, in an interrupt](docs/shots/mods/hit_chance_fight.png) | ![New traits: Larry's trait card in the inventory](docs/shots/mods/new_traits_card.png) | ![Deadly Games merc Malice on the A.I.M. page](docs/shots/mods/dg_mercs_malice.png) |
-| Hit chance | New traits | Deadly Games mercs |
+Every mod is a switch on the [setup screen](#setup-screen). All are off by default, except Quick keys, Help card and
+Item voice.
+
+### Guns & ammo (experimental)
+
+New guns, bursts on key B, attachments, armor piercing and hollow point rounds. Each old gun gets a job of its own,
+and dead enemies can drop theirs.
+
+| ![A Thompson burst on the old sea wall drops an enemy at the tree line](docs/shots/readme/burst.gif) | ![Eight of the new guns: Sharps, Winchester 66, Python, Thompson, MP5, FN FAL, Remington 700, Steyr AUG](docs/shots/mods/new_guns.png) |
+|:---:|:---:|
+| Burst: three rounds, a roll for each | Eight of the new guns |
+
+### See more of the fight
+
+| ![Hit chances of 49, 43 and 37 percent under the aim box, one for each bullet of a burst](docs/shots/readme/hit_chance.png) | ![Red eye marks on the faces of Mike and Hitman, and busts of the enemies in the top bar](docs/shots/readme/face_marks.png) |
+|:---:|:---:|
+| **Hit chance** for each bullet | **Face marks** and **Enemy row** |
+| ![The event log: Hitman shoots an enemy, 1 of 3 hits for 32, enemy dead](docs/shots/readme/event_log.png) | ![The item card of the Uzi: damage, range, burst, noise](docs/shots/readme/item_card.png) |
+| **Event log**, key J | **Item stats** |
+
+Also here: Menu bar, Item ping, Noises, Stat costs, Stat bars, Short text, Task chance.
+
+### Mercs with more character
+
+| ![The same three mercs twice. Left: one body for all. Right: Fox is tall and slim, Fidel wears his beret, Carp is short and wide](docs/shots/readme/merc_looks.png) | ![Larry's stat card with the traits Lab Rat and Forgetful, and a dose of dexterity +12](docs/shots/readme/traits.png) |
+|:---:|:---:|
+| **Merc looks**: off, on | **New traits**: Larry is a Lab Rat |
+| ![J.P. "La Malice" Viau on his A.I.M. page](docs/shots/readme/dg_mercs.png) | ![The A.I.M. grid: 24 faces with prices, sort and filter](docs/shots/mods/aim_grid.png) |
+| **Deadly Games** mercs, voices and faces | **A.I.M. grid**: 24 mercs a page |
+
+The Deadly Games rows need your own copy of **Jagged Alliance: Deadly Games**: [docs/PLAYER.md](docs/PLAYER.md) tells
+you how to add it.
+
+### All switches
+
+| Setup tab | Group | Mods |
+| --- | --- | --- |
+| CONTROLS | Keys and clicks | Quick keys, Arrow keys, Turn warning, Restore list (the last quick saves on Alt+R), Hand, Quiet pickup, Help card |
+| DISPLAY | Tactical view | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises, Merc looks |
+| DISPLAY | Cards and boxes | A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance; Item voice (key H, MODS page) |
+| RULES | Rules | Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover, Sweep (loose items go to the team store after a won day) |
+| CAMPAIGN | Campaign | New Game+ (a fourth level), New traits and Joke traits, Traits (how the traits show) |
+| CAMPAIGN | Guns & ammo | one switch for all of it; with Deadly Games also the Uzi and the gun dealer Micky |
+| CAMPAIGN | Deadly Games | DG mercs, DG voices, DG lines, DG faces |
+| CAMPAIGN | More barks | More barks and Barks: extra battle barks; needs the voice pack, which is not published yet |
+| SETUP, GAME plate | Games, quick saves, cheats | several save folders, kept quick saves, cheats on a quick save |
 
 ## Play
 
@@ -78,7 +118,7 @@ The **Fixes** switch (RULES tab, or `fixes` in `ja1.cfg`) has three levels:
   found by DarzaR and **MitchShudlem** ([GOG forum thread](https://www.gog.com/forum/jagged_alliance_series/ja1_unofficial_115_patch)).
   Examples: bandages help a wounded merc instead of hurting him, timed explosives work in compressed time, unseen
   enemies no longer block or show through a move order, and several lock-ups in the enemies' turn are gone.
-- **All**: 1.15m plus 28 fixes of this project (P01..P28) for bugs that 1.15m leaves, found in the reverse
+- **All**: 1.15m plus 32 fixes of this project (P01..P32) for bugs that 1.15m leaves, found in the reverse
   engineering. Examples: a Ctrl-click in the inventory screen no longer scrambles a merc, the save name line no
   longer crashes on arrow keys, the End-turn key can no longer freeze the enemies' turn.
 
@@ -86,28 +126,6 @@ The port ships no file of the 1.15m patch. Each 1.15m fix is our own code, writt
 checked against the patch's exe in a diff test (or by a code read). Each port fix is checked against the original
 with the same fix as a small byte patch. [THIRD_PARTY.md](THIRD_PARTY.md) lists every fix in plain words, with its
 credit.
-
-## Mods
-
-Every mod is a setup switch. All are off by default, except Quick keys, Help card and Item voice.
-
-| Setup tab | Group | Mods |
-| --- | --- | --- |
-| CONTROLS | Keys and clicks | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup, Help card |
-| DISPLAY | Tactical view | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises |
-| DISPLAY | Cards and boxes | A.I.M. grid (all mercs on one page, with sort and filter), Stat costs, Stat bars, Item stats, Short text, Task chance; Item voice (key H, MODS page) |
-| RULES | Rules | Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover, Sweep (loose items go to the team store after a won day) |
-| CAMPAIGN | Campaign | New Game+ (a fourth level), New traits and Joke traits, Traits (how the traits show) |
-| CAMPAIGN | Guns & ammo (experimental) | one switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds, guns from dead enemies, new pictures |
-| CAMPAIGN | Deadly Games | DG mercs, DG voices and DG faces; with Guns & ammo also the Uzi and the gun dealer Micky |
-| CAMPAIGN | More barks | More barks and Barks: extra battle barks; needs the voice pack, which is not published yet |
-| SETUP, GAME plate | Games, quick saves, cheats | several save folders, kept quick saves, cheats on a quick save |
-
-The Deadly Games rows need your own copy of **Jagged Alliance: Deadly Games**:
-[docs/PLAYER.md](docs/PLAYER.md) tells you how to add it.
-
-[docs/README-dev.md](docs/README-dev.md) describes each mod, and [docs/mods/new_traits.md](docs/mods/new_traits.md)
-each trait. In the package these files are `README-dev.md` and `NEW_TRAITS.md`.
 
 ## The 1.13b patch is built in
 
