@@ -88,6 +88,9 @@ pub(crate) mod mapclick;
 pub(crate) mod daystart;
 #[path = "sunrise.rs"]
 pub(crate) mod sunrise;
+#[cfg(test)]
+#[path = "kids_tests.rs"]
+mod kids_tests;
 #[path = "stratopen.rs"]
 pub(crate) mod stratopen;
 #[path = "storyday.rs"]
@@ -762,6 +765,8 @@ pub mod op {
     pub const EFFECT_PASS: i32 = 358;
     /// EffectHit? 0x173B4 (tile, kind, power) as effect_pass calls it. Library op.
     pub const EFFECT_HIT: i32 = 359;
+    /// Mod dg_lines (dglines.rs), not in the original: (slot, Deadly Games DAY line; 0 = a waiting line does not play).
+    pub const DG_LINE: i32 = 360;
     // strategic.md Enemy moves:
     pub const ENEMY_WALK_IN: i32 = 329;
     pub const HOME_LOST_MSG: i32 = 330;
@@ -1318,27 +1323,25 @@ impl Ai {
         self.s as i32
     }
 
-    /// Mod merc_perks (Insert #14316 slice 2): is record `r` a nervous merc that is alone now (perks::nervous_alone
-    /// on a copy of the 8 merc records)? Mod off: false, with no read.
-    /// Insert #14891: Speck's Steady Alone (Rank II and up) gets the bonus as soon as he is alone (no turn-end count).
+    /// Mod merc_perks (Insert #14316 slice 2, #17212): is the nervous trait of record `r` active (perks::alone_active on
+    /// a copy of the 8 merc records)? Mod off: false, with no read.
     pub(super) fn perk_alone(&self, r: usize) -> bool {
-        if !crate::perks::merc_perks_on() || r >= 8 || self.rd8_of(r, 0x19C) != 4 {
-            return false;
-        }
-        if self.perk_steady(r) {
-            return crate::perks::alone_now(&self.merc_records(), r);
-        }
-        if crate::perks::alone_turns(r) < crate::perks::ALONE_TURNS {
-            return false;
-        }
-        crate::perks::alone_bonus(&self.merc_records(), r)
+        crate::perks::merc_perks_on() && r < 8 && self.rd8_of(r, 0x19C) == 4 && crate::perks::alone_turns(r) > 0
+            && crate::perks::alone_active(&self.merc_records(), r, self.sector_safe())
     }
 
-    /// Mod merc_perks (Insert #14891): is record `r` a nervous merc at Rank II or III (Steady Alone / Steady Hands:
-    /// the alone bonus at once and no extra tiring)? Mod off: false.
+    /// Is the current sector safe (perks::alone_safe)?
+    pub(super) fn sector_safe(&self) -> bool {
+        let p = unsafe { (*self.w).sector_state };
+        let row = [0, 1].map(|i| self.sector_byte(p, 9, i));
+        crate::perks::alone_safe(&row, 0)
+    }
+
+    /// Mod merc_perks (Insert #14891): is record `r` a nervous merc at Rank II or III (Steady Alone / Steady Hands: no
+    /// extra tiring)? Mod off: false.
     pub(super) fn perk_steady(&self, r: usize) -> bool {
-        crate::perks::merc_perks_on() && r < 8 && self.rd8_of(r, 0x19C) == 4
-            && crate::perks::rank_of(self.rd8_of(r, 0x179), self.rd8_of(r, 0x192)) >= crate::perks::STEADY_RANK
+        crate::perks::merc_perks_on() && r < 8
+            && crate::perks::steady_alone(self.rd8_of(r, 0x179), self.rd8_of(r, 0x19C), self.rd8_of(r, 0x192))
     }
 
     /// A copy of the 8 merc records (the perks tests read them as one slice).
@@ -1355,22 +1358,63 @@ impl Ai {
         crate::perks::lone_wolf_hit(&self.merc_records(), me)
     }
 
-    /// Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, the kills (+0x1D9) of the other brother of merc
-    /// record `me` (Gary <-> Larry) when he is on the team (a merc record 0..7 in the sector); None = no brother.
-    pub(super) fn brother_kills(&self, me: usize) -> Option<u8> {
-        if me >= 8 {
+    /// Mod merc_perks (Insert #17197 part 1): Sibling Rivalry, the most kills (+0x1D9) of the other living Roachburn
+    /// kids on the team of the kid in merc record `me`; None = `me` is no kid, or no other kid.
+    pub(super) fn rival_kills(&self, me: usize) -> Option<u8> {
+        let p = if me < 8 { self.rd8_of(me, 0x179) } else { return None };
+        if !crate::perks::is_kid(p) {
             return None;
         }
-        let b = crate::perks::sibling_of(self.rd8_of(me, 0x179))?;
-        (0..8).find(|&j| j != me && self.rd8_of(j, 0x182) != 0 && self.rd8_of(j, 0x179) == b).map(|j| self.rd8_of(j, 0x1D9))
+        (0..8)
+            .filter(|&j| j != me && self.rd8_of(j, 0x182) != 0 && self.rd8_of(j, 0x183) as i8 > 0)
+            .filter(|&j| self.rd8_of(j, 0x179) != p && crate::perks::is_kid(self.rd8_of(j, 0x179)))
+            .map(|j| self.rd8_of(j, 0x1D9))
+            .max()
     }
 
-    /// Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, + 10 to hit for the brother behind in kills.
+    /// Mod merc_perks (Insert #17197 part 1): Sibling Rivalry, more to hit for a kid behind the leader in kills.
     pub(super) fn sibling_hit(&self, me: usize) -> i32 {
-        match self.brother_kills(me) {
+        match self.rival_kills(me) {
             None => 0,
             t => crate::perks::sibling_hit(self.rd8_of(me, 0x1D9), t),
         }
+    }
+
+    /// Mod merc_perks (Insert #17197 part 2): the rank of Roach Motel for this team, 0 = not active.
+    pub(super) fn motel(&self) -> u8 {
+        crate::perks::motel_rank(|k, o| self.rd8_of(k, o))
+    }
+
+    /// Mod merc_perks (Insert #17197 part 2): the chance to hit of a kid in merc record `me` from the family traits:
+    /// Sibling Rivalry + Roach Motel (another living kid in the sector fired this turn), at most KIDS_HIT_CAP, and outside
+    /// that limit the grief for a dead kid (part 3; Leon has it too).
+    pub(super) fn kid_hit(&self, me: usize) -> i32 {
+        let p = if me < 8 { self.rd8_of(me, 0x179) } else { return 0 };
+        let grief = crate::perks::grief_hit(p, unsafe { (*self.w).day });
+        if !crate::perks::is_kid(p) {
+            return grief + self.papa_roach(me).0; // part 4: Leon
+        }
+        let fired = (0..8).any(|j| {
+            let q = self.rd8_of(j, 0x179);
+            j != me && q != p && self.rd8_of(j, f::IN_CUR_SECTOR) != 0 && self.rd8_of(j, f::IN_PLAY) != 0
+                && self.rd8_of(j, 0x183) as i8 > 0 && crate::perks::kid_has_fired(q)
+        });
+        (self.sibling_hit(me) + crate::perks::motel_hit(p, self.motel(), fired)).min(crate::perks::KIDS_HIT_CAP) + grief
+    }
+
+    /// Mod merc_perks (Insert #17197 part 4): Leon's Papa Roach for record `me`: (chance to hit, extra max AP) by the
+    /// living kids in his sector. Another merc or the mod off: (0, 0).
+    pub(super) fn papa_roach(&self, me: usize) -> (i32, i32) {
+        if !crate::perks::merc_perks_on() || me >= 8 || self.rd8_of(me, 0x179) != crate::perks::LEON {
+            return (0, 0);
+        }
+        crate::perks::papa_roach((0..8).filter(|&j| crate::perks::is_kid(self.rd8_of(j, 0x179))
+            && self.rd8_of(j, f::IN_CUR_SECTOR) != 0 && self.rd8_of(j, f::IN_PLAY) != 0 && self.rd8_of(j, 0x183) as i8 > 0).count())
+    }
+
+    /// Mod merc_perks (Insert #17197 part 3): the merc in team slot `k` dies (before his record says so).
+    pub(super) fn kid_dies(&self, k: usize) {
+        crate::perks::kid_dies(self.rd8_of(k, 0x179), unsafe { (*self.w).day }, |j, o| self.rd8_of(j, o));
     }
 
     /// Mod merc_perks (#76 Insert #14868): is record `k` a native guide (personality 7, profile 60..63)? Mod off:
@@ -4185,6 +4229,108 @@ mod tests {
         assert_eq!(e.get16(2, f::TILE), 1599);
     }
 
+    /// Runs `f` with the port fixes `mask` (bit n - 1 = Pn), then sets the old ones again.
+    fn with_port<T>(mask: u64, f: impl FnOnce() -> T) -> T {
+        let _lock = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::fanfix::port_mask();
+        crate::fanfix::port_set(mask);
+        let r = f();
+        crate::fanfix::port_set(old);
+        r
+    }
+
+    /// The set_anim (op 52) calls of a walk end of slot 40 with animation `code` on ground byte `ground`.
+    fn walk_end_anims(mask: u64, code: u8, ground: u8) -> Vec<Vec<i32>> {
+        let mut e = floor(40, 100);
+        e.host_ops = op::LIBRARY;
+        e.set(40, 0x18A, 90);
+        e.set16(40, f::ANIM, code as u16);
+        e.set(40, 0x1B2, ground);
+        e.set16(40, f::WALK_TARGET, NONE);
+        e.set16(40, 0xDC, NONE);
+        with_port(mask, || e.run(|w, h| run(w, h, 40, (), |a| a.walk_end(code))));
+        e.fake.log.iter().filter(|c| c.0 == op::SET_ANIM).map(|c| c.1.clone()).collect()
+    }
+
+    /// Port fix P31 (#2 row 76, #146 A): a walk that ends in a climb out of or into water (0x31, 0x32) starts the stand
+    /// animation of its ground with the reset flag. Without the fix, and for a plain walk, only the 1.13b call comes.
+    #[test]
+    fn lock_climb_ends_in_a_stand() {
+        const P31: u64 = 1 << 30;
+        for (code, ground, old, new) in [(0x31, 0x7A, 4, 0x33), (0x31, 0x98, 4, 0x36), (0x31, 0x9A, 4, 0x39),
+            (0x31, 0x20, 4, 4), (0x32, 0x20, 0x33, 4), (0x32, 0x96, 0x33, 0x33), (0x32, 0x97, 0x36, 0x36)] {
+            assert_eq!(walk_end_anims(!P31, code, ground), [[40, old, 0, 0]], "off {code:x} {ground:x}");
+            assert_eq!(walk_end_anims(P31, code, ground), [[40, old, 0, 0], [40, new, 0, 1]], "on {code:x} {ground:x}");
+        }
+        for (code, n) in [(0x15, 4), (0x30, 4), (0x33, 0x33), (0x34, 0x33)] {
+            assert_eq!(walk_end_anims(P31, code, 0x7A), [[40, n, 0, 0]], "{code:x}");
+        }
+    }
+
+    /// Slot `s` at tile 100, its goal two columns east (102); a soldier `o` that the player does not see stands on the
+    /// only open side, 101. Returns the tile that reach_tile picks (0 = none).
+    fn stab_side(mask: u64, s: usize, o: usize) -> u16 {
+        let mut e = floor(s, 100);
+        e.host_ops = 1 << op::FIND_PATH;
+        e.fake.ret.insert(op::FIND_PATH, 1);
+        e.tiles[102 * 8 + 5] = 2;
+        e.set(2, f::B09C, 1); // the goal is a merc in sight: its own tile is not standable
+        e.tiles[101 * 8 + 5] = o as u8;
+        e.set(o, f::B09C, 0xFF);
+        e.t1c[9] = 9;
+        for t in [102 - 56, 102 + 56, 103] {
+            e.tiles[t * 8 + 1] = 9; // no side but 101 is open
+        }
+        with_port(mask, || e.run(|w, h| {
+            let r = run(w, h, s as i32, 0, |a| a.reach_tile(102, 0xF));
+            if r == 0 { 0 } else { unsafe { (*w).mission_spot } }
+        }))
+    }
+
+    /// Port fix P32 (#2 row 77, #146 C): an enemy does not stab from the tile of a comrade; 1.13b picks it when the
+    /// player does not see the comrade. The other side, a merc in slot 0..7 and the soldier's own tile keep the 1.13b rule.
+    #[test]
+    fn lock_stab_side_with_a_comrade() {
+        const P32: u64 = 1 << 31;
+        assert_eq!(stab_side(!P32, 40, 41), 101);
+        assert_eq!(stab_side(P32, 40, 41), 0);
+        assert_eq!(stab_side(P32, 8, 9), 0, "two guards");
+        assert_eq!(stab_side(P32, 40, 9), 101, "a guard is no comrade of an enemy");
+        assert_eq!(stab_side(P32, 8, 41), 101, "an enemy is no comrade of a guard");
+        assert_eq!(stab_side(P32, 1, 3), 101, "a merc");
+        assert_eq!(stab_side(P32, 40, 40), 101, "his own tile");
+    }
+
+    /// walk_blocked in combat for slot `s` with AI action `act` and task `task`: (task, tile of the task, rethink,
+    /// forced to stop).
+    fn blocked(mask: u64, s: usize, act: u8, task: u8, combat: i32) -> (u8, u16, u8, u8) {
+        let mut e = floor(s, 100);
+        e.host_ops = op::LIBRARY;
+        e.set16(s, f::STEP_TILE, 101);
+        e.set(s, f::AI_ACTION, act);
+        e.set(s, 0x1A6, task);
+        e.set16(s, 0x134, 102);
+        with_port(mask, || e.run(|w, h| {
+            unsafe { (*w).combat = combat as _ };
+            run(w, h, s as i32, (), |a| a.walk_blocked(101, 41))
+        }));
+        (e.get(s, 0x1A6), e.get16(s, 0x134), e.get(s, f::RETHINK), e.get(s, f::B197))
+    }
+
+    /// Port fix P32: a walk to a stab that meets somebody ends the task and the turn. Every other walk is as in 1.13b.
+    #[test]
+    fn lock_blocked_stab_ends_the_turn() {
+        const P32: u64 = 1 << 31;
+        let kept = (0xF, 102, 0, 0);
+        assert_eq!(blocked(P32, 40, 0xE, 0xF, 1), (0, NONE, 1, 1));
+        assert_eq!(blocked(P32, 8, 0xE, 0xF, 1), (0, NONE, 1, 1));
+        assert_eq!(blocked(!P32, 40, 0xE, 0xF, 1), kept);
+        assert_eq!(blocked(P32, 7, 0xE, 0xF, 1), kept, "a merc");
+        assert_eq!(blocked(P32, 40, 5, 0xF, 1), kept, "another action");
+        assert_eq!(blocked(P32, 40, 0xE, 0, 1), (0, 102, 0, 0), "no task");
+        assert_eq!(blocked(P32, 40, 0xE, 0xF, 0), kept, "no combat");
+    }
+
     /// S (slot 40, aiType 3, AP 10) at tile 100 with a gun; opponent slot 2 seen, at tile `ot`.
     fn attack_env(ot: u16) -> Env {
         let mut e = floor(40, 100);
@@ -4820,8 +4966,9 @@ mod tests {
         assert_eq!(m_plain, m_off);
     }
 
-    /// Insert #14891: Speck (profile 35, level 3) at Rank II (start level 2): Steady Alone = + 2 max AP with an alone
-    /// count of 0 and the plain tire; in company none. Rank I (start 3) with count 0: no bonus (the Insert #14657 rule).
+    /// Insert #14891 + #17212: Speck (profile 35, level 3) at Rank II (start level 2): Steady Alone = no bonus in the
+    /// middle of a turn (count 0), + ALONE_AP and the plain tire after 1 turn end alone; in company none. Rank I
+    /// (start 3) with count 1: no bonus yet.
     #[test]
     fn steady_alone_by_rank() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -4849,10 +4996,12 @@ mod tests {
         let (m_off, t_off) = (max(&mut e), tire(&mut e));
         crate::perks::merc_perks_set(true);
         start(3);
-        crate::perks::alone_set(&[0; 8]);
+        crate::perks::alone_set(&[1; 8]);
         let (m_r1, t_r1) = (max(&mut e), tire(&mut e));
         start(2);
         crate::perks::alone_set(&[0; 8]);
+        let m_r2_mid = max(&mut e);
+        crate::perks::alone_set(&[1; 8]);
         let (m_r2, t_r2) = (max(&mut e), tire(&mut e));
         crate::perks::alone_set(&[2; 8]);
         let t_r2_two = tire(&mut e);
@@ -4862,8 +5011,9 @@ mod tests {
         crate::perks::merc_perks_set(false);
         crate::perks::alone_set(&[]);
         assert!(t_off > 0);
-        assert_eq!((m_r1, t_r1), (m_off, t_off), "Rank I, count 0: no bonus");
-        assert_eq!((m_r2, t_r2), (m_off + crate::perks::ALONE_AP, t_off), "Rank II: + AP at once, plain tire");
+        assert_eq!((m_r1, t_r1), (m_off, t_off), "Rank I, count 1: no bonus");
+        assert_eq!(m_r2_mid, m_off, "Rank II alone in mid-turn: no bonus");
+        assert_eq!((m_r2, t_r2), (m_off + crate::perks::ALONE_AP, t_off), "Rank II after 1 turn end: + AP, plain tire");
         assert_eq!(t_r2_two, t_off, "Rank II after 2 turns: still the plain tire");
         assert_eq!(m_near, m_off, "Rank II in company: none");
         assert_eq!((crate::perks::rank_label("Nervous Alone", 2), crate::perks::rank_label("Nervous Alone", 1)),
@@ -5093,8 +5243,8 @@ mod tests {
     }
 
     /// Insert #14891 TEST PASS: Speck's Steady Hands repair. Profile 35 (personality 4), mech 80 / dex 80, level 3,
-    /// kit 0x4B at 100: repair points = 96 (1.13b) -> 144 at Rank III; two items at condition 10 take the points.
-    /// Rank I (start level 3), Rank II (start 2), mod off and a non-nervous merc at Rank III all repair 96.
+    /// kit 0x4B at 100: repair points = 96 (1.13b) -> 144 at Rank II and III (Insert #17216); two items at condition 10 take the points.
+    /// Rank I (start level 3), mod off and a non-nervous merc at Rank III all repair 96.
     #[test]
     fn steady_hands_repair() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -5122,7 +5272,7 @@ mod tests {
         let off = run(1, 4, false);
         assert_eq!(off, 96, "1.13b repair points");
         assert_eq!(run(1, 4, true), 96 * crate::perks::HANDS_REPAIR.0 / crate::perks::HANDS_REPAIR.1, "Rank III x 3/2");
-        assert_eq!(run(2, 4, true), off, "Rank II: no repair bonus");
+        assert_eq!(run(2, 4, true), 144, "Rank II x 3/2");
         assert_eq!(run(3, 4, true), off, "Rank I: no repair bonus");
         assert_eq!(run(1, 2, true), off, "not nervous: no repair bonus");
     }
@@ -5216,6 +5366,126 @@ mod tests {
         assert_eq!(crate::perks::alone_turns(0), 0, "a friend in range at a turn end");
         crate::perks::merc_perks_set(false);
         crate::perks::alone_set(&[]);
+    }
+
+    /// Insert #17212: Speck's Nervous Alone in a sector (row 0 of sector_state: byte 0 bit 0 owned, byte 1 living
+    /// enemies) and his DAY 4 line in ActiveFrame. Rank II (start level 2, level 3), merc 1 ten rows away.
+    /// - Alone in mid-turn: no line, no + AP; after 1 turn end alone both, and the line only once while alone_warned = 1.
+    /// - Owned, no enemy = safe: the count goes to 0, nothing. An enemy enters: the count starts at 0. Not owned with no
+    ///   enemy: active. Rank I needs 2 turn ends there too. Mod off: the 1.13b line at once, safe sector or not.
+    /// - An AP spend in a safe sector clears the count, his own or a friend's.
+    #[test]
+    fn nervous_alone_safe_sector_and_line() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = floor(0, 100);
+        fighter(&mut e, 0);
+        fighter(&mut e, 1);
+        e.host_ops = 0;
+        e.set(0, 0x19C, 4);
+        e.set(0, 0x179, 35);
+        e.set(0, 0x192, 3);
+        e.set16(1, f::TILE, 100 + 56 * 10);
+        e.fake.ret.insert(op::NEAREST_MERC, 10);
+        let start = |k: u8| {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[35 * 0x5A + 0x44] = k;
+            crate::perks::start_levels_set(&edt);
+        };
+        let turn_end = |e: &mut Env| e.run(|w, h| crate::ai::turns::new_turn(w, h, 0) as i32);
+        let max = |e: &mut Env| e.run(|w, h| crate::ai::turns::ja1_max_ap(w, h, 0));
+        // (the DAY 4 calls, alone_warned after) of one frame with the flag at `warned`
+        let line = |e: &mut Env, warned: u8| {
+            e.fake.log.clear();
+            let after = e.run(|w, h| {
+                unsafe { (*w).alone_warned = warned };
+                crate::ai::update::ja1_active_frame(w, h, 0);
+                unsafe { (*w).alone_warned }
+            });
+            (e.fake.log.iter().filter(|(o, a)| *o == op::MERC_MESSAGE && a[1] == 4).count(), after)
+        };
+        let row = |e: &mut Env, owned: u8, enemies: u8| (e.sectors[0], e.sectors[1]) = (owned, enemies);
+        let count = || crate::perks::alone_turns(0);
+        crate::perks::merc_perks_set(false);
+        crate::perks::alone_set(&[]);
+        start(2);
+        row(&mut e, 1, 0);
+        let (m_off, l_off) = (max(&mut e), line(&mut e, 0));
+        crate::perks::merc_perks_set(true);
+        row(&mut e, 1, 1);
+        let mid = (max(&mut e), line(&mut e, 0));
+        turn_end(&mut e);
+        let after = (max(&mut e), line(&mut e, 0), line(&mut e, 1));
+        row(&mut e, 1, 0);
+        let safe = (max(&mut e), line(&mut e, 0));
+        turn_end(&mut e);
+        let safe_count = count();
+        row(&mut e, 1, 1);
+        let enters = (max(&mut e), line(&mut e, 0));
+        turn_end(&mut e);
+        let active = (count(), max(&mut e));
+        row(&mut e, 1, 0);
+        e.run(|w, h| crate::ai::turns::ja1_spend_ap(w, h, 1, 0, 40));
+        let spend = count();
+        crate::perks::alone_set(&[1]);
+        crate::perks::alone_turn_end(&e.soldiers, true);
+        let end_safe = count();
+        row(&mut e, 0, 0);
+        turn_end(&mut e);
+        let not_owned = (count(), max(&mut e));
+        // Insert #17281 part 4: the turn end reads the row of the current sector (3), both bytes, and not the row of sector 0.
+        let in_3 = |e: &mut Env, r0: [u8; 2], r3: [u8; 2]| {
+            e.sectors[..2].copy_from_slice(&r0);
+            e.sectors[27..29].copy_from_slice(&r3);
+            crate::perks::alone_set(&[]);
+            e.run(|w, h| {
+                unsafe { (*w).cur_sector = 3 };
+                crate::ai::turns::new_turn(w, h, 0)
+            });
+            count()
+        };
+        let sector_3 = [in_3(&mut e, [1, 0], [0, 1]), in_3(&mut e, [1, 0], [1, 1]), in_3(&mut e, [0, 1], [1, 0])];
+        row(&mut e, 0, 0);
+        start(3);
+        crate::perks::alone_set(&[]);
+        turn_end(&mut e);
+        let one = (max(&mut e), line(&mut e, 0));
+        turn_end(&mut e);
+        let two = (max(&mut e), line(&mut e, 0));
+        crate::perks::start_levels_set(&[]);
+        crate::perks::merc_perks_set(false);
+        crate::perks::alone_set(&[]);
+        let m_on = m_off + crate::perks::ALONE_AP;
+        assert_eq!(l_off, (1, 1), "mod off: the line at once, in a safe sector too");
+        assert_eq!(mid, (m_off, (0, 0)), "Rank II alone in mid-turn");
+        assert_eq!(after, (m_on, (1, 1), (0, 1)), "after 1 turn end: + AP and one line");
+        assert_eq!((safe, safe_count), ((m_off, (0, 0)), 0), "owned, no enemy: off, count 0");
+        assert_eq!(enters, (m_off, (0, 0)), "an enemy enters: the count starts at 0");
+        assert_eq!(active, (1, m_on), "owned with 1 enemy: active after the count");
+        assert_eq!(spend, 0, "a friend's AP spend in a safe sector clears the count");
+        assert_eq!(end_safe, 0, "a turn end in a safe sector clears the count");
+        assert_eq!(not_owned, (1, m_on), "not owned, no enemy: active");
+        assert_eq!(sector_3, [1, 1, 0], "sector 3: not owned, an enemy, safe");
+        assert_eq!((one, two), ((m_off, (0, 0)), (m_on, (1, 1))), "Rank I: 2 turn ends");
+    }
+
+    /// Insert #17212: the alone line flag. Mod on: the hour change (day clock step 3) keeps alone_warned = 1, so the
+    /// line does not come again on the same day. Mod off: 1.13b clears it each hour.
+    #[test]
+    fn alone_line_once_a_day() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let hour = |on: bool| {
+            crate::perks::merc_perks_set(on);
+            let mut e = floor(0, 100);
+            let got = e.run(|w, h| unsafe {
+                (*w).clock_minute = 59;
+                (*w).alone_warned = 1;
+                crate::ai::clock::ja1_day_clock(w, h, 1);
+                ((*w).day_hours, (*w).alone_warned)
+            });
+            crate::perks::merc_perks_set(false);
+            got
+        };
+        assert_eq!((hour(true), hour(false)), ((1, 1), (1, 0)));
     }
 
     /// Mod merc_perks (#76 Insert #14826): Lone Wolf's quieter steps at the Ai level (update.rs walk noise). Wolf in

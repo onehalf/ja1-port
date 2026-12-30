@@ -2,7 +2,8 @@
 //! files (GAME0..9.SAV, OFFICE.SAV, DAY.SAV, QUICK.SAV and their side files .FND, .DGM, QUICK.STS). The files in
 //! `saves/` itself are the game MAIN (they never move); game N lives in `saves/<N>/`. The office Save/Restore list,
 //! Quick Save and "Continue last day in progress?" stay as 1.13b, inside the picked folder. ja1.cfg names the picked
-//! game (`game = N`, config::kept_game; no line = MAIN); the setup screen picks it (setup.rs GAMES sheet).
+//! game (`game = N`, config::kept_game; no line = MAIN); the setup screen picks it (setup.rs GAMES sheet). #139: the
+//! RULES and CAMPAIGN settings of a game are in its folder too (gamecfg.rs).
 use std::path::{Path, PathBuf};
 
 /// The game of the files in `saves/` itself.

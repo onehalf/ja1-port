@@ -469,6 +469,8 @@ pub struct EnterHost<'a> {
     file: Option<(Vec<u8>, usize)>,
     /// The tmp files the front-end keeps, by sector (op 92 open_tmp; world_load.md section 3 "Sector files").
     pub tmp_files: Vec<Option<Vec<u8>>>,
+    /// Op 89 replay_event of the entry: event X, the squad enters its first sector (LoadTacticalSector? 0x2B0AA).
+    pub replay: Vec<[u8; 3]>,
 }
 
 const NEG1: u32 = 0xFFFF_FFFF;
@@ -486,6 +488,14 @@ pub fn make_tmp_file(tiles: &[u8], ground_items: &[u8]) -> Vec<u8> {
     f
 }
 
+/// The reverse of `make_tmp_file`: the tile bytes 1, 2, 3, 4, 6 go into `tiles`; returns the ground items.
+pub fn read_tmp_file(f: &[u8], tiles: &mut [u8]) -> Vec<u8> {
+    for (t, b) in tiles.chunks_exact_mut(8).zip(f.chunks_exact(5)).take(3136) {
+        (t[1], t[2], t[3], t[4], t[6]) = (b[0], b[1], b[2], b[3], b[4]);
+    }
+    f[5 * 3136..].to_vec()
+}
+
 /// Host op 189 aim_dir (x1, y1, x2, y2) (shooting.md batch 5): the direction 1..8 (1 = north, clockwise; combat.md)
 /// from the first pixel point to the second, from the arc tangent of the pixel difference (screen y grows down).
 // SPEC GAP: the original's exact arc-tangent rounding is not described; this takes the nearest of the 8 directions
@@ -501,7 +511,7 @@ pub fn aim_dir(x1: i32, y1: i32, x2: i32, y2: i32) -> u32 {
 
 impl<'a> EnterHost<'a> {
     pub fn new(iso: &'a mut Iso, seed: u32) -> EnterHost<'a> {
-        EnterHost { rng: Rng::new(seed), iso, exe: None, file: None, tmp_files: Vec::new() }
+        EnterHost { rng: Rng::new(seed), iso, exe: None, file: None, tmp_files: Vec::new(), replay: Vec::new() }
     }
 
     /// The CD path of op 86 open_patch(kind, number, ...).
@@ -571,7 +581,12 @@ impl<'a> EnterHost<'a> {
             // Op 93 sector_resets: no random draw (the library draws speech_wait itself, sector_start.md Setup sector).
             // Ops 198 mouse_wait, 315 mouse_release: Time compression (0) at the entry (world_load.md section 4
             // step 3); no mouse button is down at a sector entry, so nothing to wait for.
-            89 | 93 | 94 | 95 | 198 | 315 => Ok(0),
+            89 => {
+                let a = |i: usize| args.get(i).copied().unwrap_or(0);
+                crate::play::record_replay_event(&mut self.replay, a(0), a(1), a(2));
+                Ok(0)
+            }
+            93 | 94 | 95 | 198 | 315 => Ok(0),
             47 => Err("op 47 div_zero: the original game crashes here".to_string()),
             _ => Err(format!("op {} is not a host call of a sector entry", op)),
         }
@@ -621,6 +636,18 @@ pub fn enter_sector(w: &mut World, host: &mut EnterHost, entry_tile: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sector file read back: the tile bytes 1, 2, 3, 4, 6 of each tile, and the ground items.
+    #[test]
+    fn tmp_file_there_and_back() {
+        let tiles: Vec<u8> = (0..3136 * 8).map(|i| (i % 251) as u8).collect();
+        let ground: Vec<u8> = (0..0x960).map(|i| (i % 241) as u8).collect();
+        let mut got = vec![0u8; 3136 * 8];
+        assert_eq!(read_tmp_file(&make_tmp_file(&tiles, &ground), &mut got), ground);
+        for (i, (g, t)) in got.iter().zip(&tiles).enumerate() {
+            assert_eq!(*g, if [1, 2, 3, 4, 6].contains(&(i % 8)) { *t } else { 0 }, "byte {i}");
+        }
+    }
 
     #[test]
     fn aim_directions() {

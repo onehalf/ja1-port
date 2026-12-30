@@ -124,6 +124,17 @@ pub(crate) enum LoopFlow {
     Break,
 }
 
+/// How `play_window` ended.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(crate) enum PlayEnd {
+    /// The window closed.
+    Closed,
+    /// The main menu opens again (the office's Leave, a game end).
+    Menu,
+    /// #91 restore list: the game starts again from the day files, as "Continue last day in progress?".
+    Resume,
+}
+
 #[derive(Default)]
 pub(crate) struct PassFlags {
     pub open_inv: bool,
@@ -248,6 +259,8 @@ pub(crate) struct PlayWin<'a, 't> {
     pub gwin_ov: HashMap<i32, Option<(Vec<u8>, [u8; 768])>>,
     pub gwin_last: Option<GwKey>,
     pub to_menu: bool,
+    /// #91 restore list: the loop ends and the game starts from the day files.
+    pub resume: bool,
     pub play: Play,
     pub start: Instant,
     pub drag_keys: Vec<Event>,
@@ -433,6 +446,7 @@ impl<'a, 't> PlayWin<'a, 't> {
         };
         // Random numbers of play go on from the seed at the end of the sector entry (section 8).
         let mut play = Play::new(e.seed);
+        play.host.replay_events.append(&mut e.world.replay_log);
         play.hover_per_tick = 20;
         play.host.voice_later = true;
         ja1front::ctlpanel::put_sound_switches(
@@ -475,6 +489,8 @@ impl<'a, 't> PlayWin<'a, 't> {
                 ),
                 Err(m) => crate::die(m),
             }
+            // #91: smoke window_restore_list compares a pick in the list with USE + Continue.
+            ja1front::elog!("continue world {:016x}", crate::app::modals::help_world_sum(&e.world));
             // #83 enemy_row: a load starts the row memory again (Insert #14253 item 2; a restore with a sector move also makes a new Screen).
             screen.enemy_track.reset();
         }
@@ -521,6 +537,7 @@ impl<'a, 't> PlayWin<'a, 't> {
             gwin_ov: HashMap::new(),
             gwin_last: None,
             to_menu: false,
+            resume: false,
             play,
             start,
             drag_keys: Vec::new(),
@@ -917,8 +934,7 @@ pub(crate) fn install_host_callbacks(st: &mut PlayWin<'_, '_>) {
     }
 }
 
-/// Play in the window `g`; returns true when the office's Leave ended the game (the main menu opens again), false
-/// when the window closed.
+/// Play in the window `g`; returns how it ended.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn play_window(
     iso: &str,
@@ -933,7 +949,7 @@ pub(crate) fn play_window(
     g: crate::app::gfx::Gfx,
     from_office: bool,
     quick_start: bool,
-) -> (bool, crate::app::gfx::Gfx) {
+) -> (PlayEnd, crate::app::gfx::Gfx) {
     let crate::app::gfx::Gfx {
         sdl,
         canvas,
@@ -960,6 +976,8 @@ pub(crate) fn play_window(
     );
     st.refresh_ptrs();
     install_host_callbacks(&mut st);
+    // SAFETY: `st` stays in its place until the loop ends; exit_flush below.
+    unsafe { ja1front::events::window_log(&mut st.play.host.ev) };
 
     'outer: loop {
         feed_audio(st.audio.as_ref(), &mut st.play.host.sound);
@@ -996,6 +1014,7 @@ pub(crate) fn play_window(
         }
     }
 
+    ja1front::events::exit_flush(0);
     st.clear_host_callbacks();
     let PlayWin {
         sdl,
@@ -1004,6 +1023,7 @@ pub(crate) fn play_window(
         tex,
         desk_tex,
         to_menu,
+        resume,
         ..
     } = st;
     drop(tex);
@@ -1012,7 +1032,11 @@ pub(crate) fn play_window(
     ja1front::eventlog::set_hole(None);
     pointer_log(false);
     (
-        to_menu,
+        match (resume, to_menu) {
+            (true, _) => PlayEnd::Resume,
+            (_, true) => PlayEnd::Menu,
+            _ => PlayEnd::Closed,
+        },
         crate::app::gfx::Gfx {
             sdl,
             canvas,

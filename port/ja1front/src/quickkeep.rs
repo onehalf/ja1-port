@@ -91,10 +91,15 @@ pub fn set_files(dir: &Path) -> Vec<(String, PathBuf)> {
             names.push(side.file_name().unwrap().to_string_lossy().into_owned());
         }
     }
+    // One listing of the folder, not a look-up per name: over sshfs each look-up waits for the network.
+    let there: Vec<String> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|f| names.iter().any(|n| n.eq_ignore_ascii_case(f))).collect())
+        .unwrap_or_default();
     names
         .into_iter()
         .filter_map(|n| {
-            let p = crate::iso::any_case(&dir.join(&n));
+            let f = there.iter().find(|f| **f == n).or_else(|| there.iter().find(|f| f.eq_ignore_ascii_case(&n)))?;
+            let p = dir.join(f);
             p.is_file().then_some((n, p))
         })
         .collect()
@@ -139,6 +144,22 @@ pub fn date_time_at(ns: u128, z: Option<&crate::tz::Zone>) -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}{}", y, m, d, rem / 3600, rem / 60 % 60, if z.is_some() { "" } else { " UTC" })
 }
 
+/// The file time of `p`, nanoseconds since 1970.
+pub fn file_ns(p: &Path) -> Option<u128> {
+    let t = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
+    t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_nanos())
+}
+
+/// Copies a file with its file time (#91: the time of the save, which the restore list shows). A time that cannot be
+/// set is no error.
+fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::copy(from, to)?;
+    if let Ok(t) = std::fs::metadata(from).and_then(|m| m.modified()) {
+        let _ = std::fs::OpenOptions::new().write(true).open(to).and_then(|f| f.set_modified(t));
+    }
+    Ok(())
+}
+
 /// Copies the set of `dir` (when QUICK.SAV is there) to `dir/KEPT/<folder>` with KEPT.TXT. Ok(None) = no QUICK.SAV.
 /// A folder that exists is an error (the caller picks a free one).
 pub fn keep(dir: &Path, folder: &str, name: &str, reason: Reason, auto: bool, time_ns: u128) -> Result<Option<PathBuf>, String> {
@@ -161,24 +182,28 @@ fn keep_into(dir: &Path, kept: &Path, folder: &str, name: &str, reason: Reason, 
     std::fs::create_dir_all(&part).map_err(|e| format!("Cannot make {}: {}", part.display(), e))?;
     let go = || -> Result<(), String> {
         for (n, p) in &files {
-            std::fs::copy(p, part.join(n)).map_err(|e| format!("{}: {}", p.display(), e))?;
+            copy_file(p, &part.join(n)).map_err(|e| format!("{}: {}", p.display(), e))?;
         }
-        let txt = format!(
-            "name {}\nreason {}\nauto {}\ntime {}\nkept {}\nsource {}\n",
-            name,
-            reason.word(),
-            auto as u8,
-            time_ns,
-            date_time(time_ns),
-            dir.display()
-        );
-        std::fs::write(part.join(KEPT_TXT), txt).map_err(|e| format!("{}: {}", KEPT_TXT, e))?;
+        std::fs::write(part.join(KEPT_TXT), kept_txt(dir, name, reason, auto, time_ns)).map_err(|e| format!("{}: {}", KEPT_TXT, e))?;
         std::fs::rename(&part, &to).map_err(|e| format!("{}: {}", to.display(), e))
     };
     go().inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&part);
     })?;
     Ok(Some(to))
+}
+
+/// The text of KEPT.TXT.
+fn kept_txt(dir: &Path, name: &str, reason: Reason, auto: bool, time_ns: u128) -> String {
+    format!(
+        "name {}\nreason {}\nauto {}\ntime {}\nkept {}\nsource {}\n",
+        name,
+        reason.word(),
+        auto as u8,
+        time_ns,
+        date_time(time_ns),
+        dir.display()
+    )
 }
 
 /// The kept sets of `dir`, newest first (sets with a broken KEPT.TXT are left out).
@@ -226,11 +251,25 @@ pub(crate) fn word_folder(kept: &Path, ns: u128, word: &str) -> (String, String)
     }
 }
 
-/// Removes the AUTO sets of the rolling reasons past the newest KEEP_AUTO.
+/// A set on its way out: `prune` renames it to this + its keep time (the list leaves out names with a dot), then
+/// `sweep` deletes it.
+const OLD: &str = ".old-";
+
+/// Takes the AUTO sets of the rolling reasons past the newest KEEP_AUTO out of the list. `sweep` deletes their files.
 fn prune(dir: &Path) {
     for k in list(dir).into_iter().filter(|k| k.auto && k.reason.rolls()).skip(KEEP_AUTO) {
-        if let Err(e) = std::fs::remove_dir_all(&k.folder) {
+        if let Err(e) = std::fs::rename(&k.folder, dir.join(KEPT).join(format!("{}{}", OLD, k.time_ns))) {
             crate::elog!("quick saves: {}: {}", k.folder.display(), e);
+        }
+    }
+}
+
+/// Deletes the sets that `prune` took out of the list, also those of a run that ended before its sweep did.
+fn sweep(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir.join(KEPT)) else { return };
+    for e in rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(OLD)) {
+        if let Err(x) = std::fs::remove_dir_all(e.path()) {
+            crate::elog!("quick saves: {}: {}", e.path().display(), x);
         }
     }
 }
@@ -247,6 +286,7 @@ fn auto_keep_at(dir: &Path, reason: Reason, ns: u128) -> Option<PathBuf> {
         Ok(p) => {
             if p.is_some() && reason.rolls() {
                 prune(dir);
+                sweep(dir);
             }
             p
         }
@@ -294,32 +334,87 @@ pub fn rename(dir: &Path, k: &Kept, name: &str) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-/// USE (item 5): an AUTO keep (reason use) of the day files now, then the set `k` becomes the day files of `dir`
+/// The AUTO keep of USE: the day files `files` of `dir` move into a new set (a rename each, no copy). KEPT.TXT comes
+/// first and the folder has its last name from the start, so a run that ends in the middle hides no file. Err = the
+/// files are back in their places.
+fn move_set(dir: &Path, files: &[(String, PathBuf)], ns: u128) -> Result<(), String> {
+    let kept = dir.join(KEPT);
+    let (folder, name) = auto_folder(&kept, ns);
+    let to = kept.join(&folder);
+    std::fs::create_dir_all(&to).map_err(|e| format!("Cannot make {}: {}", to.display(), e))?;
+    let mut res = std::fs::write(to.join(KEPT_TXT), kept_txt(dir, &name, Reason::Use, true, ns)).map_err(|e| format!("{}: {}", KEPT_TXT, e));
+    let mut moved = vec![];
+    for (n, p) in files {
+        if res.is_ok() {
+            res = std::fs::rename(p, to.join(n)).map_err(|e| format!("{}: {}", p.display(), e));
+            if res.is_ok() {
+                moved.push((n, p));
+            }
+        }
+    }
+    if res.is_err() {
+        let back = moved.iter().filter(|(n, p)| std::fs::rename(to.join(n), p).is_err()).count() == 0;
+        // A file that did not go back stays in the set.
+        if back {
+            let _ = std::fs::remove_dir_all(&to);
+        }
+    }
+    res
+}
+
+/// USE (item 5): an AUTO keep (reason use) of the day files, then the set `k` becomes the day files of `dir`
 /// (a day file that the set does not hold goes). Continue and Alt+R then load it.
 pub fn use_set(dir: &Path, k: &Kept) -> Result<(), String> {
+    put_set(dir, k)?;
+    sweep(dir);
+    Ok(())
+}
+
+/// `use_set` for the restore list in the game: a background thread deletes the files of the set that rolled out, so
+/// the player does not wait for it.
+pub fn use_set_in_game(dir: &Path, k: &Kept) -> Result<(), String> {
+    put_set(dir, k)?;
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || sweep(&dir));
+    Ok(())
+}
+
+/// `use_set` without the sweep.
+fn put_set(dir: &Path, k: &Kept) -> Result<(), String> {
     let files: Vec<(String, PathBuf)> = set_files(&k.folder);
     if !files.iter().any(|(n, _)| n == "QUICK.SAV") {
         return Err(format!("{} holds no QUICK.SAV.", k.name));
     }
-    auto_keep(dir, Reason::Use);
-    // Copy each file beside its place first, so a copy error leaves the day files as they were.
-    let mut parts = vec![];
-    for (n, p) in &files {
-        let part = dir.join(format!(".part-{}", n));
-        if let Err(e) = std::fs::copy(p, &part) {
-            for q in &parts {
-                let _ = std::fs::remove_file(q);
-            }
-            return Err(format!("{}: {}", p.display(), e));
+    // Copy each file beside its place first, so a copy error leaves the day files and the sets as they were. All at
+    // the same time: over sshfs each step of a copy waits for the network.
+    let parts: Vec<PathBuf> = files.iter().map(|(n, _)| dir.join(format!(".part-{}", n))).collect();
+    let res: Vec<std::io::Result<()>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = files.iter().zip(&parts).map(|((_, p), part)| s.spawn(move || copy_file(p, part))).collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err(std::io::Error::other("copy failed")))).collect()
+    });
+    if let Some(((_, p), Err(e))) = files.iter().zip(&res).find(|(_, r)| r.is_err()) {
+        for q in &parts {
+            let _ = std::fs::remove_file(q);
         }
-        parts.push(part);
+        return Err(format!("{}: {}", p.display(), e));
     }
-    for (n, _) in set_files(dir) {
-        let _ = std::fs::remove_file(crate::iso::any_case(&dir.join(&n)));
+    let now = set_files(dir);
+    if now.iter().any(|(n, _)| n == "QUICK.SAV") {
+        if let Err(e) = move_set(dir, &now, now_ns()) {
+            // No move (a file that another program holds): the copy of the other AUTO keeps.
+            crate::elog!("quick saves: move: {}", e);
+            auto_keep(dir, Reason::Use);
+        }
+    }
+    // What did not move: a set with no QUICK.SAV (nothing to keep), or the files of the copy.
+    for (_, p) in set_files(dir) {
+        let _ = std::fs::remove_file(p);
     }
     for ((n, _), part) in files.iter().zip(&parts) {
         std::fs::rename(part, dir.join(n)).map_err(|e| format!("{}: {}", n, e))?;
     }
+    // #140: after the copy, because the prune can take out `k` itself (the oldest rolling set).
+    prune(dir);
     Ok(())
 }
 
@@ -335,7 +430,7 @@ pub fn copy_to(k: &Kept, to: &Path) -> Result<PathBuf, String> {
     let go = || -> Result<(), String> {
         for e in std::fs::read_dir(&k.folder).map_err(|e| e.to_string())?.flatten() {
             if e.path().is_file() {
-                std::fs::copy(e.path(), part.join(e.file_name())).map_err(|x| format!("{}: {}", e.path().display(), x))?;
+                copy_file(&e.path(), &part.join(e.file_name())).map_err(|x| format!("{}: {}", e.path().display(), x))?;
             }
         }
         std::fs::rename(&part, &dst).map_err(|e| format!("{}: {}", dst.display(), e))
@@ -541,6 +636,120 @@ mod tests {
         assert_eq!(trash(&saves, &m2).unwrap(), saves.join("TRASH").join("MINE.2"));
         assert!(!mk.folder.exists() && std::fs::read(saves.join("TRASH").join("MINE").join("QUICK.SAV")).unwrap() == [1]);
         let _ = std::fs::remove_dir_all(&saves);
+    }
+
+    /// #140: USE on the oldest of KEEP_AUTO rolling sets. The AUTO keep of USE removes that set from the list, but its
+    /// files (side files too) are the day files then, and no `.part-` file stays.
+    #[test]
+    fn use_the_oldest_auto_set() {
+        let d = game();
+        for k in 0..=KEEP_AUTO as u8 {
+            for (n, b) in [("QUICK.SAV", k), ("QUICK.STS", 10 + k), ("DAY.SAV", 20 + k), ("OFFICE.SAV", 30 + k)] {
+                std::fs::write(d.join(n), [b]).unwrap();
+            }
+            if (k as usize) < KEEP_AUTO {
+                auto_keep_at(&d, Reason::Quick, 1 + k as u128).unwrap();
+            }
+        }
+        let l = list(&d);
+        assert_eq!(l.len(), KEEP_AUTO);
+        use_set(&d, l.last().unwrap()).unwrap();
+        let day = |n: &str| std::fs::read(d.join(n)).unwrap();
+        assert_eq!([day("QUICK.SAV"), day("QUICK.STS"), day("DAY.SAV"), day("OFFICE.SAV")], [[0], [10], [20], [30]]);
+        let l = list(&d);
+        let quick: Vec<u8> = l.iter().map(|k| std::fs::read(k.folder.join("QUICK.SAV")).unwrap()[0]).collect();
+        assert_eq!(quick, [5, 4, 3, 2, 1], "the old day files are the newest AUTO set");
+        assert_eq!(l[0].reason, Reason::Use);
+        assert_eq!(std::fs::read(l[0].folder.join("OFFICE.SAV")).unwrap(), [35]);
+        for dir in [&d, &l[0].folder] {
+            assert!(!std::fs::read_dir(dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".part-")));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The restore list in the game: the same end state as USE, and the set that rolled out goes in the background. A
+    /// sweep that did not run (`.old-` folder) shows no set and goes at the next one.
+    #[test]
+    fn use_in_game_and_the_sweep() {
+        let d = game();
+        for k in 0..=KEEP_AUTO as u8 {
+            std::fs::write(d.join("QUICK.SAV"), [k]).unwrap();
+            if (k as usize) < KEEP_AUTO {
+                auto_keep_at(&d, Reason::Quick, 1 + k as u128).unwrap();
+            }
+        }
+        let l = list(&d);
+        put_set(&d, &l[0]).unwrap();
+        let old = d.join(KEPT).join(".old-1");
+        assert!(old.join("QUICK.SAV").exists(), "put_set deletes no set");
+        assert_eq!(list(&d).len(), KEEP_AUTO);
+        assert_eq!(std::fs::read(d.join("QUICK.SAV")).unwrap(), [4]);
+        use_set_in_game(&d, &l[1]).unwrap();
+        assert_eq!(std::fs::read(d.join("QUICK.SAV")).unwrap(), [3]);
+        assert_eq!(list(&d).len(), KEEP_AUTO);
+        let end = now_ns() + 10_000_000_000;
+        let left = || std::fs::read_dir(d.join(KEPT)).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(OLD));
+        while left() && now_ns() < end {
+            std::thread::yield_now();
+        }
+        assert!(!left(), "the background sweep did not delete the old sets");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The move of the day files: an error puts each file back and leaves no set.
+    #[test]
+    fn a_move_error_puts_the_files_back() {
+        let d = game();
+        std::fs::write(d.join("quick.sav"), [1]).unwrap();
+        let mut f = set_files(&d);
+        assert_eq!(f, [("QUICK.SAV".to_string(), d.join("quick.sav"))]);
+        f.push(("DAY.SAV".to_string(), d.join("DAY.SAV"))); // not there: its rename fails
+        assert!(move_set(&d, &f, 1).unwrap_err().contains("DAY.SAV"));
+        assert_eq!(std::fs::read(d.join("quick.sav")).unwrap(), [1]);
+        assert_eq!(std::fs::read_dir(d.join(KEPT)).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #91: the file time of a save goes with it through the AUTO keep, COPY and USE.
+    #[test]
+    fn the_save_time_goes_with_the_set() {
+        let (d, to) = (game(), game());
+        let q = d.join("QUICK.SAV");
+        std::fs::write(&q, [1]).unwrap();
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_764_459_900);
+        std::fs::OpenOptions::new().write(true).open(&q).unwrap().set_modified(t).unwrap();
+        let ns = Some(1_764_459_900_000_000_000);
+        auto_keep_at(&d, Reason::Quick, 7).unwrap();
+        std::fs::write(&q, [2]).unwrap();
+        assert_ne!(file_ns(&q), ns);
+        let k = list(&d).remove(0);
+        assert_eq!((k.time_ns, file_ns(&k.folder.join("QUICK.SAV"))), (7, ns), "keep");
+        assert_eq!(file_ns(&copy_to(&k, &to).unwrap().join("QUICK.SAV")), ns, "copy");
+        use_set(&d, &k).unwrap();
+        assert_eq!((std::fs::read(&q).unwrap(), file_ns(&q)), (vec![1], ns), "use");
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&to);
+    }
+
+    /// #140: a copy error in USE leaves the day files and every set as they were (no AUTO keep, no prune).
+    #[test]
+    fn use_copy_error_changes_nothing() {
+        let d = game();
+        for k in 0..=KEEP_AUTO as u8 {
+            std::fs::write(d.join("QUICK.SAV"), [k]).unwrap();
+            std::fs::write(d.join("DAY.SAV"), [20 + k]).unwrap();
+            if (k as usize) < KEEP_AUTO {
+                auto_keep_at(&d, Reason::Quick, 1 + k as u128).unwrap();
+            }
+        }
+        // a folder at the place of the second copy: that copy fails
+        std::fs::create_dir(d.join(".part-DAY.SAV")).unwrap();
+        let before = list(&d);
+        assert!(use_set(&d, before.last().unwrap()).unwrap_err().contains("DAY.SAV"));
+        assert_eq!(list(&d), before);
+        assert_eq!((std::fs::read(d.join("QUICK.SAV")).unwrap(), std::fs::read(d.join("DAY.SAV")).unwrap()), (vec![5], vec![25]));
+        assert!(!d.join(".part-QUICK.SAV").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

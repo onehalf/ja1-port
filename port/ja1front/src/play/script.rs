@@ -77,6 +77,7 @@ pub enum Cmd {
     /// Test line `hp SLOT VALUE`: sets the health byte of a soldier.
     Hp(i32, i32),
     /// Test line `poke SLOT OFFSET VALUE`: sets one byte of a soldier record (Insert #14269: a jammed gun, +0x01 = -1).
+    /// SLOT 48 = the sector_state row (9 bytes) of the current sector (Insert #17212: an owned bit cleared in play).
     Poke(i32, i32, i32),
     /// #79 merc marks key: `key B` (false, cycle the place) / `key Shift+B` (true, show / hide).
     Marks(bool),
@@ -195,7 +196,7 @@ pub fn parse_script(text: &str) -> Result<Vec<Cmd>, String> {
             if it.next().is_some() {
                 return Err(bad());
             }
-            if cmd == "poke" && !((0..48).contains(&k) && (0..512).contains(&h)) {
+            if cmd == "poke" && !((0..48).contains(&k) && (0..512).contains(&h) || k == 48 && (0..9).contains(&h)) {
                 return Err(bad());
             }
             out.push(match cmd { "hit" => Cmd::Hit(k, h, d), "poke" => Cmd::Poke(k, h, d), _ => Cmd::Gas(k, h, d) });
@@ -863,7 +864,7 @@ pub fn run_script_part(w: &mut World, play: &mut Play, cmds: &[Cmd], inv: &mut d
                     if Session::new(w, &mut play.host).cursor_back() {
                         play.day.lines.push("opt back".into());
                     }
-                    let restore = play.day.save_dir.as_ref().is_some_and(|d| crate::iso::any_case(&d.join("QUICK.SAV")).exists());
+                    let restore = crate::restorelist::can_restore(play.day.save_dir.as_deref());
                     let quick = w.base.get(21285).is_some_and(|&b| b != 0);
                     play.ctl = Some(crate::ctlpanel::Panel::open(w, quick, restore, w.sound_setup.sound_driver, w.sound_setup.music_driver));
                 }
@@ -942,6 +943,10 @@ pub fn run_script_part(w: &mut World, play: &mut Play, cmds: &[Cmd], inv: &mut d
                 }
             }
             Cmd::Hp(k, v) => w.soldiers[*k as usize * 512 + 0x183] = *v as u8,
+            Cmd::Poke(48, o, v) => {
+                let row = w.cur_sector as usize * 9;
+                w.sector_state[row + *o as usize] = *v as u8;
+            }
             Cmd::Poke(k, o, v) => w.soldiers[*k as usize * 512 + *o as usize] = *v as u8,
             Cmd::Marks(shift) => crate::elog!("{}", crate::panel::marks_key(*shift)),
             Cmd::Ping => {
@@ -1117,7 +1122,7 @@ pub fn script_report(w: &World, play: &Play) -> String {
         let label = String::from_utf8_lossy(&c.label[..c.label.iter().position(|&b| b == 0).unwrap_or(16)]).into_owned();
         s += &format!("cursor tile {} value {} mode {} ap {} over {} label {:?}\n", c.tile, c.value, c.mode, c.ap, c.over_map, label);
         if let (true, Some((t, roll, path))) = (crate::cursor::aim_chance_on(), crate::cursor::aim_label_report()) {
-            let shown = crate::cursor::aim_label_text((roll << 8) | path, crate::cursor::burst_label()).map(|x| String::from_utf8_lossy(&x.0).into_owned());
+            let shown = crate::cursor::aim_label_text((roll << 8) | path, crate::cursor::burst_label(), crate::cursor::pellet_label()).map(|x| String::from_utf8_lossy(&x.0).into_owned());
             s += &format!("aim chance tile {} roll {} path {} shown {}\n", t, roll, path, shown.unwrap_or_default());
         }
         s += &format!("marks shown {} spotted {} view {} phase {}\n", w.update.shown_slot, w.update.spotted,

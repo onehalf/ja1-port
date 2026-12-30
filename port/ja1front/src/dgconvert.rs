@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::iso::Iso;
 
 /// The converter version in DGMOD-BACKUP/FILES.TXT (`version` row): a folder made by an older one converts again.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 pub const BACKUP: &str = "DGMOD-BACKUP";
 pub const GOG_DG: &str = "Jagged Alliance - Deadly Games";
 
@@ -64,6 +64,8 @@ const PST_TEXT: &[(usize, &str)] = &[(0, "That's not what you owe me! Don't thin
 pub const PERK_LARRY: usize = 12;
 const PERK_DG_Q: usize = 31;
 const PERK_JA_Q: usize = 29;
+/// Mod dg_lines: the DG DAY lines at a kill, a bleeding wound and a near miss (dgvoice.rs LINES, the same order).
+const LINES: [usize; 3] = [40, 28, 18];
 /// Insert #16242 part 3: the Uzi of Deadly Games (its item 11) for the mod `burst`, as members of `DAT/DGGUNS.DAT`:
 /// UZI.PIC = picture 25 of INV.DAT (42 x 16, the width of every gun), UZI.SPR = ground sprite 25 of SINV.DAT (compiled),
 /// UZI.8 = its shot sound from FX/OVER. SNAKE.PIC = picture 23 of INV.DAT (its item 9): gunart.rs makes the Python
@@ -532,6 +534,24 @@ impl Conv {
             let member = vec![(format!("{}DAY{}.8", PERK_LARRY, PERK_JA_Q), v)];
             files.insert(format!("DGALT/PERKS/{}", PERK_LARRY), arc_write(PERK_LARRY.to_string().as_bytes(), &member, 80));
         }
+        // Mod dg_lines (#137): three lines with no JA1 slot, of the 60 and of the 9 mercs, under their DG numbers.
+        let mut out = vec![0u8; 200 * LINES.len() * (DG_IDS.end + SHIFT)];
+        for d in (0..DG_IDS.end).filter(|&d| d != DG_SKIP) {
+            let n = if d < DG_IDS.start { d } else { d + SHIFT };
+            let Ok(items) = self.dg_arc(&format!("DAY/{}_B", d)) else { continue };
+            let items: HashMap<String, Vec<u8>> = items.into_iter().map(|(m, b)| (m.to_ascii_uppercase(), b)).collect();
+            let mut new = vec![];
+            for (k, q) in LINES.iter().enumerate() {
+                let raw = first(rec(&dt, 200 * (44 * d + q)));
+                let Some(v) = items.get(&format!("{}DAY{}.8", d, q)).filter(|_| !raw.is_empty() && !placeholder(raw)) else { continue };
+                put(&mut out, 200 * (LINES.len() * n + k), raw);
+                new.push((format!("{}DAY{}.8", n, q), v.clone()));
+            }
+            if !new.is_empty() {
+                files.insert(format!("DGALT/LINES/{}", n), arc_write(n.to_string().as_bytes(), &new, 80));
+            }
+        }
+        files.insert("DGALT/LINES.EDT".into(), out);
         Ok(())
     }
 

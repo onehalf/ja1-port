@@ -242,6 +242,7 @@ use super::guard::Ja1GuardScreen;
 /// Every entry point with a null world and a working host: no host call, the guard's answer.
 #[test]
 fn null_world_entries_do_nothing() {
+    let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // (the turn and the morning change trait state)
     let calls = Box::new(AtomicU32::new(0));
     let h = Ja1Host { ctx: &*calls as *const AtomicU32 as *mut c_void, random: Some(rnd), call: Some(call), host_ops: 0 };
     let n = std::ptr::null_mut::<Ja1World>();
@@ -304,6 +305,7 @@ fn null_guard_screen_does_nothing() {
 /// One null buffer that the entry needs: the entry returns at once.
 #[test]
 fn one_null_buffer_does_nothing() {
+    let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // (the turn and the morning change trait state)
     type E = fn(*mut Ja1World, *const Ja1Host) -> i32;
     let cases: &[(&str, &[&str], E)] = &[
         ("aim_open", &["profiles"], |w, h| super::aimhire::ja1_aim_open(w, h)),
@@ -397,6 +399,7 @@ fn move_code_null_tables() {
 /// Entries that check several buffers: each buffer null alone stops the entry.
 #[test]
 fn each_null_buffer_does_nothing() {
+    let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // (the turn and the morning change trait state)
     type E = fn(*mut Ja1World, *const Ja1Host) -> i32;
     let cases: &[(&[&str], i32, E)] = &[
         (&["soldiers", "profiles", "accounts"], -1, |w, h| super::aimhire::ja1_aim_open(w, h)),
@@ -503,6 +506,7 @@ fn null_buffer_with_merc_does_nothing() {
 /// (newgame.rs, `n > 8`) still holds. Ledger row ja1logic:17546.
 #[test]
 fn new_game_caps_sector_count() {
+    let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // (the turn and the morning change trait state)
     let mut x = W::new(&[]);
     let st = FIELDS.iter().position(|f| *f == "sector_state").unwrap();
     let sec = FIELDS.iter().position(|f| *f == "sectors").unwrap();

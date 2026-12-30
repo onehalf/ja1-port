@@ -224,7 +224,10 @@ impl Ai {
                 // Mod merc_perks (Insert #15515 part 6): Jimmy's In and Out lock skill (no wisdom).
                 let skill = crate::perks::in_out_skill(self.rd8(0x179), self.rd8(0x192), self.s8(0x190), self.s8(0x18C), false)
                     .unwrap_or_else(|| (self.s8(0x18D) * self.s8(0x190)) / 100 * self.s8(0x18C) / 100 + self.s8(0x192) * 5);
-                if (self.s8(2) * skill) / 100 >= v {
+                let (kit, able) = (self.s8(2), (self.s8(2) * skill) / 100);
+                let log = || crate::trace::roll(crate::trace::Roll::Lock { by: slot as u8, tile, safe: false, skill: able, need: v, kit: (kit, self.s8(2)) });
+                if able >= v {
+                    log();
                     self.call(op::STAT_PRACTICE, &[slot, 7, 2, 0]);
                     self.call(op::STAT_PRACTICE, &[slot, 4, 2, 0]);
                     self.call(op::STAT_PRACTICE, &[slot, 3, 1, 0]);
@@ -245,6 +248,7 @@ impl Ai {
                         && !crate::perks::in_out_no_wear(self.rd8(0x179)) {
                         self.wr8(2, self.rd8(2).wrapping_sub(1));
                     }
+                    log();
                     7
                 }
             } else if self.use_key(big, v) == 1 {

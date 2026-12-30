@@ -1,6 +1,9 @@
 //! Port mod `sweep` (extra X13, Insert #16242 part 6, design #123; default off = 1.13b). At the end of a day that won
 //! the sector, the loose items of that sector go to the team store, before the sector is saved (leave.rs, Leave
-//! sector step 6 of Leave path). Only what a merc saw and can walk to; no random number, no message.
+//! sector step 6 of Leave path). A sector won that day that the squad walked out of gets its sweep at the same time, in
+//! its tmp file (`sweep_left`, the maintainer 2026-12-26). Only what a merc saw and can walk to; no random number, no message.
+//! The exception is a sure find of mod `more_guns` (guns.rs `FINDS`, Insert #17130 part 4): each day end brings it from
+//! every sector that the player holds, seen or not (`find_left`, `find_here`).
 //! A child module of `ai`.
 use super::damage::{get8, put8};
 use super::{Ai, Ja1Host, Ja1World};
@@ -106,8 +109,141 @@ pub fn walkable(codes: &[u16], starts: &[usize]) -> Vec<bool> {
     seen
 }
 
+/// The tiles of the map edge that the walk from sector `from` to sector `dest` crosses (traverse.rs, Traverse check)
+/// and that a merc can stand on by their move codes. No neighbour sector: none.
+fn exit_tiles(codes: &[u16], from: u8, dest: u8) -> Vec<usize> {
+    let n = W as usize;
+    let edge: Vec<usize> = match dest as i32 - from as i32 {
+        -10 => (0..n).collect(),
+        1 => (0..n).map(|y| n * y + n - 1).collect(),
+        10 => (TILES - n..TILES).collect(),
+        -1 => (0..n).map(|y| n * y).collect(),
+        _ => vec![],
+    };
+    edge.into_iter().filter(|&t| !matches!(codes[t], 1500 | 3600 | 5000 | 25300 | 25400 | 25500)).collect()
+}
+
+/// The sectors that the day won and the squad walked out of, each with the sector of its last walk out. `events` = the
+/// day's events (op 89): code 0x4F = sector gained, 0x4A = the squad walks from, to. `cur` has its own sweep.
+pub fn left_today(events: &[[u8; 3]], cur: u8) -> Vec<(u8, u8)> {
+    let mut won: Vec<u8> = events.iter().filter(|e| e[2] == 0x4F && e[0] != cur).map(|e| e[0]).collect();
+    won.sort_unstable();
+    won.dedup();
+    won.into_iter().filter_map(|s| events.iter().rev().find(|e| e[2] == 0x4A && e[0] == s).map(|e| (s, e[1]))).collect()
+}
+
+/// The sweep of sector `from`, which the squad left today to `dest`, at the end of the day (before Leave path).
+/// `tiles` (8 bytes per tile) and `ground` are that sector's own, from its map and its tmp file. A merc can walk to an
+/// item when a walk from the exit edge reaches it. True = the sweep ran: the day ends in the normal way, and the squad
+/// still holds the sector with no enemy in it.
+pub fn sweep_left(w: &mut Ja1World, h: &Ja1Host, from: u8, dest: u8, tiles: &mut [u8], ground: &mut [u8]) -> bool {
+    if !held(w, from) {
+        return false;
+    }
+    if tiles.len() < 8 * TILES || ground.len() < GROUND_LEN || w.t0_class.is_null() || w.t1_class.is_null() {
+        return false;
+    }
+    let mut codes = vec![0u16; TILES];
+    // SAFETY: both class tables hold 256 bytes (port_api.md).
+    let (gc, oc) = unsafe { (&*(w.t0_class as *const [u8; 256]), &*(w.t1_class as *const [u8; 256])) };
+    crate::rebuild(tiles, gc, oc, &mut codes);
+    let starts = exit_tiles(&codes, from, dest);
+    on_map(w, from, tiles, ground, &mut codes, |w| sweep_from(w, h, Some(&starts)))
+}
+
+/// Does the day end in the normal way (no quit, the squad not lost), with sector `s` the player's and no enemy in it?
+fn held(w: &Ja1World, s: u8) -> bool {
+    let state = |i: i64| get8(w.sector_state, 720, s as i64 * 9 + i);
+    sweep_on() && w.quit_tactical == 0 && w.leave_reason == 0 && state(0) & 1 != 0 && state(1) == 0
+}
+
+/// Runs `f` on the old sector `s`: its map, items and move codes stand in for the current ones. False = a panic in `f`.
+fn on_map(w: &mut Ja1World, s: u8, tiles: &mut [u8], ground: &mut [u8], codes: &mut [u16], f: impl FnOnce(&mut Ja1World)) -> bool {
+    let kept = (w.tiles, w.ground_items, w.move_codes, w.blast_list, w.cur_sector);
+    (w.tiles, w.ground_items) = (tiles.as_mut_ptr(), ground.as_mut_ptr());
+    w.move_codes = codes.as_mut_ptr() as *mut _;
+    (w.blast_list, w.cur_sector) = (std::ptr::null_mut(), s);
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(w))).is_ok();
+    (w.tiles, w.ground_items, w.move_codes, w.blast_list, w.cur_sector) = kept;
+    ran
+}
+
+/// Insert #17130 part 4: the sure find of the other sector `s` at a day end (before Leave path), whatever day the player
+/// won it. `map` = its tiles (8 bytes each) and ground items from its tmp file, None when the squad never was there. True
+/// = the find is due there and `map` may have changed.
+pub fn find_left(w: &mut Ja1World, h: &Ja1Host, s: u8, map: Option<(&mut [u8], &mut [u8])>) -> bool {
+    let Some(f) = find_due(w, s) else { return false };
+    match map {
+        Some((tiles, ground)) if tiles.len() >= 8 * TILES && ground.len() >= GROUND_LEN => {
+            on_map(w, s, tiles, ground, &mut vec![0; TILES], |w| find_home(w, h, f, true))
+        }
+        _ => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| find_home(w, h, f, false))).is_ok(),
+    }
+}
+
+/// The sure find of the current sector (Leave sector, after the sweep).
+pub(super) fn find_here(w: *mut Ja1World, h: *const Ja1Host) {
+    // SAFETY: Leave sector's caller gives a live world.
+    if let Some(f) = unsafe { find_due(&*w, (*w).cur_sector) } {
+        find_home(w, h, f, true);
+    }
+}
+
+/// The sure find that this day end brings from sector `s`: `sweep` and `more_guns` on, and the sector is `held`.
+pub fn find_due(w: &Ja1World, s: u8) -> Option<usize> {
+    if held(w, s) { crate::guns::find_in(s as usize) } else { None }
+}
+
+/// The gun and the boxes of find `f` go to the team store. No test for sight, reach or a lock (the maintainer 2026-12-26: "you can
+/// always sweep the sure find into my inventory"). A thing that was put down (its bit of `guns::finds_done` is set) goes
+/// when it still lies on the map: the entry that the seed gives, for the gun in a container. So a retail gun or box, and a
+/// new gun of the map itself, stay. A thing with a clear bit never lay there: it goes straight to the store, once. No room
+/// in the store: it stays, or its bit stays clear, and the next day end tries again.
+fn find_home(w: *mut Ja1World, h: *const Ja1Host, f: usize, map: bool) {
+    use crate::guns::{find_bit, find_boxes, find_gun, finds_done, finds_set, FINDS};
+    let Some(a) = Ai::new(w, h, 0) else { return };
+    let clip = get8(unsafe { (*w).item_types }, crate::perks::item_types_len(), FINDS[f].base as i64 * 12 + 5);
+    let entry = |t: i32| -> Option<[u8; 12]> {
+        let (g, ground) = (a.tb(t, 6) as usize, unsafe { (*w).ground_items });
+        (g < ENTRIES).then(|| std::array::from_fn(|i| get8(ground, GROUND_LEN, (12 * g + i) as i64)))
+    };
+    for (boxes, thing) in [(false, Some(find_gun(f, clip))), (true, find_boxes(f))] {
+        let (Some(thing), bit) = (thing, find_bit(f, boxes)) else { continue };
+        let placed = finds_done() & bit != 0;
+        let lies = |t: &i32| {
+            let place = |b6: u8| boxes || (crate::sector::container(a.tb(*t, 1)) && matches!(b6, 1 | 0xFF));
+            entry(*t).is_some_and(|e| (0..12).all(|i| i == 6 || e[i] == thing[i]) && place(e[6]))
+        };
+        let tile = if placed && map { (0..TILES as i32).find(lies) } else { None };
+        if placed && tile.is_none() {
+            continue;
+        }
+        let mut e = thing;
+        picked(w, &mut e);
+        if !super::pay::stash_buf(w, h, &mut e) || e[0] != 0 {
+            continue;
+        }
+        match tile {
+            Some(t) => crate::sector::ja1_take_ground_item(w, h, t, 0),
+            None => finds_set(finds_done() | bit),
+        }
+    }
+}
+
+/// Take ground item (keep) does this to an item that a merc picks up: a type with no wear is whole.
+fn picked(w: *mut Ja1World, e: &mut [u8; 12]) {
+    if get8(unsafe { (*w).item_types }, crate::perks::item_types_len(), e[0] as i64 * 12 + 0xA) == 0 && !matches!(e[0], 0x57 | 0x58) {
+        e[2] = crate::ammo::picked(e[0], e[2]);
+    }
+}
+
 /// The sweep of the current sector.
 pub(super) fn sweep(w: *mut Ja1World, h: *const Ja1Host) {
+    sweep_from(w, h, None)
+}
+
+/// The sweep of the world's map; `starts` = where the walk starts (None: the tiles of the mercs).
+fn sweep_from(w: *mut Ja1World, h: *const Ja1Host, starts: Option<&[usize]>) {
     let Some(a) = Ai::new(w, h, 0) else { return };
     let (ground, codes) = unsafe { ((*w).ground_items, (*w).move_codes as *const u8) };
     if ground.is_null() || codes.is_null() {
@@ -116,7 +252,7 @@ pub(super) fn sweep(w: *mut Ja1World, h: *const Ja1Host) {
     // The mercs who can walk: in the sector, on duty, at 15 health or more.
     let mercs: Vec<usize> =
         (0..8).filter(|&k| a.rd8_of(k, 0x182) != 0 && a.rd8_of(k, 0x138) != 0 && a.rd8_of(k, 0x183) as i8 >= 15).collect();
-    let starts: Vec<usize> = mercs.iter().map(|&k| a.rd16_of(k, 0x114) as usize).collect();
+    let starts = starts.map_or_else(|| mercs.iter().map(|&k| a.rd16_of(k, 0x114) as usize).collect(), |s| s.to_vec());
     let quest_on = sweep_story_on();
     let codes: Vec<u16> = (0..TILES as i64)
         .map(|t| u16::from_le_bytes([get8(codes, 2 * TILES, 2 * t), get8(codes, 2 * TILES, 2 * t + 1)]))
@@ -141,10 +277,7 @@ pub(super) fn sweep(w: *mut Ja1World, h: *const Ja1Host) {
         if e[3] != 0 && get8(unsafe { (*w).stash_counts }, 136, e[3] as i64) >= 99 {
             continue;
         }
-        // Take ground item (keep) does the same to an item that a merc picks up.
-        if ty(e[0], 0xA) == 0 && !matches!(e[0], 0x57 | 0x58) {
-            e[2] = crate::ammo::picked(e[0], e[2]);
-        }
+        picked(w, &mut e);
         if quest {
             story_to_merc(w, h, &a, &mercs, t, e);
             continue;
@@ -583,6 +716,356 @@ mod tests {
         f.story[0x1A] = 1;
         f.leave(true, true, 1);
         assert_eq!((f.sol[12], f.story[0x1A]), (0x79, 1));
+    }
+
+    // ---- the sectors that the squad left (2026-12-26) ----
+    /// The squad is in sector 5 and left sector 15 to the north (to 5) today; `e` lies on tile 110 of sector 15.
+    fn left(e: &[u8], change: impl FnOnce(&mut Field, &mut Vec<u8>)) -> (Vec<[i32; 3]>, bool, bool, Field) {
+        let mut f = Field::new();
+        (f.sectors[15 * 9], f.story_on) = (1, false);
+        let (mut tiles, mut ground) = (f.tiles.clone(), f.ground.clone());
+        f.class[7] = 9;
+        ground[36..36 + e.len()].copy_from_slice(e);
+        tiles[8 * 110 + 6] = 3;
+        // An item in the current sector on the same tile: it must stay.
+        f.item(3, 110, &CLIP);
+        change(&mut f, &mut tiles);
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let was = crate::fanfix::extra_mask();
+        crate::fanfix::extra_set((was & !(3 << (SWEEP - 1))) | 1 << (SWEEP - 1) | (f.story_on as u64) << (SWEEP_STORY - 1));
+        let w = &mut *f.w;
+        (w.soldiers, w.tiles, w.ground_items) = (f.sol.as_mut_ptr(), f.tiles.as_mut_ptr(), f.ground.as_mut_ptr());
+        w.move_codes = f.codes.as_mut_ptr() as *mut _;
+        (w.stash_counts, w.sector_state) = (f.counts.as_mut_ptr(), f.sectors.as_mut_ptr());
+        (w.item_types, w.listed, w.t1_class) = (f.types.as_ptr(), f.listed.as_ptr(), f.class.as_ptr());
+        (w.t0_class, w.story) = (f.class.as_ptr(), f.story.as_mut_ptr());
+        let h = Ja1Host { ctx: &mut f.host as *mut Host as *mut c_void, random: Some(rnd), call: Some(call), host_ops: 0 };
+        let before = (w.tiles, w.ground_items, w.move_codes, w.blast_list, w.cur_sector);
+        let ran = sweep_left(w, &h, 15, 5, &mut tiles, &mut ground);
+        assert_eq!((w.tiles, w.ground_items, w.move_codes, w.blast_list, w.cur_sector), before);
+        crate::fanfix::extra_set(was);
+        assert_eq!((f.tiles[8 * 110 + 6], &f.ground[36..48]), (3, &CLIP[..]), "the current sector");
+        let gone = tiles[8 * 110 + 6] == 0xFF && ground[36] == 0;
+        (std::mem::take(&mut f.host.put), gone, ran, f)
+    }
+
+    #[test]
+    fn a_sector_that_the_squad_left_gets_its_sweep() {
+        let (put, gone, ran, _) = left(&CLIP, |_, _| ());
+        assert_eq!((put, gone, ran), (vec![[0x38, 15, 80]], true, true));
+        let stays = |c: &dyn Fn(&mut Field, &mut Vec<u8>)| {
+            let (put, gone, ran, _) = left(&CLIP, |f, t| c(f, t));
+            assert_eq!((put.len(), gone), (0, false));
+            ran
+        };
+        assert!(!stays(&|f, _| f.sectors[15 * 9] = 0), "the enemy took it back");
+        assert!(!stays(&|f, _| f.sectors[15 * 9 + 1] = 1), "enemies in it");
+        assert!(!stays(&|f, _| f.w.quit_tactical = 1), "the day stops");
+        assert!(!stays(&|f, _| f.w.leave_reason = 1), "the squad is lost");
+        // A wall (object class 9 of object 9) from the west edge to the east edge between the exit and the item.
+        let probe = { let c = Field::new(); crate::move_code(0, 9, 0, 0, &c.class[..].try_into().unwrap(), &c.class[..].try_into().unwrap()) };
+        assert!(matches!(probe, 1500 | 25500), "the wall of this test stops a walk: {probe}");
+        assert!(stays(&|_, t| for x in 0..56 { t[8 * x + 1] = 9 }), "no walk from the exit edge");
+        let (_, gone, ..) = left(&CLIP, |_, t| for x in 0..55 { t[8 * x + 1] = 9 });
+        assert!(gone, "one open tile at the exit edge");
+        let (_, gone, ..) = left(&[0x38, 15, 80, 0, 0, 0, 0], |_, _| ());
+        assert!(!gone, "nobody saw it");
+        // A map that is too short, or a class table that is not there: no sweep.
+        assert!(!stays(&|_, t| t.truncate(8 * TILES - 1)), "a short map");
+        let mut f = Field::new();
+        f.sectors[15 * 9] = 1;
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let was = crate::fanfix::extra_mask();
+        crate::fanfix::extra_set(1 << (SWEEP - 1));
+        let h = Ja1Host { ctx: &mut f.host as *mut Host as *mut c_void, random: Some(rnd), call: Some(call), host_ops: 0 };
+        let w = &mut *f.w;
+        (w.soldiers, w.sector_state) = (f.sol.as_mut_ptr(), f.sectors.as_mut_ptr());
+        let class = f.class.as_ptr();
+        for (cut, t0, t1) in [(1, class, class), (0, std::ptr::null(), class), (0, class, std::ptr::null())] {
+            (w.t0_class, w.t1_class) = (t0, t1);
+            let (mut tiles, mut ground) = (f.tiles.clone(), f.ground[..GROUND_LEN - cut].to_vec());
+            assert!(!sweep_left(w, &h, 15, 5, &mut tiles, &mut ground), "{cut} {t0:?} {t1:?}");
+        }
+        crate::fanfix::extra_set(was);
+    }
+
+    #[test]
+    fn a_story_item_of_a_sector_that_the_squad_left_goes_to_a_merc() {
+        let (put, gone, _, f) = left(&PURIFIER, |f, _| {
+            f.listed[..2].copy_from_slice(&[0x79, 0x77]);
+            f.story_on = true;
+        });
+        assert_eq!((put.len(), gone, f.sol[12], f.story[0x1A]), (0, true, 0x79, 1));
+    }
+
+    #[test]
+    fn exit_edges() {
+        let codes = vec![1000u16; TILES];
+        let e = |d| exit_tiles(&codes, 25, d);
+        assert_eq!((e(15)[0], e(15)[55], e(15).len()), (0, 55, 56));
+        assert_eq!((e(26)[0], e(26)[55], e(26).len()), (55, 3135, 56));
+        assert_eq!((e(35)[0], e(35)[55], e(35).len()), (3080, 3135, 56));
+        assert_eq!((e(24)[0], e(24)[55], e(24).len()), (0, 3080, 56));
+        assert!(e(59).is_empty() && e(25).is_empty());
+        for shut in [1500u16, 3600, 5000, 25300, 25400, 25500] {
+            assert!(exit_tiles(&vec![shut; TILES], 25, 15).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_sectors_won_and_left_today() {
+        let ev = [[59, 59, 0x4F], [59, 49, 0x4A], [49, 49, 0x4F], [49, 48, 0x4A], [48, 49, 0x4A], [49, 39, 0x4A], [39, 39, 0x4F], [30, 30, 0x4F]];
+        assert_eq!(left_today(&ev, 39), [(49, 39), (59, 49)], "48 was the squad's before, 39 is current, no walk out of 30");
+        assert_eq!(left_today(&ev, 49), [(59, 49)]);
+        assert!(left_today(&[], 0).is_empty());
+    }
+
+    // ---- the sure finds (Insert #17130 part 4) ----
+    use crate::guns::{campaign, campaign_set, find_bit, find_boxes, find_gun, find_sector, finds_done, finds_set, store_type, FINDS};
+    const CLOSED: usize = 600;
+    const OTHER: usize = 1800;
+
+    /// A campaign over some day ends, the squad in sector 5 (no find there) and the mods on; `maps` = the sectors with a
+    /// tmp file.
+    struct Finds {
+        f: Field,
+        maps: std::collections::BTreeMap<usize, (Vec<u8>, Vec<u8>)>,
+        mask: u64,
+        old: (u64, u32, u32),
+        _g: std::sync::MutexGuard<'static, ()>,
+    }
+    impl Drop for Finds {
+        fn drop(&mut self) {
+            crate::fanfix::extra_set(self.old.0);
+            campaign_set(self.old.1);
+            finds_set(self.old.2);
+        }
+    }
+    impl Finds {
+        fn new(seed: u32) -> Finds {
+            let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let old = (crate::fanfix::extra_mask(), campaign(), finds_done());
+            let mask = 1 << (SWEEP - 1) | 1 << (crate::guns::GUN_ROLES - 1) | 1 << (crate::guns::MORE_GUNS - 1);
+            crate::fanfix::extra_set(mask);
+            campaign_set(seed);
+            finds_set(0);
+            let mut f = Field::new();
+            f.types.resize(crate::perks::item_types_len(), 0);
+            for t in 0..15 {
+                (f.types[12 * t + 5], f.types[12 * t + 6]) = (10, 1);
+            }
+            f.types[5] = 77; // (type 0 is no gun)
+            (0x36..0x3E).for_each(|t| f.types[12 * t + 6] = 5); // (ammo boxes stack)
+            Finds { f, maps: Default::default(), mask, old, _g }
+        }
+        /// The player holds the sector of find `k` with nobody in it. `here`: the squad is there.
+        fn hold(&mut self, k: usize, here: bool) -> usize {
+            let s = find_sector(k);
+            self.f.sectors[9 * s..9 * s + 2].copy_from_slice(&[1, 0]);
+            if here {
+                self.f.w.cur_sector = s as u8;
+            } else {
+                self.maps.insert(s, (self.f.tiles.clone(), self.f.ground.clone()));
+            }
+            s
+        }
+        /// Object `obj` on `tile` of sector `s` with the entry `e` (number `g`, byte 6 = `b6`).
+        fn put(&mut self, s: usize, g: usize, tile: usize, obj: u8, e: [u8; 12], b6: u8) {
+            let here = self.f.w.cur_sector as usize == s;
+            let (t, i) = if here { (&mut self.f.tiles, &mut self.f.ground) } else { self.maps.get_mut(&s).map(|m| (&mut m.0, &mut m.1)).unwrap() };
+            (t[8 * tile + 1], t[8 * tile + 6]) = (obj, g as u8);
+            i[12 * g..12 * g + 12].copy_from_slice(&e);
+            i[12 * g + 6] = b6;
+        }
+        /// The tiles of sector `s` with an item.
+        fn lie(&self, s: usize) -> Vec<usize> {
+            let t = if self.f.w.cur_sector as usize == s { &self.f.tiles } else { &self.maps[&s].0 };
+            (0..TILES).filter(|&k| t[8 * k + 6] != 0xFF).collect()
+        }
+        /// A day end as the front-end runs it (session.rs `leave_path`): what the store got.
+        fn day_end(&mut self) -> Vec<[i32; 3]> {
+            crate::fanfix::extra_set(self.mask);
+            let f = &mut self.f;
+            let w = &mut *f.w;
+            (w.soldiers, w.tiles, w.ground_items) = (f.sol.as_mut_ptr(), f.tiles.as_mut_ptr(), f.ground.as_mut_ptr());
+            w.move_codes = f.codes.as_mut_ptr() as *mut _;
+            (w.stash_counts, w.sector_state) = (f.counts.as_mut_ptr(), f.sectors.as_mut_ptr());
+            (w.item_types, w.listed, w.t1_class) = (f.types.as_ptr(), f.listed.as_ptr(), f.class.as_ptr());
+            (w.t0_class, w.story) = (f.class.as_ptr(), f.story.as_mut_ptr());
+            let h = Ja1Host { ctx: &mut f.host as *mut Host as *mut c_void, random: Some(rnd), call: Some(call), host_ops: 0 };
+            won_today_set(false);
+            let cur = w.cur_sector;
+            for s in (0..60).filter(|&s| s != cur) {
+                let map = self.maps.get_mut(&(s as usize)).map(|m| (&mut m.0[..], &mut m.1[..]));
+                assert_eq!(find_left(w, &h, s, map), find_due(w, s).is_some());
+            }
+            if w.quit_tactical == 0 && w.leave_reason == 0 {
+                super::super::leave::leave_sector(w, &h, 1);
+            }
+            std::mem::take(&mut f.host.put)
+        }
+    }
+    /// What the store gets for the gun and the boxes of find `k`.
+    fn gun_put(k: usize) -> Vec<[i32; 3]> {
+        let g = find_gun(k, 10);
+        vec![[store_type(g[0], g[8]) as i32, 10, g[2] as i32]]
+    }
+    fn box_put(k: usize) -> Vec<[i32; 3]> {
+        let b = find_boxes(k).unwrap();
+        vec![[b[0] as i32, 1, b[2] as i32]; 3]
+    }
+    fn both(k: usize) -> Vec<[i32; 3]> {
+        [gun_put(k), box_put(k)].concat()
+    }
+    fn bits(k: usize) -> u32 {
+        find_bit(k, false) | find_bit(k, true)
+    }
+
+    /// The gun lies in a locked container behind walls, or in an open one that a merc looked into; its boxes in another
+    /// container or on the floor, seen or not. Won on an older day. Both go, once. What is not the find stays: a retail gun
+    /// with its condition, a new gun of the map with the same mark, a retail stack of the same box, the gun on the floor.
+    #[test]
+    fn a_placed_find_goes_whole_from_any_place() {
+        for (k, here) in (0..FINDS.len()).flat_map(|k| [(k, true), (k, false)]) {
+            for (gun_obj, gun_b6, box_obj, box_b6) in [(0x9A, 0xFF, 0x9C, 0xFF), (0x8F, 1, 0, 0), (0xAB, 0xFF, 0, 1)] {
+                let mut c = Finds::new(k as u32 + 7);
+                c.f.class[9] = 9;
+                let s = c.hold(k, here);
+                (0..56).for_each(|x| c.put(s, 199, 56 * 5 + x, 9, [0; 12], 0));
+                (0..56).for_each(|x| if here { c.f.tiles[8 * (56 * 5 + x) + 6] = 0xFF } else { c.maps.get_mut(&s).unwrap().0[8 * (56 * 5 + x) + 6] = 0xFF });
+                (0..56).for_each(|x| c.f.codes[56 * 5 + x] = 25500); // (merc 0 stands north of the wall)
+                let (gun, boxes) = (find_gun(k, 10), find_boxes(k).unwrap());
+                let with = |mut e: [u8; 12], i: usize, v: u8| { e[i] = v; e };
+                c.put(s, 3, CLOSED, gun_obj, gun, gun_b6);
+                c.put(s, 4, OTHER, box_obj, boxes, box_b6);
+                c.put(s, 5, 2000, 0xA0, with(gun, 8, 0), 0xFF);
+                c.put(s, 6, 2100, 0xA2, with(boxes, 1, 2), 0xFF);
+                c.put(s, 7, 2200, 0xA4, with(gun, 2, gun[2] - 1), 0xFF);
+                c.put(s, 8, 2300, 0xA6, with(boxes, 9, boxes[9] + 1), 0xFF);
+                c.put(s, 9, 2400, 0, gun, 0);
+                c.put(s, 10, 2500, 0, gun, 1);
+                c.put(s, 11, 2600, 0xA8, gun, 0);
+                finds_set(bits(k));
+                assert_eq!(c.day_end(), both(k), "find {k} here {here} {gun_obj:#x}");
+                assert_eq!((c.lie(s), finds_done()), (vec![2000, 2100, 2200, 2300, 2400, 2500, 2600], bits(k)));
+                assert!(c.day_end().is_empty(), "the next day end");
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_store_waits_for_room() {
+        for (here, placed) in [(true, true), (false, true), (true, false), (false, false)] {
+            let mut c = Finds::new(3);
+            let s = c.hold(5, here);
+            let (gun, boxes) = (find_gun(5, 10), find_boxes(5).unwrap());
+            if placed {
+                c.put(s, 3, CLOSED, 0x9A, gun, 0xFF);
+                c.put(s, 4, OTHER, 0x9C, boxes, 0xFF);
+                finds_set(bits(5));
+            }
+            let (want, all) = (finds_done(), c.lie(s));
+            let (g, b) = (gun[0] as usize, boxes[0] as usize);
+            (c.f.counts[g], c.f.counts[b]) = (99, 97);
+            assert_eq!((c.day_end(), finds_done(), c.lie(s)), (vec![], want, all.clone()), "{here} {placed}");
+            c.f.host.full = true;
+            (c.f.counts[g], c.f.counts[b]) = (0, 0);
+            c.day_end();
+            assert_eq!((finds_done(), c.lie(s)), (want, all), "the list of the store is full");
+            c.f.host.full = false;
+            (c.f.counts[g], c.f.counts[b]) = (98, 97);
+            assert_eq!(c.day_end(), gun_put(5), "room for the gun only");
+            c.f.counts[b] = 96;
+            assert_eq!((c.day_end(), finds_done(), c.lie(s)), (box_put(5), bits(5), vec![]));
+        }
+    }
+
+    /// A game that runs already: the squad holds 12 sectors, some of them with a file and none with a find. Each find of
+    /// them comes at the first day end, and not again after a save and a load. The others wait until he wins their sector.
+    #[test]
+    fn an_old_save_gets_the_finds_of_its_sectors_once() {
+        let mut c = Finds::new(11);
+        let mine: Vec<usize> = [18, 27, 29, 38, 46, 47, 48, 49, 57, 58, 25, 44].to_vec();
+        for &s in &mine {
+            c.f.sectors[9 * s] = 1;
+            if s % 2 == 0 {
+                c.maps.insert(s, (c.f.tiles.clone(), c.f.ground.clone()));
+            }
+        }
+        let due: Vec<usize> = (0..FINDS.len()).filter(|&k| mine.contains(&find_sector(k))).collect();
+        assert!(due.contains(&0) && due.contains(&1) && due.len() < 9, "{due:?}");
+        let mut want: Vec<_> = due.iter().flat_map(|&k| both(k)).collect();
+        let mut got = c.day_end();
+        (want.sort(), got.sort());
+        assert_eq!((got, finds_done()), (want, due.iter().fold(0, |a, &k| a | bits(k))));
+        let saved = finds_done();
+        finds_set(0);
+        finds_set(saved);
+        assert!(c.day_end().is_empty(), "after a load");
+        let k = (0..FINDS.len()).find(|k| !due.contains(k)).unwrap();
+        c.hold(k, false);
+        assert_eq!((c.day_end(), finds_done()), (both(k), saved | bits(k)), "a sector won later");
+    }
+
+    /// A find that was put down in another sector, but its map is not there or is too short: nothing comes, and the same
+    /// thing in the squad's own sector stays. A find that never lay there leaves the same thing on its map alone.
+    #[test]
+    fn a_find_with_no_map_takes_nothing_from_another() {
+        for cut in [None, Some((1, 0)), Some((0, 1))] {
+            let mut c = Finds::new(3);
+            let s = c.hold(5, false);
+            c.put(s, 3, CLOSED, 0x9A, find_gun(5, 10), 0xFF);
+            c.put(5, 3, CLOSED, 0x9A, find_gun(5, 10), 0xFF);
+            finds_set(bits(5));
+            match (cut, c.maps.get_mut(&s)) {
+                (Some((a, b)), Some(m)) => {
+                    m.0.truncate(8 * TILES - a);
+                    m.1.truncate(GROUND_LEN - b);
+                }
+                _ => c.maps.clear(),
+            }
+            assert_eq!((c.day_end(), c.lie(5), finds_done()), (vec![], vec![CLOSED], bits(5)), "{cut:?}");
+        }
+        let mut c = Finds::new(3);
+        let s = c.hold(5, false);
+        c.put(s, 3, CLOSED, 0x9A, find_gun(5, 10), 0xFF);
+        assert_eq!((c.day_end(), c.lie(s), finds_done()), (both(5), vec![CLOSED], bits(5)));
+    }
+
+    /// A merc took the gun: it does not come a second time. A quit, a lost squad, a sector of the enemy or with enemies in
+    /// it, and each switch off give nothing and keep the bits.
+    #[test]
+    fn when_no_find_comes() {
+        for here in [true, false] {
+            let mut c = Finds::new(3);
+            c.hold(5, here);
+            finds_set(bits(5));
+            assert!(c.day_end().is_empty(), "the find is gone from the map");
+            let go = |change: &dyn Fn(&mut Finds, usize)| {
+                let mut out = vec![];
+                for placed in [true, false] {
+                    let mut c = Finds::new(3);
+                    let s = c.hold(5, here);
+                    c.put(s, 3, CLOSED, 0x9A, find_gun(5, 10), 0xFF);
+                    finds_set(if placed { bits(5) } else { find_bit(5, false) });
+                    let was = finds_done();
+                    change(&mut c, s);
+                    out.push(c.day_end().len());
+                    assert_eq!((finds_done() == was, c.lie(s).is_empty()), (placed || out[out.len() - 1] == 0, out[out.len() - 1] > 0));
+                }
+                out
+            };
+            drop(c);
+            assert_eq!(go(&|_, _| ()), [1, 4]);
+            assert_eq!(go(&|c, _| c.f.w.quit_tactical = 1), [0, 0], "a quit");
+            assert_eq!(go(&|c, _| c.f.w.leave_reason = 1), [0, 0], "the squad is lost");
+            assert_eq!(go(&|c, s| c.f.sectors[9 * s + 1] = 1), [0, 0], "enemies in it");
+            if !here { // (leave_sector wins the current sector)
+                assert_eq!(go(&|c, s| c.f.sectors[9 * s] = 0), [0, 0], "not his");
+            }
+            assert_eq!(go(&|c, _| c.mask &= !(1 << (SWEEP - 1))), [0, 0], "sweep off");
+            assert_eq!(go(&|c, _| c.mask &= !(1 << (crate::guns::MORE_GUNS - 1))), [0, 0], "more_guns off");
+        }
     }
 
     #[test]

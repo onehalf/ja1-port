@@ -38,12 +38,12 @@ pub const PRICES: [(u8, i32, u8, Kind); 46] = [
     (1, 400, 0, Gun),       // S & W .38
     (new(1), 3500, 2, Gun), // FN FAL
     (2, 700, 0, Gun),       // Colt .45
-    (new(2), 900, 0, Gun),  // Sharps
+    (new(3), 900, 0, Gun),  // Winchester 66
     (3, 1000, 0, Gun),      // Beretta 9mm
     (new(8), 1000, 0, Gun), // Sawed-off
     (4, 1200, 0, Gun),      // .357 Magnum
     (8, 1200, 0, Gun),      // Shotgun
-    (new(3), 1400, 0, Gun), // Winchester 66
+    (new(2), 1400, 0, Gun), // Sharps
     (new(4), 1500, 0, Gun), // Python, .38 in it
     (KIT_ROW, 200, 0, Gear),
     (0x49, 100, 0, Gear),   // First Aid Kit
@@ -143,9 +143,24 @@ pub fn price_of(t: u8, kind: u8) -> Option<i32> {
     price(t).map(|p| if kind != 0 { 2 * p } else { p })
 }
 
+/// Insert #17130 part 5: with `more_guns` too, his ammo boxes go three at a time.
+pub const BOXES: u8 = 3;
+
+/// How many of a thing of store type `t` he sells at once.
+pub fn amount(t: u8) -> u8 {
+    if guns::more_guns_on() && crate::ammo::is_box(t) { BOXES } else { 1 }
+}
+
+/// What the player pays for good `t` with box type `kind`: all of `amount`.
+pub fn cost(t: u8, kind: u8) -> Option<i32> {
+    price_of(t, kind).map(|p| p * amount(t) as i32)
+}
+
 /// The type of the ammo box among the goods of `day` (0 = normal, or no box), when he sold `sold` special ones before.
+/// Too few special boxes left for one sale = normal ones.
 fn box_kind(day: i32, goods: &[u8; 4], sold: u8) -> u8 {
-    if !crate::ammo::ammo_types_on() || day < SPECIAL_DAY || sold >= SPECIAL_BOXES || !goods.iter().any(|&t| crate::ammo::is_box(t)) {
+    let Some(&b) = goods.iter().find(|&&t| crate::ammo::is_box(t)) else { return 0 };
+    if !crate::ammo::ammo_types_on() || day < SPECIAL_DAY || sold.saturating_add(amount(b)) > SPECIAL_BOXES {
         return 0;
     }
     [crate::ammo::AP, crate::ammo::HP][campaign_draw(campaign(), PLACE + (1 << 16) + 8 * day as u32 + 6, 2) as usize]
@@ -168,7 +183,11 @@ pub fn comes(day: i32) -> bool {
 /// The goods of the visit on `day`: two guns, then two other things. The last one is an ammo box in about 1 of 2 visits,
 /// and only a box that a gun of the `team` (type, byte +8 of each entry) takes. From day 11 the first gun is none of the
 /// first tier. A gun whose switch is off, or a gun kit without `gun_kit`, is no good.
-pub fn goods(day: i32, team: &[(u8, u8)]) -> [u8; 4] {
+///
+/// Insert #17130 part 5, with `more_guns` on: from day 11 the first gun is a gun of ours above the first tier that neither
+/// the `team` nor the team `store` (its store types) has; a Modified one counts as its plain gun. When they have each one
+/// that is open, the rule above. And the last good is an ammo box in each visit, when one for the team is open.
+pub fn goods(day: i32, team: &[(u8, u8)], store: &[u8]) -> [u8; 4] {
     let tier = |t: u8| TIERS.get(t as usize).is_some_and(|&first| day >= first);
     let there = |t: u8| {
         let (base, mark) = guns::from_store(t);
@@ -176,6 +195,12 @@ pub fn goods(day: i32, team: &[(u8, u8)]) -> [u8; 4] {
     };
     let draw = |k: u32, n: usize| campaign_draw(campaign(), PLACE + (1 << 16) + 8 * day as u32 + k, n as u32) as usize;
     let boxes: Vec<u8> = team.iter().flat_map(|&(t, b8)| guns::bases(t, b8)).filter_map(box_of).collect();
+    let sure = guns::more_guns_on();
+    let have = |t: u8| {
+        let row = guns::from_store(t);
+        let row = guns::plain_row(row.0, row.1);
+        team.iter().copied().chain(store.iter().map(|&s| guns::from_store(s))).any(|(i, b8)| guns::plain_row(i, b8) == row)
+    };
     let mut out = [0u8; 4];
     for k in 0..out.len() {
         let list = |kind: Kind, low: u8| -> Vec<u8> {
@@ -183,9 +208,13 @@ pub fn goods(day: i32, team: &[(u8, u8)]) -> [u8; 4] {
             PRICES.iter().filter(|p| p.3 == kind && p.2 >= low && tier(p.2) && there(p.0) && fit(p.0) && !out.contains(&p.0)).map(|p| p.0).collect()
         };
         let mut v = match k {
-            0 => list(Gun, (day >= TIERS[1]) as u8),
+            0 => {
+                let all = list(Gun, (day >= TIERS[1]) as u8);
+                let new: Vec<u8> = all.iter().copied().filter(|&t| sure && day >= TIERS[1] && t >= UZI_TYPE && !have(t)).collect();
+                if new.is_empty() { all } else { new }
+            }
             1 => list(Gun, 0),
-            3 if draw(7, 2) == 0 => list(Ammo, 0),
+            3 if sure || draw(7, 2) == 0 => list(Ammo, 0),
             _ => vec![],
         };
         if v.is_empty() {
@@ -236,28 +265,28 @@ pub fn visit_set(v: Option<Visit>) {
 }
 
 /// The visit of the morning of `day`: the one that stands when it is of this day, else a new one. None = he does not come.
-pub fn open(day: i32, team: &[(u8, u8)]) -> Option<Visit> {
+pub fn open(day: i32, team: &[(u8, u8)], store: &[u8]) -> Option<Visit> {
     if !comes(day) {
         return None;
     }
     let mut v = lock();
     if v.is_none_or(|v| v.day as i32 != day) {
-        let (goods, sold) = (goods(day, team), v.map_or(0, |v| v.sold));
+        let (goods, sold) = (goods(day, team, store), v.map_or(0, |v| v.sold));
         *v = Some(Visit { day: day as u16, goods, kind: box_kind(day, &goods, sold), sold });
     }
     *v
 }
 
-/// The player buys good `k` of the visit with `balance` dollars: its store type, its box type and its price, and the place
-/// is empty. None = nothing there, or too little money; then nothing changes.
+/// The player buys good `k` of the visit with `balance` dollars: its store type, its box type and what it costs (all of
+/// `amount`), and the place is empty. None = nothing there, or too little money; then nothing changes.
 pub fn buy(k: usize, balance: i32) -> Option<(u8, u8, i32)> {
     let mut v = lock();
     let v = v.as_mut()?;
     let kind = v.kind_of(k);
     let g = v.goods.get_mut(k).filter(|t| **t != 0)?;
-    let p = price_of(*g, kind).filter(|&p| p <= balance)?;
+    let p = cost(*g, kind).filter(|&p| p <= balance)?;
     let t = std::mem::take(g);
-    v.sold += (kind != 0) as u8;
+    v.sold = v.sold.saturating_add(if kind != 0 { amount(t) } else { 0 });
     Some((t, kind, p))
 }
 
@@ -285,7 +314,7 @@ mod tests {
     #[test]
     fn prices() {
         assert_eq!(crate::fanfix::EXTRA_KEYS[MICKY as usize - 1], "micky");
-        let want = [("Uzi 9mm", 2000), ("FN FAL", 3500), ("Sharps", 900), ("Winchester 66", 1400), ("Python", 1500), ("Python", 1500),
+        let want = [("Uzi 9mm", 2000), ("FN FAL", 3500), ("Sharps", 1400), ("Winchester 66", 900), ("Python", 1500), ("Python", 1500),
                     ("Thompson", 2200), ("MP5", 2400), ("Sawed-off", 1000), ("Remington 700", 3000), ("Steyr AUG", 3400)];
         for (k, g) in GUNS.iter().enumerate() {
             let t = new(k as u8);
@@ -340,8 +369,8 @@ mod tests {
                 let (mut seen, mut boxes) = (BTreeSet::new(), 0);
                 for seed in 0..2000 {
                     guns::campaign_set(seed);
-                    let g = goods(day, &TEAM);
-                    assert_eq!(g, goods(day, &TEAM));
+                    let g = goods(day, &TEAM, &[]);
+                    assert_eq!(g, goods(day, &TEAM, &[]));
                     assert_eq!(BTreeSet::from(g).len(), 4, "{g:?}");
                     let k = g.map(|t| row(t).3);
                     assert!(k[..3] == [Gun, Gun, Gear] && k[3] != Gun, "{g:?}");
@@ -351,13 +380,22 @@ mod tests {
                 }
                 let want = PRICES.iter().filter(|p| p.2 <= tier && (p.3 != Ammo || [0x36, 0x3C].contains(&p.0))).map(|p| p.0).collect();
                 assert_eq!(seen, want, "day {day}");
-                assert!((900..1100).contains(&boxes), "day {day}: {boxes} boxes of 2000");
+                assert_eq!(boxes, 2000, "day {day}: a box in each visit");
+                // without `more_guns` a box comes in about 1 of 2 visits
+                on(&ALL.map(|x| if x == MORE_GUNS { MICKY } else { x }));
+                let boxes = (0..2000).filter(|&seed| {
+                    guns::campaign_set(seed);
+                    row(goods(day, &TEAM, &[])[3]).3 == Ammo
+                });
+                let n = boxes.count();
+                assert!((900..1100).contains(&n), "day {day}: {n} boxes of 2000");
+                on(&ALL);
             }
             // the boxes of one gun: the Python takes two, a knife none
             let of = |team: &[(u8, u8)]| {
                 let all = (0..500).map(|s| {
                     guns::campaign_set(s);
-                    goods(30, team)[3]
+                    goods(30, team, &[])[3]
                 });
                 all.filter(|&t| row(t).3 == Ammo).collect::<BTreeSet<u8>>()
             };
@@ -371,8 +409,63 @@ mod tests {
             on(&[MICKY]);
             for s in 0..500 {
                 guns::campaign_set(s);
-                assert!([5, 15, 25].iter().all(|&d| goods(d, &TEAM).iter().all(|&t| t < 136)), "seed {s}");
+                assert!([5, 15, 25].iter().all(|&d| goods(d, &TEAM, &[]).iter().all(|&t| t < 136)), "seed {s}");
             }
+        });
+    }
+
+    /// Insert #17130 part 5: from day 11 his first gun is one of ours that neither the team nor its store has. A Modified
+    /// gun and one set to burst count; a gun of the first tier, a retail gun and another item do not. All there = the rule
+    /// of before, and so is `more_guns` off.
+    #[test]
+    fn the_first_gun_is_new() {
+        with(|on| {
+            on(&ALL);
+            let first = |day: i32, team: &[(u8, u8)], store: &[u8]| -> BTreeSet<u8> {
+                (0..600).map(|s| {
+                    guns::campaign_set(s);
+                    goods(day, team, store)[0]
+                }).collect()
+            };
+            let set = |k: &[u8]| k.iter().map(|&k| new(k)).collect::<BTreeSet<u8>>();
+            let entry = |k: u8, modified: bool, burst: u8| {
+                let g = &GUNS[k as usize];
+                (g.base, guns::mark_of(g.id, modified) + burst)
+            };
+            // 0 Uzi, 1 FN FAL, 6 Thompson, 7 MP5, 9 Remington 700, 10 Steyr AUG
+            assert_eq!(first(11, &TEAM, &[]), set(&[0, 6, 7, 9]));
+            assert_eq!(first(20, &TEAM, &[]), set(&[0, 6, 7, 9]));
+            assert_eq!(first(21, &TEAM, &[11, 10, 0x36, KIT_ROW]), set(&[0, 1, 6, 7, 9, 10]));
+            // some: a plain gun, one set to burst and a Modified one with the team; a plain and a Modified one in the store
+            assert_eq!(first(21, &[entry(0, false, 1), entry(6, true, 0)], &[]), set(&[1, 7, 9, 10]));
+            assert_eq!(first(21, &TEAM, &[new(7), new(9) + STORE_MOD]), set(&[0, 1, 6, 10]));
+            assert_eq!(first(21, &[entry(0, false, 0), entry(1, false, 0), entry(3, false, 0)], &[new(6), new(7), new(9)]), set(&[10]));
+            assert_eq!(first(11, &[entry(0, false, 0), entry(6, false, 0)], &[new(7), new(8)]), set(&[9]));
+            // all that are open: the guns above the first tier, as before
+            let above = |top: u8| PRICES.iter().filter(|p| p.3 == Gun && (1..=top).contains(&p.2)).map(|p| p.0).collect::<BTreeSet<u8>>();
+            assert_eq!(first(11, &TEAM, &[new(0), new(6), new(7), new(9)]), above(1));
+            assert_eq!(first(30, &TEAM, &[0, 1, 6, 7, 9, 10].map(new)), above(2));
+            // before day 11 each gun of the first tier
+            let low = first(10, &TEAM, &[]);
+            assert_eq!(low, PRICES.iter().filter(|p| p.3 == Gun && p.2 == 0).map(|p| p.0).collect());
+            on(&ALL.map(|x| if x == MORE_GUNS { MICKY } else { x }));
+            let retail = first(30, &TEAM, &[]);
+            assert!(retail.contains(&9) && retail.contains(&10) && retail.contains(&11), "{retail:?}");
+        });
+    }
+
+    /// Three boxes at three times the price with `more_guns`, one without; every other thing alone.
+    #[test]
+    fn boxes_go_three_at_a_time() {
+        with(|on| {
+            on(&ALL);
+            for p in &PRICES {
+                let n = if p.3 == Ammo { 3 } else { 1 };
+                assert_eq!((amount(p.0), cost(p.0, 0)), (n, Some(p.1 * n as i32)), "{}", p.0);
+            }
+            assert_eq!((cost(0x36, crate::ammo::AP), price_of(0x36, 0), pays(0x36, 0), cost(0, 0)), (Some(360), Some(60), Some(9), None));
+            on(&[MICKY]);
+            assert_eq!((amount(0x36), cost(0x36, 0)), (1, Some(60)));
         });
     }
 
@@ -384,24 +477,32 @@ mod tests {
             guns::campaign_set(7);
             visit_set(None);
             let d: Vec<i32> = (1..60).filter(|&d| comes(d)).collect();
-            assert_eq!((open(d[0] + 1, &TEAM), visit(), buy(0, 99_999)), (None, None, None));
-            let v = open(d[0], &TEAM).unwrap();
-            assert_eq!((v.day as i32, v.goods), (d[0], goods(d[0], &TEAM)));
-            let p = price(v.goods[1]).unwrap();
+            assert_eq!((open(d[0] + 1, &TEAM, &[]), visit(), buy(0, 99_999)), (None, None, None));
+            let v = open(d[0], &TEAM, &[]).unwrap();
+            assert_eq!((v.day as i32, v.goods), (d[0], goods(d[0], &TEAM, &[])));
+            let p = cost(v.goods[1], 0).unwrap();
             assert_eq!((buy(1, p - 1), buy(4, 99_999), visit()), (None, None, Some(v)));
             assert_eq!((buy(1, p), buy(1, 99_999)), (Some((v.goods[1], 0, p)), None));
             let left = [v.goods[0], 0, v.goods[2], v.goods[3]];
-            assert_eq!(open(d[0], &[(14, 0)]).unwrap().goods, left);
-            assert_eq!(open(d[1], &TEAM).unwrap().goods, goods(d[1], &TEAM));
+            assert_eq!(open(d[0], &[(14, 0)], &[]).unwrap().goods, left);
+            assert_eq!(open(d[1], &TEAM, &[]).unwrap().goods, goods(d[1], &TEAM, &[]));
         });
     }
 
-    /// Insert #16361 part 5: from day 11 his box is a special one of either type at twice the price, at most 16 in a campaign;
-    /// the count goes from visit to visit. Switch off: the box, the price and the goods of before.
+    /// Insert #16361 part 5: from day 11 his box is a special one of either type at twice the price, at most 16 in a campaign
+    /// (15 in sales of three); the count goes from visit to visit. Switch off: the box, the price and the goods of before.
     #[test]
     fn special_boxes() {
+        for more in [false, true] {
+            special_boxes_by(more);
+        }
+    }
+
+    fn special_boxes_by(more: bool) {
         with(|on| {
-            let all = |ammo: bool| on(&[&ALL[..], if ammo { &[crate::ammo::AMMO_TYPES] } else { &[] }].concat());
+            let n = if more { 3u8 } else { 1 };
+            let base = ALL.map(|x| if x == MORE_GUNS && !more { MICKY } else { x });
+            let all = |ammo: bool| on(&[&base[..], if ammo { &[crate::ammo::AMMO_TYPES] } else { &[] }].concat());
             assert_eq!((SPECIAL_DAY, SPECIAL_BOXES + crate::ammo::CRATE_BOXES), (11, 24));
             let (mut kinds, mut early) = (BTreeSet::new(), 0);
             for seed in 0..60 {
@@ -411,17 +512,17 @@ mod tests {
                 let mut sold = 0u8;
                 for d in (1..260).filter(|&d| comes(d)) {
                     all(false);
-                    let plain = goods(d, &TEAM);
+                    let plain = goods(d, &TEAM, &[]);
                     all(true);
-                    let v = open(d, &TEAM).unwrap();
+                    let v = open(d, &TEAM, &[]).unwrap();
                     assert_eq!((v.goods, v.sold), (plain, sold));
                     assert!((0..3).all(|k| v.kind_of(k) == 0));
                     let t = v.goods[3];
-                    let special = crate::ammo::is_box(t) && d >= 11 && sold < 16;
+                    let special = crate::ammo::is_box(t) && d >= 11 && sold + n <= 16;
                     assert_eq!(v.kind != 0, special, "seed {seed} day {d} {v:?}");
                     early += (d < 11 && crate::ammo::is_box(t)) as i32;
                     kinds.insert(v.kind);
-                    let p = price(t).unwrap() * if special { 2 } else { 1 };
+                    let p = cost(t, 0).unwrap() * if special { 2 } else { 1 };
                     if special {
                         // too little money by one dollar; with the switch off the same box is a normal one
                         assert_eq!((buy(3, p - 1), visit()), (None, Some(v)));
@@ -431,10 +532,10 @@ mod tests {
                         visit_set(Some(v));
                     }
                     assert_eq!(buy(3, p), Some((t, v.kind, p)));
-                    sold += special as u8;
+                    sold += if special { n } else { 0 };
                     assert_eq!(visit().unwrap().sold, sold);
                 }
-                assert_eq!(sold, 16, "seed {seed}: he sells out");
+                assert_eq!(sold, if more { 15 } else { 16 }, "seed {seed}: he sells out");
             }
             assert_eq!(kinds, BTreeSet::from([0, crate::ammo::AP, crate::ammo::HP]));
             assert!(early > 20);

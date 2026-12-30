@@ -225,6 +225,8 @@ pub struct Setup {
     data: OfficeData,
     /// The value index of each option.
     pub v: [usize; N],
+    /// #139: the values of ja1.cfg at the start: what a game without GAME.CFG plays with.
+    pub shared: [usize; N],
     /// The option under the mouse or chosen by the keys.
     pub hover: Option<usize>,
     /// The shown tab (config::Cat index; the setup opens on SETUP) and its sheet.
@@ -282,7 +284,7 @@ impl Setup {
             x += tw[k] + TAB_GAP;
             t
         });
-        let mut s = Setup { pd, c, data, v, hover: None, tab: 0, sheet: 0, tabs, tab_hover: None, plate: false, note: None, buf: vec![0; PW * 200],
+        let mut s = Setup { pd, c, data, v, shared: v, hover: None, tab: 0, sheet: 0, tabs, tab_hover: None, plate: false, note: None, buf: vec![0; PW * 200],
                             pal, slide: None, dead, dg_fix: "Put the GOG Deadly Games folder in game/ and open setup again.".into(),
                             saves: "saves".into(), game: crate::games::MAIN.into(), games: None, game_plate: None, red: nearest(&pal, 63, 8, 8), joke: JOKE_RGB.map(|(r, g, b)| nearest(&pal, r / 4, g / 4, b / 4)),
                             files: (iso.into(), exe.into()), cheat_base: None, door: false };
@@ -296,13 +298,50 @@ impl Setup {
         let d = crate::games::dir(&saves, game);
         self.game = if d == saves { crate::games::MAIN.into() } else { crate::games::check_name(game).unwrap_or_else(|_| crate::games::MAIN.into()) };
         self.saves = saves;
+        self.load_game();
         self.draw();
+    }
+
+    /// The folder of the picked game.
+    fn picked_dir(&self) -> std::path::PathBuf {
+        crate::games::dir(&self.saves, &self.game)
+    }
+
+    /// #139: the RULES and CAMPAIGN switches take the values of the picked game; the other tabs stay.
+    fn load_game(&mut self) {
+        let mut bad = vec![];
+        let own = crate::gamecfg::values(&self.picked_dir(), &self.shared, &mut bad);
+        for b in bad {
+            crate::elog!("{}", b);
+        }
+        for i in (0..N).filter(|&i| OPTS[i].per_game()) {
+            self.v[i] = own[i];
+        }
+    }
+
+    /// #139, the setup save: the picked game keeps the switches; first, each game without GAME.CFG gets the values it
+    /// played with until now.
+    pub fn save_game(&self) -> std::io::Result<()> {
+        crate::gamecfg::write(&self.picked_dir(), &self.v)?;
+        crate::gamecfg::seed(&self.saves, &self.shared)
+    }
+
+    /// #139: the start line of the help box (a ja1.cfg that was missing).
+    pub fn note_start(&mut self, st: crate::gamecfg::Start) {
+        let played = crate::games::list(&self.saves).iter().any(|g| {
+            let s = crate::games::summary(&crate::games::dir(&self.saves, g));
+            s.day.is_some() || s.saves > 0
+        });
+        if let Some(n) = crate::gamecfg::start_note(st, played) {
+            self.note = Some(n.into());
+            self.draw();
+        }
     }
 
     /// The help of the GAME plate (mock v2 A): what a game is, what the picked one holds.
     pub fn game_help(&self) -> String {
         let s = crate::games::summary(&crate::games::dir(&self.saves, &self.game));
-        format!("{}: its own 10 saves and quick save. {}", self.game, crate::games::about(&s))
+        format!("{}: its own saves, RULES and CAMPAIGN tabs. {}", self.game, crate::games::about(&s))
     }
 
     /// The row label: the name of a lever, else "name: value".
@@ -378,6 +417,7 @@ impl Setup {
             return Act::None;
         }
         self.game = n;
+        self.load_game();
         steps.push(Step::Sfx(switchbox::FX_SWITCH, 0x2B11, 20, true));
         self.draw();
         steps.push(Step::Show(self.buf.clone(), 0));
@@ -920,6 +960,7 @@ impl Setup {
         if changed {
             steps.push(Step::Sfx(switchbox::FX_SWITCH, 0x2B11, 20, true));
             self.game = n;
+            self.load_game();
         }
         if let Some(g) = self.games.as_mut() {
             g.page = i / GAME_ROWS;
@@ -948,7 +989,10 @@ impl Setup {
         let Some(name) = self.games.as_ref().and_then(|g| g.entry.clone()) else { return Act::None };
         let made = match self.games.as_ref().and_then(|g| g.copy_of.clone()) {
             Some(from) => crate::games::copy(&self.saves, &from, &name, self.dg_now()),
-            None => crate::games::create(&self.saves, &name, self.dg_now()),
+            // #139: a new game starts with the switches on the screen; a copy has the GAME.CFG of its source.
+            None => crate::games::create(&self.saves, &name, self.dg_now()).and_then(|n| {
+                crate::gamecfg::write(&self.saves.join(&n), &self.v).map(|_| n).map_err(|e| format!("Cannot write {}: {}", crate::gamecfg::FILE, e))
+            }),
         };
         match made {
             Ok(n) => {
@@ -1092,6 +1136,15 @@ impl Setup {
         OPTS.iter().position(|o| o.key == "dg_mercs").is_some_and(|i| OPTS[i].values[self.shown(i)].0 == "on")
     }
 
+    /// #139: the dg_mercs switch of game `name` (its GAME.CFG; a dead row = off).
+    fn dg_of(&self, name: &str) -> bool {
+        if name == self.game {
+            return self.dg_now();
+        }
+        let v = crate::gamecfg::values(&crate::games::dir(&self.saves, name), &self.shared, &mut vec![]);
+        self.dead[crate::config::DG_MERCS].is_none() && v[crate::config::DG_MERCS] == 1
+    }
+
     /// DELETE: the picked row's right cell asks (MAIN cannot go: the plate is dim, a press does nothing).
     fn ask_delete(&mut self, steps: &mut Vec<Step>) -> Act {
         if self.game == crate::games::MAIN {
@@ -1122,6 +1175,7 @@ impl Setup {
         match crate::games::trash(&self.saves, &self.game) {
             Ok(_) => {
                 self.game = crate::games::MAIN.into();
+                self.load_game();
                 self.games_reload(None);
                 steps.push(Step::Sfx(switchbox::FX_SWITCH, 0x2B11, 20, true));
                 self.draw();
@@ -1161,13 +1215,13 @@ impl Setup {
             let onoff = |b: bool| if b { "on" } else { "off" };
             let (made, warn) = match g.sums[i].dg {
                 Some(dg) => (format!(" Made with DG mercs {}.", onoff(dg)),
-                             (dg != self.dg_now()).then(|| format!("DG mercs is {} now: tab DG.", onoff(self.dg_now())))),
+                             (dg != self.dg_of(&g.list[i])).then(|| format!("DG mercs is {} now: tab CAMPAIGN.", onoff(self.dg_of(&g.list[i]))))),
                 None => (String::new(), None),
             };
             return (g.list[i].clone(), format!("{}{}{}", crate::games::about(&g.sums[i]), made, what), warn);
         }
         match g.plate {
-            Some(GPlate::New) => ("New".into(), "A new empty game: its own 10 saves and quick save.".into(), None),
+            Some(GPlate::New) => ("New".into(), "A new empty game. It starts with the switches that are set now.".into(), None),
             Some(GPlate::Back) => ("Back".into(), "Back to SETUP.".into(), None),
             Some(GPlate::Copy) => ("Copy".into(), format!("A new game with all the files of {}: its saves and its day.", self.game), None),
             Some(GPlate::Delete) if self.game == crate::games::MAIN => ("Delete".into(), "MAIN cannot go: its files are the saves folder itself. Pick another game first.".into(), None),
@@ -1530,15 +1584,15 @@ pub(crate) mod tests {
         assert_eq!(col(0, 1), ["music", "sound_quality", "mute_when_away", "subtitles", "title_films", "intro", "start_setup"]);
         // the maintainer 2026-12-16: 5 tabs; VIEW + INFO = DISPLAY, the gun mod = one row, UI revamp and Scale have no row (hold),
         // Item voice only on the H card.
-        assert_eq!(col(1, 0), ["qol_keys", "arrows", "turn_warn"]);
+        assert_eq!(col(1, 0), ["qol_keys", "arrows", "turn_warn", "restore_list"]);
         assert_eq!(col(1, 1), ["item_hand", "quiet_pickup", "help_card"]);
         assert_eq!(col(2, 0), ["menu_bar", "enemy_row", "spotted_eye", "aim_chance", "item_ping", "event_log", "noise_msgs"]);
-        assert_eq!(col(2, 1), ["aim_browser", "stat_tips", "stat_progress", "item_stats", "short_text", "action_chance"]);
+        assert_eq!(col(2, 1), ["aim_browser", "stat_tips", "stat_progress", "item_stats", "short_text", "action_chance", "merc_looks"]);
         // Agy audit 2026-12-04: Old bandages (healthy) is a child of Fixes, right under it.
         assert_eq!(col(3, 0), ["fixes", "healthy", "fixed_perks", "gear", "inv", "aim", "impact"]);
         assert_eq!(col(3, 1), ["air", "rating", "cover", "sweep", "sweep_story"]);
         assert_eq!(col(4, 0), ["goahead", "merc_perks", "joke_traits", "perk_display", "guns"]);
-        assert_eq!(col(4, 1), ["dg_mercs", "dg_voices", "dg_faces", "more_barks", "bark_pack"]);
+        assert_eq!(col(4, 1), ["dg_mercs", "dg_voices", "dg_lines", "dg_faces", "more_barks", "bark_pack"]);
         assert!((0..Cat::ALL.len()).all(|t| sheets(t) == 1) && all_sheets().len() == 5, "a tab needs a second sheet");
         for i in (0..N).filter(|&i| places()[i].tab != HIDDEN) {
             let (p, q) = (places()[i], crate::config::parent_index(i).map(|j| places()[j]));
@@ -1801,6 +1855,48 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// #139: RULES and CAMPAIGN switches belong to the picked game, the other tabs to all games. A game from before
+    /// GAME.CFG keeps what ja1.cfg said, also after another game changed; NEW takes the screen, COPY its source.
+    #[test]
+    fn each_game_keeps_its_rules() {
+        use crate::config::{FULLSCREEN, GUNS};
+        let Some((_g, mut s)) = open_setup() else { return };
+        let root = std::env::temp_dir().join(format!("ja1_setup_own_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let saves = root.join("saves");
+        for d in ["A", "B"] {
+            std::fs::create_dir_all(saves.join(d)).unwrap();
+        }
+        (s.v[GUNS], s.v[FULLSCREEN]) = (1, 0);
+        s.shared = s.v;
+        s.set_saves(saves.clone(), "");
+        let mut steps = vec![];
+        // MAIN: guns off, fullscreen on; saved as the window does after each change
+        (s.v[GUNS], s.v[FULLSCREEN]) = (0, 1);
+        s.save_game().unwrap();
+        s.step_game(1, &mut steps);
+        assert_eq!((s.game.as_str(), s.v[GUNS], s.v[FULLSCREEN]), ("A", 1, 1), "A keeps the old guns = on");
+        s.step_game(-1, &mut steps);
+        assert_eq!((s.game.as_str(), s.v[GUNS]), ("MAIN", 0));
+        // NEW from MAIN (guns off), COPY of B (guns on)
+        s.open_games(&mut steps);
+        for k in ["N", "N", "1", "Return"] {
+            s.key(k, &mut steps);
+        }
+        assert_eq!((s.game.as_str(), s.v[GUNS]), ("N1", 0), "NEW = the screen");
+        s.key("Up", &mut steps);
+        assert_eq!((s.game.as_str(), s.v[GUNS]), ("B", 1));
+        for k in ["C", "B", "2", "Return"] {
+            s.key(k, &mut steps);
+        }
+        assert_eq!((s.game.as_str(), s.v[GUNS]), ("B2", 1), "COPY = its source");
+        // DELETE goes back to MAIN and its switches
+        s.key("Delete", &mut steps);
+        assert_eq!(s.delete_game(&mut steps), Act::Game);
+        assert_eq!((s.game.as_str(), s.v[GUNS]), ("MAIN", 0));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// #93 mock 2 (c15867): `[-] [GAME: NAME] [+]` on SETUP. - / + step the games in GAMES sheet order and wrap
     /// (Act::Game, switch sound); one game = no change; the name button opens the GAMES sheet; right press = nothing;
     /// the buttons hold the widest name, stay left of PULL TO PLAY, and exist on SETUP only.
@@ -1888,7 +1984,7 @@ pub(crate) mod tests {
         // The merc total follows the DG mercs row at once; a dead row (no files) counts as off.
         let (t, dg) = (key_idx("merc_perks"), key_idx("dg_mercs"));
         (s.dead[dg], s.v[dg]) = (None, 1);
-        assert!(s.help(t).contains("21/69 mercs"), "{}", s.help(t));
+        assert!(s.help(t).contains("22/69 mercs"), "{}", s.help(t));
         s.dead[dg] = Some("DAT/DGEYES.DAT");
         assert!(s.help(t).contains("21/60 mercs"));
         (s.dead[dg], s.v[dg]) = (None, 0);
@@ -2088,11 +2184,11 @@ pub(crate) mod tests {
         let mut steps = vec![];
         s.key("Tab", &mut steps);
         let mut seen = vec![];
-        for _ in 0..7 {
+        for _ in 0..8 {
             s.key("Down", &mut steps);
             seen.push(OPTS[s.hover.unwrap()].key);
         }
-        assert_eq!(seen, ["qol_keys", "arrows", "turn_warn", "item_hand", "quiet_pickup", "help_card", "qol_keys"]);
+        assert_eq!(seen, ["qol_keys", "arrows", "turn_warn", "restore_list", "item_hand", "quiet_pickup", "help_card", "qol_keys"]);
         s.key("Up", &mut steps);
         assert_eq!(s.hover, Some(key_idx("help_card")));
     }
@@ -2271,7 +2367,7 @@ pub(crate) mod tests {
     fn dead_dg_rows_do_not_move() {
         use crate::config::{DG_FACES, DG_MERCS};
         let Some((_g, mut s)) = open_setup() else { return };
-        assert_eq!(&s.dead[DG_MERCS..=DG_FACES], &[Some("DAT/DGEYES.DAT"), Some("DGALT/AIMQUOTE.EDT"), Some("DAT/DGFACES.DAT")]);
+        assert_eq!(&s.dead[DG_MERCS..=DG_FACES], &[Some("DAT/DGEYES.DAT"), Some("DGALT/AIMQUOTE.EDT"), Some("DGALT/LINES.EDT"), Some("DAT/DGFACES.DAT")]);
         assert!((0..DG_MERCS).all(|i| s.dead[i].is_none()));
         s.v[DG_MERCS] = 1;
         s.v[DG_FACES] = 1;

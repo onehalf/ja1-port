@@ -66,7 +66,8 @@ pub fn key_of(word: &str) -> Option<Key> {
     })
 }
 
-/// One row of the panel: store type, how many, its worst condition, the price (what the player pays or gets).
+/// One row of the panel: store type, how many, its worst condition, the price (what the player pays for all of them, or
+/// gets for one).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Good {
     pub t: u8,
@@ -117,7 +118,8 @@ impl Shop {
     pub fn open(w: &World) -> Option<Shop> {
         let day = w.day as i32;
         let before = micky::visit();
-        micky::open(day, &team_items(w))?;
+        let store: Vec<u8> = w.stash_records.iter().map(|r| r[0]).collect();
+        micky::open(day, &team_items(w), &store)?;
         let moment = match before {
             None => "first",
             Some(v) if v.goods.contains(&0) => "again",
@@ -145,7 +147,7 @@ impl Shop {
             return v.goods.iter().enumerate().filter(|g| *g.1 != 0)
                 .map(|(place, &t)| {
                     let kind = v.kind_of(place);
-                    Good { t, n: 1, cond: 100, price: micky::price_of(t, kind).unwrap_or(0), kind, place }
+                    Good { t, n: micky::amount(t) as usize, cond: 100, price: micky::cost(t, kind).unwrap_or(0), kind, place }
                 }).collect();
         }
         let mut out: Vec<Good> = Vec::new();
@@ -162,7 +164,7 @@ impl Shop {
 
     /// Can the marked row change hands: enough money and room in the store (BUY), or a row at all (SELL).
     pub fn ok(&self, w: &World) -> bool {
-        self.goods(w).get(self.sel).is_some_and(|g| self.sell || (g.price <= balance(w) && w.stash_counts[count_at(g.t)] < 99))
+        self.goods(w).get(self.sel).is_some_and(|g| self.sell || (g.price <= balance(w) && w.stash_counts[count_at(g.t)] as usize + g.n <= 99))
     }
 
     /// A press of `k`. true = the panel closes (after his last line).
@@ -209,8 +211,10 @@ impl Shop {
         } else {
             let Some((t, kind, price)) = micky::buy(g.place, balance(w)) else { return };
             let [t, q, c] = micky::fresh(t, kind, item_types);
-            crate::play::stash_put(&mut w.stash_records, t, q, c);
-            w.stash_counts[count_at(t)] += 1;
+            for _ in 0..g.n {
+                crate::play::stash_put(&mut w.stash_records, t, q, c);
+                w.stash_counts[count_at(t)] += 1;
+            }
             -price
         };
         let new = balance(w) + money;
@@ -309,6 +313,24 @@ pub struct Art {
     common: std::sync::Arc<crate::data::Common>,
     data: std::sync::Arc<crate::panel::PanelData>,
     inv: std::sync::Arc<crate::invdraw::InvData>,
+}
+
+/// The text of a card at `(x, y)`, `cw` wide: the name, the type of a special ammo box (else empty) and the price, each
+/// with the middle of its row.
+fn card_text(g: &Good, name: &str, sell: bool, (x, y, cw): (i32, i32, i32)) -> [(String, i32, i32); 3] {
+    let kind = match g.kind {
+        ammo::AP => "ARMOR PIERCING",
+        ammo::HP => "HOLLOW POINT",
+        _ => "",
+    };
+    let (name_at, price_at) = if kind.is_empty() { (26, 35) } else { (24, 38) };
+    let price = match g.n {
+        1 => format!("${}", g.price),
+        n if sell => format!("${} X{}", g.price, n),
+        n => format!("{} FOR ${}", n, g.price),
+    };
+    let mid = x + cw / 2;
+    [(name.to_uppercase(), mid, y + name_at), (kind.into(), mid, y + 31), (price, mid, y + price_at)]
 }
 
 impl Art {
@@ -418,17 +440,9 @@ impl Art {
             rect(&mut p, x + 54, y + 6, 4, 16, col(40, 24, 14));
             let h = (14 * g.cond.clamp(0, 100) as i32 + 50) / 100;
             rect(&mut p, x + 55, y + 21 - h, 2, h, col(208, 24, 16));
-            // a special ammo box has a third row with its type
-            let word: &[u8] = match g.kind {
-                ammo::AP => b"ARMOR PIERCING",
-                ammo::HP => b"HOLLOW POINT",
-                _ => b"",
-            };
-            let (name, price_at) = if word.is_empty() { (26, 35) } else { (24, 38) };
-            p.text(self.name(g.t).to_uppercase().as_bytes(), x + cw / 2, y + name, true, ink, dark, 0);
-            p.text(word, x + cw / 2, y + 31, true, ink, dark, 0);
-            let price = if g.n > 1 { format!("${} X{}", g.price, g.n) } else { format!("${}", g.price) };
-            p.text(price.as_bytes(), x + cw / 2, y + price_at, true, yellow, dark, 0);
+            for (i, (text, tx, ty)) in card_text(g, &self.name(g.t), s.sell, (x, y, cw)).iter().enumerate() {
+                p.text(text.as_bytes(), *tx, *ty, true, if i == 2 { yellow } else { ink }, dark, 0);
+            }
         }
         if goods.is_empty() {
             let word = if s.sell { "NOTHING THAT HE BUYS" } else { "ALL SOLD" };
@@ -500,6 +514,23 @@ mod tests {
         }
     }
 
+    /// The rows of a card: a special box has its type between the name and the price; a stack that he buys shows its
+    /// count, three boxes that he sells show the price of the three.
+    #[test]
+    fn a_card_tells_name_type_and_price() {
+        let row = |n, kind, sell| {
+            let v = card_text(&Good { t: 0x36, n, cond: 100, price: 180, kind, place: 0 }, "9mm ammo", sell, (100, 50, 61));
+            assert!(v.iter().all(|r| r.1 == 130) && v[0].0 == "9MM AMMO" && v[1].2 == 81, "{v:?}");
+            (v[1].0.clone(), v[2].0.clone(), v[0].2, v[2].2)
+        };
+        let want = |a: &str, b: &str, c, d| (a.to_string(), b.to_string(), c, d);
+        assert_eq!(row(1, 0, false), want("", "$180", 76, 85));
+        assert_eq!(row(1, 0, true), want("", "$180", 76, 85));
+        assert_eq!(row(3, 0, false), want("", "3 FOR $180", 76, 85));
+        assert_eq!(row(3, ammo::AP, true), want("ARMOR PIERCING", "$180 X3", 74, 88));
+        assert_eq!(row(3, ammo::HP, false), want("HOLLOW POINT", "3 FOR $180", 74, 88));
+    }
+
     #[test]
     fn the_worst_of_a_type_goes() {
         let r = [[1, 5, 10], [2, 6, 100], [2, 6, 40], [2, 0xFB, 40], [2, 1, 41], [3, 0, 0]];
@@ -514,6 +545,54 @@ mod tests {
         let off = worst(&r, 0x38, 0);
         ja1logic::fanfix::extra_set(old);
         assert_eq!((on, off), ([Some(3), Some(2), Some(1)], Some(2)));
+    }
+
+    /// Insert #17130 part 5: he sees the guns in the team store, and three boxes go into it for three times the price. One
+    /// dollar short, or room for two only: nothing changes.
+    #[test]
+    fn three_boxes_and_the_guns_of_the_store() {
+        let _g = crate::sound::TEST_FIX_MASK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let (iso, exe) = (format!("{root}/rom/JA1.gog"), format!("{root}/rom/JA.EXE"));
+        if !Path::new(&iso).exists() {
+            return;
+        }
+        let old = (ja1logic::fanfix::extra_mask(), guns::campaign(), micky::visit());
+        ja1logic::fanfix::extra_set([micky::MICKY, guns::GUN_ROLES, guns::MORE_GUNS, guns::BURST].iter().fold(0, |m, x| m | 1 << (x - 1)));
+        let mut w = World::new_game(&iso, &exe, 0, 0).unwrap();
+        let ours = [0u8, 6, 7, 9].map(|k| guns::UZI_TYPE + k);
+        w.day = 12;
+        w.stash_records = ours[..3].iter().map(|&t| [t, 1, 100]).collect();
+        let seeds: Vec<u32> = (0..200).filter(|&s| {
+            guns::campaign_set(s);
+            micky::comes(12)
+        }).collect();
+        assert!(seeds.len() > 20);
+        for &s in &seeds {
+            guns::campaign_set(s);
+            micky::visit_set(None);
+            Shop::open(&w).unwrap();
+            assert_eq!(micky::visit().unwrap().goods[0], ours[3], "seed {s}: the gun that the store does not have");
+        }
+
+        let types = vec![0u8; 12 * 137];
+        for (n, less, sold) in [(96u8, 0, true), (0, 0, true), (97, 0, false), (99, 0, false), (0, 1, false)] {
+            micky::visit_set(Some(micky::Visit { day: 12, goods: [0, 0, 0, 0x36], kind: 0, sold: 0 }));
+            w.stash_records = vec![[0x36, 1, 50]; n as usize];
+            w.stash_counts.fill(0);
+            w.stash_counts[0x36] = n;
+            w.accounts[BALANCE..BALANCE + 4].copy_from_slice(&(180i32 - less).to_le_bytes());
+            let mut shop = Shop { sell: false, sel: 0, line: 0, deals: 0, said: 0, day: 12 };
+            assert_eq!((shop.goods(&w)[0].n, shop.goods(&w)[0].price, shop.ok(&w)), (3, 180, sold), "{n} {less}");
+            assert!(!shop.press(&mut w, &types, Key::Ok));
+            let got = if sold { 3 } else { 0 };
+            assert_eq!((w.stash_counts[0x36], w.stash_records.len(), shop.deals), (n + got, (n + got) as usize, sold as usize));
+            assert_eq!(w.stash_records.iter().filter(|r| **r == [0x36, 1, 100]).count(), got as usize);
+            assert_eq!((balance(&w), micky::visit().unwrap().goods[3]), (if sold { 0 } else { 180 - less }, if sold { 0 } else { 0x36 }));
+        }
+        ja1logic::fanfix::extra_set(old.0);
+        guns::campaign_set(old.1);
+        micky::visit_set(old.2);
     }
 
     /// The pages share the time of the line by their letters; the last one stays.

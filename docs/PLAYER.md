@@ -1,5 +1,7 @@
 # ja1-port: Jagged Alliance (1994) for today's computers
 
+<!-- Copy for ja1-port. Its links to keys.md, README-dev.md, original_bugs.md and ja1.cfg.example work only there. -->
+
 This page is for players. It tells you how to install and start the ja1-port package, what its files are, and
 what to do when it does not start.
 
@@ -46,6 +48,8 @@ GOG folders.
 | --- | --- |
 | `saves/` | Your saved games. With no saved game, the GOG Quickstart save (`QICKSTRT.SAV`) becomes the first save slot. |
 | `ja1.cfg` | Your settings. The setup screen writes it. [ja1.cfg.example](../ja1.cfg.example) lists every setting. |
+| `ja1.cfg.bak` | A copy of `ja1.cfg`. If `ja1.cfg` is lost, the next start puts the copy back. |
+| `GAME.CFG` | In the folder of each game: its RULES and CAMPAIGN settings. |
 | `logs/` | `logs/setup.log` holds the messages of the last setup start. Send it with a bug report. |
 | [keys.md](keys.md) | Every key and click, per screen. |
 | [README-dev.md](README-dev.md) | The long project page: all settings and mods in detail. |
@@ -60,14 +64,14 @@ voice. [README-dev.md](README-dev.md) describes each one.
 
 | Group | Setup tab | Mods |
 | --- | --- | --- |
-| Keys and clicks | CONTROLS | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup, Help card |
+| Keys and clicks | CONTROLS | Quick keys, Arrow keys, Turn warning, Restore list, Hand, Quiet pickup, Help card |
 | Tactical view | DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises |
-| Cards and boxes | DISPLAY | A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance (Item voice is on the MODS page of the H card) |
+| Cards and boxes | DISPLAY | A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance, Merc looks (own body, haircut and colours per A.I.M. merc; Item voice is on the MODS page of the H card) |
 | Rules | RULES | Fixes (the bug fixes of the 1.15m patch at level 1.15m, plus those of this port at level All), Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover, Sweep (with Quest items) |
 | Campaign | CAMPAIGN | New Game+ (a fourth level), New traits with Joke traits (rules: [NEW_TRAITS.md](mods/new_traits.md)), Traits (how the traits show) |
-| Guns & ammo (experimental) | CAMPAIGN | One switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds (Ctrl + click on a stack marks the type that loads next), guns from dead enemies and new pictures. With Deadly Games also the Uzi and Micky, a gun dealer on some mornings, who sells gun kits. |
-| Deadly Games | CAMPAIGN | DG mercs, DG voices, DG faces |
-| More barks | CAMPAIGN | More barks and Barks: extra battle barks. It needs the voice pack, which is not published yet. |
+| Guns & ammo (experimental) | CAMPAIGN | One switch: new guns, bursts (key B), a job for each old gun, attachments, armor piercing and hollow point rounds (Ctrl + click on a stack marks the type that loads next), guns from dead enemies and new pictures. Each campaign hides one of each new gun in the closed crates and cabinets of the island, with ammo. With Deadly Games also the Uzi and Micky, a gun dealer on some mornings, who sells gun kits. |
+| Deadly Games | CAMPAIGN | DG mercs, DG voices, DG lines, DG faces |
+| More barks | CAMPAIGN | More barks and Barks: extra battle barks. It needs the [voice pack](../README.md#more-barks), a separate download. |
 | Games, quick saves, cheats | SETUP, GAME plate | several save folders, kept quick saves and cheats on a quick save |
 
 ## Deadly Games (optional)

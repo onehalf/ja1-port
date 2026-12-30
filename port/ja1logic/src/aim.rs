@@ -34,7 +34,7 @@ fn water_tile(t0: u8, t1: u8) -> bool {
 
 impl Ai {
     /// The current animation word of record r.
-    fn a_anim_of(&self, r: usize) -> u16 {
+    pub(super) fn a_anim_of(&self, r: usize) -> u16 {
         self.rd16_of(r, 0x1E8 + 2 * self.rd8_of(r, 0x1F3) as usize)
     }
     /// Mod merc_perks (Insert #15515 part 7): Triage's to-be-hit term of target record `t` on tile `tile` (step 8 b;
@@ -74,7 +74,7 @@ impl Ai {
         get8(unsafe { (*self.w).t1_class }, CLASS_LEN, b as i64)
     }
     /// Aim direction from the soldier's tile to `tile`: (direction, the u16 for +0x10A).
-    fn aim_dir(&self, tile: i32) -> (u8, u16) {
+    pub(super) fn aim_dir(&self, tile: i32) -> (u8, u16) {
         let me = s16(self.rd16(0x114) as i32);
         super::update::aim_dir(px(me), py(me), px(tile), py(tile))
     }
@@ -288,15 +288,7 @@ impl Ai {
                 _ => {}
             }
             // b.
-            let b = self.tb(tile, 1);
-            let k = self.a_t1_class(b);
-            let e2 = if (6..=8).contains(&k) || (k == 9 && matches!(b, 0xE2 | 0xE3)) {
-                5000
-            } else if k == 9 {
-                2000
-            } else {
-                0
-            };
+            let e2 = self.empty_end(tile) as u16;
             self.wr16(0xE2, e2);
         }
         // 5.
@@ -306,10 +298,16 @@ impl Ai {
         if occ < NO_SLOT && (slot as usize) < 8 {
             crate::perks::follow_mark(slot as usize, self.rd8(0x179), occ as usize);
         }
+        // Mod merc_perks (Insert #17197 part 2): a kid's gun attack helps his siblings (Roach Motel), after this
+        // shot's chance.
+        if (slot as usize) < 8 {
+            crate::perks::kid_fired(self.rd8(0x179));
+        }
         // Mod gun_roles (Insert #16242 part 2): a shotgun fires pellets, each with its own roll.
         let pellets = crate::guns::pellets(self.hand_row(self.s)).filter(|_| crate::guns::roles_on());
         // The fight log's record of this attack (Insert #16426 part 2): reads only, no op call, no random draw.
         let fired = |mode: u8, n: usize, chance: i32| {
+            let id = crate::trace::attack::aim(self.s);
             if crate::trace::rolls_on() {
                 let from = g(0x114);
                 crate::trace::roll(crate::trace::Roll::Fire {
@@ -328,6 +326,7 @@ impl Ai {
                     cost: amount,
                     rounds: self.s8(1),
                     cond: self.s8(2),
+                    id,
                 });
             }
         };
@@ -351,11 +350,24 @@ impl Ai {
         }
     }
 
+    /// Fire gun step 4, no soldier on `tile`, part b: the end height of the bullet by the object there.
+    pub(super) fn empty_end(&self, tile: i32) -> i32 {
+        let b = self.tb(tile, 1);
+        let k = self.a_t1_class(b);
+        if (6..=8).contains(&k) || (k == 9 && matches!(b, 0xE2 | 0xE3)) {
+            5000
+        } else if k == 9 {
+            2000
+        } else {
+            0
+        }
+    }
+
     /// Fire gun steps 5 (the roll) to 7 of one bullet.
     fn fire_bullet(&self, tile: i32, ch: i32) {
         let g = |o: usize| s16(self.rd16(o) as i32);
         let r = (self.random(100) + 1) as i8 as i32;
-        crate::trace::roll(crate::trace::Roll::Hit { by: self.slot() as u8, chance: ch, roll: r });
+        crate::trace::roll(crate::trace::Roll::Hit { by: self.slot() as u8, chance: ch, roll: r, id: crate::trace::attack::aimed(self.s) });
         if r <= ch {
             // 6.
             self.wr8(0x1BC, 1);
@@ -511,6 +523,10 @@ impl Ai {
             c += crate::perks::by_rank(&crate::perks::DUG_HIT_RANK,
                                        crate::perks::rank_of(self.rd8_of(me, 0x179), self.rd8_of(me, 0x192)));
         }
+        // Mod merc_perks (#76 Insert #17220): Speck's Steady Hands (Rank III), + 10 with every gun.
+        if self.hands_shot() {
+            c += crate::perks::HANDS_HIT;
+        }
         // Mod merc_perks (Insert #15515 part 6): Jimmy's In and Out buff after a picked lock (+ 10 at Rank II / III).
         if me < 8 {
             c += crate::perks::in_out_buff_hit(self.rd8_of(me, 0x179), self.rd8_of(me, 0x192));
@@ -554,8 +570,8 @@ impl Ai {
         let o = self.a_occupant(tile);
         c += crate::perks::needle_hit(me, self.rd8_of(me, 0x179), self.rd8_of(me, 0x192),
                                       (o < NO_SLOT).then(|| (o as usize, self.rd8_of(o as usize, 0x179))));
-        // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry (+ 10 for the brother behind in kills).
-        c += self.sibling_hit(me);
+        // Mod merc_perks (Insert #17197): Sibling Rivalry (+ 5 to + 15) and Roach Motel (+ 10), at most + 20.
+        c += self.kid_hit(me);
         // 12.
         let c = c.clamp(1, 99);
         // Mod merc_perks (the maintainer 12-04): Biff's Pacifist chance falls with the target's health, to 0 at the health his
@@ -774,7 +790,13 @@ impl Ai {
         // 1.13b reads the occupant past the tile map, which can hit a wrong soldier.
         let off_map = crate::fanfix::on(59) && t >= 0xC40;
         let occ = if off_map { NO_SLOT } else { self.a_occupant(t) };
+        // The fight log's records of this blow (Insert #17185 part 5): reads only, no op call, no random draw.
+        let id = crate::trace::attack::blow();
+        let log = |to: u8, chance: i32, roll: i32| {
+            crate::trace::roll(crate::trace::Roll::Blow { by: slot as u8, to, tile: t, chance, roll, ap: self.s8(0x1A5), id })
+        };
         if occ >= NO_SLOT {
+            log(0xFF, 0, 0);
             // 2.
             if !off_map
                 && unsafe { (*self.w).cur_sector } as i8 as i32 == self.m_story(0x17) as i8 as i32
@@ -811,6 +833,7 @@ impl Ai {
             };
             // 4.
             let roll = self.random(100) & 0xFF;
+            log(occ as u8, chance, roll);
             // Body Slam Part A (Insert #14664): It's empty hand = the Knife at condition 100, no wear roll, the slam.
             let fist = crate::perks::fist_hand(slot as usize, self.rd8(0x179), self.rd8(0), false);
             // Insert #15906 part 3: from Rank II It's fist hits the head (a sure blow keeps no hit_location).
@@ -838,7 +861,9 @@ impl Ai {
                 }
                 // The slam reads the posture before TakeDamage starts the hit picture.
                 let stood = o.standing();
+                let run = crate::trace::attack::run(id);
                 self.call(op::TAKE_DAMAGE, &[occ as i32, height, d, 1, slot, NONE as i32]);
+                drop(run);
                 if slot < 8 {
                     self.call(op::STAT_PRACTICE, &[slot, 3, 1, 0]);
                 }
@@ -877,6 +902,7 @@ impl Ai {
         let class = self.a_weapon(self.hand_item(), 0);
         let snd = get16(unsafe { (*self.w).attack_sound }, ATTACK_SOUND_LEN, 2 * class as i64) as i16 as i32;
         self.call(op::SPEND_AP, &[slot, (c + self.s8(0x1FD)) as i8 as i32, snd]);
+        crate::trace::roll(crate::trace::Roll::BlowEnd { id, ap: self.s8(0x1A5) });
         self.wr8(0x1BE, 0);
         // #70 F33 (row 25): 1.15m 0x355C2 also clears the queued action +0x1A6 (the knife of a walk-to-stab), so
         // the next click with no one on the tile does not say "No one there".
@@ -905,12 +931,6 @@ impl Ai {
 }
 
 // ---- #74 mod (aim_chance setting): hit chance preview in the combat aim step ----
-/// The dummy random function of the preview: line_of_fire draws the bullet height and hit_test its rolls through
-/// it, so the game's random source does not move. 0 = the lowest bullet (4500) and the "blocked" side of each roll.
-unsafe extern "C" fn preview_random(_ctx: *mut std::ffi::c_void, _n: i32) -> i32 {
-    0
-}
-
 impl Ai {
     /// The fatigue that the shot costs before its roll (issue #74 "Energy fix"): the Aim posture turn (step 5: 1 AP,
     /// tire 0xA when the soldier turns while already in an aim posture) and Fire gun step 3 (tire = the attack
@@ -948,7 +968,8 @@ impl Ai {
 
 /// #74: the chance of an aimed shot at `tile` with `aim` aim points, without a change to the game. Result: -1 = no
 /// preview (no shooter, no gun or knife in hand; a knife with no seen soldier on `tile`: knife_preview), else (roll << 8) | path: roll = Chance
-/// to hit (1..99) as Fire gun step 5 sees it after the shot's fatigue, path = Line of fire (0..100). Soldiers that the player does not see (byte +0x9C
+/// to hit (1..99) as Fire gun step 5 sees it after the shot's fatigue, 100 = a sure hit at the next tile, path = the chance that
+/// the real bullet reaches the tile (fire.rs bullet_path, 0..100). Soldiers that the player does not see (byte +0x9C
 /// <= 0) count as empty tiles, the target too. The world bytes that the preview changes (the shooter record, tile
 /// byte 5 of hidden soldiers) are put back before the return, also after a panic.
 #[no_mangle]
@@ -960,7 +981,7 @@ pub extern "C" fn ja1_aim_preview(w: *mut Ja1World, h: *const Ja1Host, slot: i32
     if soldiers.is_null() || tiles.is_null() {
         return -1;
     }
-    let host = unsafe { Ja1Host { ctx: (*h).ctx, random: Some(preview_random), call: (*h).call, host_ops: (*h).host_ops } };
+    let host = unsafe { Ja1Host { ctx: (*h).ctx, random: Some(super::fire::preview_random), call: (*h).call, host_ops: (*h).host_ops } };
     let Some(ai) = Ai::new(w, &host, slot) else { return -1 };
     let it = ai.hand_item(); // Body Slam Part A: It's fist previews as the Knife
     // #78 slice 1 (Insert #14312 todo 1): knives 0x0F / 0x10 = the chance of the blow as MeleeHit? 0x3521C step 3
@@ -992,7 +1013,10 @@ pub extern "C" fn ja1_aim_preview(w: *mut Ja1World, h: *const Ja1Host, slot: i32
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ai.preview_shot_tire(tile);
         let roll = ai.chance_to_hit(tile, aim.clamp(0, 255) as u8);
-        let path = ai.line_of_fire(tile, 0).clamp(0, 100);
+        if ai.sure_shot(tile) {
+            return 100 << 8 | 100;
+        }
+        let path = ai.bullet_path(tile);
         (roll.clamp(0, 99) << 8) | path
     }))
     .unwrap_or(-1);
@@ -1248,12 +1272,17 @@ mod fist_tests {
 
     /// `blow_at` with item `other` in slot 0's other hand (entry 1, +0x0C).
     fn blow_full(p: u8, hand: u8, cond: u8, anim: u8, hp: u8, other: u8) -> (Vec<(i32, Vec<i32>)>, (u8, u8), u16) {
+        blow_tile(p, hand, cond, anim, hp, other, 100)
+    }
+
+    /// `blow_full` at tile `tile` (slot 1 stands on 100).
+    fn blow_tile(p: u8, hand: u8, cond: u8, anim: u8, hp: u8, other: u8, tile: u8) -> (Vec<(i32, Vec<i32>)>, (u8, u8), u16) {
         let mut sol = vec![0u8; 48 * 0x200];
         sol[0x179] = p;
         sol[0] = hand;
         sol[0x0C] = other;
         sol[2] = cond;
-        sol[0xDC] = 100; // target tile
+        sol[0xDC] = tile; // target tile
         sol[0x183] = 60;
         sol[0x184] = 60;
         let t = 0x200;
@@ -1262,6 +1291,7 @@ mod fist_tests {
         sol[t + 0x1E8] = anim; // anim 4 = standing (index 0)
         let mut tiles = vec![0u8; 3136 * 8];
         tiles[100 * 8 + 5] = 1;
+        tiles[200 * 8 + 5] = 0x7F; // nobody
         let mut weapons = vec![0u8; WEAPONS_LEN];
         weapons[6 * 0x0F + 5] = 60; // Knife damage (60: a blow of 58, so the wear roll comes)
         let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
@@ -1277,6 +1307,28 @@ mod fist_tests {
 
     fn dmg(log: &[(i32, Vec<i32>)]) -> Option<i32> {
         log.iter().find(|(x, _)| *x == op::TAKE_DAMAGE).map(|(_, a)| a[2])
+    }
+
+    /// Insert #17185 part 5 (#143): a blow gives one `Blow` record before its damage op and one `BlowEnd` after its AP op;
+    /// each blow has a new ID. (Another test can record too: only the records of this ID and the next one count.)
+    #[test]
+    fn a_blow_is_recorded() {
+        use crate::trace::Roll;
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::trace::set_rolls(true);
+        let mut ids = vec![];
+        for (tile, to) in [(100, 1), (200, 0xFF)] {
+            crate::trace::take_rolls();
+            let (ops, ..) = blow_tile(0, 0x0F, 100, 4, 60, 0, tile);
+            assert_eq!(dmg(&ops).is_some(), to == 1);
+            let r: Vec<Roll> = crate::trace::take_rolls().into_iter().filter(|r| matches!(r, Roll::Blow { .. } | Roll::BlowEnd { .. })).collect();
+            let [Roll::Blow { by: 0, to: t, tile: at, chance, roll: 0, ap: 0, id }, Roll::BlowEnd { id: end, ap: 0 }] = r[..] else { panic!("{r:?}") };
+            assert_eq!((t, at, id), (to, tile as i32, end));
+            assert_eq!(chance > 0, to == 1);
+            ids.push(id);
+        }
+        crate::trace::set_rolls(false);
+        assert!(ids[0] != 0 && ids[1] > ids[0], "{ids:?}");
     }
 
     /// Mod merc_perks (Insert #15906 part 2 rule 1): Raffi's knife (blow 55 at condition 100) with a first aid kit

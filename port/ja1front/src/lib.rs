@@ -56,11 +56,13 @@ pub mod dayend;
 pub mod confirm;
 pub mod config;
 pub mod setup;
+pub mod gamecfg;
 pub mod games;
 pub mod drag;
 pub mod dayloop;
 pub mod daylog;
 pub mod dgsave;
+pub mod shotkeep;
 pub mod sidesave;
 pub mod perksave;
 pub mod dostime;
@@ -69,6 +71,7 @@ pub mod enter;
 pub mod events;
 pub mod eventlog;
 pub mod record;
+pub mod restorelist;
 pub mod crashlog;
 pub mod ending;
 pub mod eod;
@@ -119,10 +122,14 @@ pub mod render;
 pub mod saveslots;
 pub mod screen;
 pub mod shotpic;
+pub mod hitnum;
 pub mod sighting;
 pub mod wipe;
 pub mod soldier;
+pub mod logout;
+pub mod looks;
 pub mod music;
+pub mod mute;
 pub mod newpics;
 pub mod newtiles;
 pub mod sound;
@@ -158,6 +165,9 @@ struct Cache {
     exe: HashMap<String, Arc<ExeTables>>,
     tilesets: HashMap<(String, u8), Arc<Tileset>>,
     soldier_bank: HashMap<String, Arc<SoldierBank>>,
+    look_banks: HashMap<(String, looks::Shape, looks::Cut), Arc<SoldierBank>>,
+    look_colours: HashMap<String, Arc<looks::Colours>>,
+    look_tops: HashMap<(String, looks::Look, Option<looks::Hat>, bool), Arc<looks::HatLayer>>,
     fx_sheets: HashMap<String, Arc<render::FxSheets>>,
     worlds: HashMap<String, Arc<world::World>>,
     world_files: HashMap<String, Arc<(Vec<u8>, Vec<u8>)>>,
@@ -244,6 +254,71 @@ pub fn soldier_bank(iso_path: &str) -> Result<Arc<SoldierBank>, i32> {
     let b = Arc::new(SoldierBank::load(&mut iso).map_err(|_| E_FILE)?);
     lock().soldier_bank.insert(iso_path.to_string(), b.clone());
     Ok(b)
+}
+
+/// The SH.DAT bank of a merc look (looks.rs), built at the first use and then kept. The game body with the short cut is
+/// the SH.DAT bank itself.
+pub fn look_bank(iso_path: &str, shape: looks::Shape, cut: looks::Cut) -> Result<Arc<SoldierBank>, i32> {
+    let game = soldier_bank(iso_path)?;
+    if (shape, cut) == (looks::Shape::Average, looks::Cut::Short) {
+        return Ok(game);
+    }
+    let key = (iso_path.to_string(), shape, cut);
+    if let Some(b) = lock().look_banks.get(&key) {
+        return Ok(b.clone());
+    }
+    let b = Arc::new(looks::build(&game, shape, cut));
+    lock().look_banks.insert(key, b.clone());
+    Ok(b)
+}
+
+/// The colour maps of the merc looks, from the palette of tileset 0 and the remap tables of the CD (a look keeps its
+/// colours with a changed game folder).
+pub fn look_colours(iso_path: &str) -> Result<Arc<looks::Colours>, i32> {
+    if let Some(c) = lock().look_colours.get(iso_path) {
+        return Ok(c.clone());
+    }
+    let mut iso = Iso::open(iso_path).map_err(|_| E_FILE)?;
+    let pal = load_palette_in(&mut iso, 0, None).map_err(|_| E_FILE)?;
+    let c = Arc::new(looks::Colours::new(&pal, &common_in(iso_path, None)?.remap));
+    lock().look_colours.insert(iso_path.to_string(), c.clone());
+    Ok(c)
+}
+
+/// The bank and the colour map of a merc look; None = a file does not load, the soldier keeps the game's body.
+pub fn look_art(iso_path: &str, want: &soldier::LookWanted) -> Option<soldier::LookArt> {
+    let look = want.look;
+    let bank = look_bank(iso_path, look.shape, look.cut).ok()?;
+    let map = *look_colours(iso_path).ok()?.map(look.skin, look.hair);
+    // no merc has both a hat and long hair
+    let top = want.hat.is_some() || look.cut == looks::Cut::Long;
+    let hat = if top { look_top(iso_path, look, want.hat, want.selected).ok() } else { None };
+    Some(soldier::LookArt { bank, map, hat })
+}
+
+/// The pixels on top of a merc look over every frame: the hat (looks/hats.rs), or with no hat the soft long hair (looks/hair.rs), built at the first use and then kept: one layer for the
+/// outfit table of the merc, one for his table when he is selected (+ 8).
+pub fn look_top(iso_path: &str, look: &looks::Look, hat: Option<looks::Hat>, selected: bool) -> Result<Arc<looks::HatLayer>, i32> {
+    let key = (iso_path.to_string(), *look, hat, selected);
+    if let Some(l) = lock().look_tops.get(&key) {
+        return Ok(l.clone());
+    }
+    let bank = look_bank(iso_path, look.shape, look.cut)?;
+    let mut iso = Iso::open(iso_path).map_err(|_| E_FILE)?;
+    let pal = load_palette_in(&mut iso, 0, None).map_err(|_| E_FILE)?;
+    let table = looks::outfit_table(look.colour) + if selected { 8 } else { 0 };
+    let shown = looks::shown_colours(look_colours(iso_path)?.map(look.skin, look.hair), &common_in(iso_path, None)?.remap[table as usize]);
+    let l = Arc::new(match hat {
+        Some(hat) => looks::hat_layer(&bank, hat, &shown, &pal),
+        None => looks::hair_layer(&bank, look.hair, &shown, &pal),
+    });
+    lock().look_tops.insert(key, l.clone());
+    Ok(l)
+}
+
+/// The mod `merc_looks` (Insert #16906, live): the A.I.M. mercs have their own bodies, haircuts and colours.
+pub fn merc_looks_on() -> bool {
+    config::on(config::MERC_LOOKS)
 }
 
 /// The effect pictures (combat.md "Drawing the effect records") of the MAIN.DAT beside JA.EXE.

@@ -13,9 +13,10 @@
 //! The recorder only reads the world: it draws no random number and writes nothing into the world, so play with
 //! and without it is the same (validate/record_diff.py). Off by default. An error: one stderr line, play goes on.
 
+use crate::logout::LogFile;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// The port commit, from .git at build time (build.rs); "unknown" outside a git tree.
 pub const COMMIT: &str = env!("JA1_COMMIT");
@@ -37,7 +38,7 @@ fn session_text(t: u64) -> String {
 
 struct Rec {
     dir: PathBuf,
-    events: Option<std::fs::File>,
+    events: Option<Arc<LogFile>>,
     started: bool,
 }
 
@@ -54,10 +55,9 @@ fn with<R>(f: impl FnOnce(&mut Rec) -> R) -> Option<R> {
             }
             let p = dir.join("events.log");
             let events = match std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-                Ok(mut f) => {
-                    if let Err(e) = writeln!(f, "{}", session_line()) {
-                        crate::elog!("record: {}: {}", p.display(), e);
-                    }
+                Ok(f) => {
+                    let f = LogFile::new(f, p.display().to_string());
+                    f.line(&session_line());
                     Some(f)
                 }
                 Err(e) => {
@@ -80,11 +80,8 @@ pub fn on() -> bool {
 /// event log mod is on (part 2).
 pub fn event(line: &str) {
     let full = with(|r| {
-        if let Some(f) = r.events.as_mut() {
-            if let Err(e) = writeln!(f, "{}", line) {
-                crate::elog!("record: events.log: {}", e);
-                r.events = None;
-            }
+        if let Some(f) = &r.events {
+            f.line(line);
         }
     });
     if full.is_none() && crate::eventlog::on() {
@@ -100,7 +97,7 @@ pub fn event(line: &str) {
 /// (append); an error: one stderr line, no more tries in this folder.
 struct GameLog {
     dir: PathBuf,
-    file: Option<std::fs::File>,
+    file: Option<Arc<LogFile>>,
     failed: bool,
 }
 
@@ -112,13 +109,10 @@ impl GameLog {
         if self.file.is_none() {
             let p = self.dir.join("events.log");
             match std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-                Ok(mut f) => {
+                Ok(f) => {
+                    let f = LogFile::new(f, p.display().to_string());
                     // Insert #16426 part 3: the first line each time the game opens the file (file only, not stderr).
-                    if let Err(e) = writeln!(f, "{}", session_line()) {
-                        crate::elog!("record: {}: {}", p.display(), e);
-                        self.failed = true;
-                        return;
-                    }
+                    f.line(&session_line());
                     self.file = Some(f)
                 }
                 Err(e) => {
@@ -128,10 +122,8 @@ impl GameLog {
                 }
             }
         }
-        if let Err(e) = writeln!(self.file.as_mut().unwrap(), "{}", line) {
-            crate::elog!("record: {}: {}", self.dir.join("events.log").display(), e);
-            self.file = None;
-            self.failed = true;
+        if let Some(f) = &self.file {
+            f.line(line);
         }
     }
 }
@@ -139,8 +131,9 @@ impl GameLog {
 static LOG: Mutex<Option<GameLog>> = Mutex::new(None);
 
 /// The events.log that `event` writes now (`JA1_RECORD_DIR`, else the game folder while the event log mod is on);
-/// the log window reads its span back from it (Insert #15332 part 4).
+/// the log window reads its span back from it (Insert #15332 part 4), so the lines that wait go out first.
 pub fn events_path() -> Option<PathBuf> {
+    crate::logout::flush();
     if let Some(p) = with(|r| r.dir.join("events.log")) {
         return Some(p);
     }
@@ -309,6 +302,7 @@ mod tests {
         drop(l);
         let mut l = GameLog { dir: d.clone(), file: None, failed: false };
         l.write("ev load day day 2");
+        crate::logout::flush();
         let text = std::fs::read_to_string(d.join("events.log")).unwrap();
         // Insert #16426 part 3: each open writes one `ev session` line first (left out of the compare).
         let lines: Vec<&str> = text.lines().collect();
@@ -320,5 +314,16 @@ mod tests {
         bad.write("ev day 3");
         assert!(bad.failed && bad.file.is_none());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Insert #17281 part 5: with JA1_RECORD_DIR the log window reads the events.log of that folder.
+    #[test]
+    fn events_path_is_in_the_record_folder() {
+        crate::sidesave::run_alone("record::tests::events_path_is_in_the_record_folder", || {
+            let d = std::env::temp_dir().join(format!("ja1recpath_{}", std::process::id()));
+            std::env::set_var("JA1_RECORD_DIR", &d);
+            assert_eq!(events_path(), Some(d.join("events.log")));
+            std::fs::remove_dir_all(&d).unwrap();
+        });
     }
 }

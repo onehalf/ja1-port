@@ -850,6 +850,7 @@ impl Play {
 
     /// Play goes on from the seed at the end of the sector entry.
     pub fn new(seed: u32) -> Play {
+        crate::shotkeep::clear();
         Play { host: PlayHost::new(seed), quick_restored: false, left: false, leave_held: false, passes: 0, inv_blink: 0, inv_last: None, last_box: None, last_battle: None, last_battle_dark: false, stat_shown: None, ctl: None, ctl_log: None, last_balloon: None, last_santino: false, last_door_film: None, last_anim_popup: None, last_guide: None, day: Default::default(), files: None,
                keep_frame: false, frame_world: None, aborted: None, quick: None, traversed: None, moved: false, cursor: Default::default(), hover: Default::default(),
                key_flags: 0, key_latches: Default::default(), mouse: None, mouse_held: false, hover_per_tick: 0, right_held: false, turn_warn: 0, look_view: false, popup: None, last_popup: None, debug_msgs: Vec::new(), last_pages: None, again: false, last_again: false, ov: Default::default(), ov_jump: None, pause: Default::default(), mouse_px: crate::uirevamp::GamePx::Frame(160, 100), held_off: false, mouse_out: false, edge_out: None, edge_band: None, slot_pt: None, slots: Default::default(), cont: 0x40, face_press: false, mouse_warp: None, mouse_refresh: false, drag: None, drag_value: None, drag_end: false, drag_tail_done: false, wait: None, shift_alt: (false, false), gv_t3: None, version: "", scroll: Default::default(), amap: None, gmap: None, amap_last: None, micky_last: None }
@@ -940,7 +941,7 @@ impl Play {
             self.leave_held = false;
             self.host.squad_play = self as *mut Play;
             self.host.squad_world = w as *mut World;
-            Session::new(w, &mut self.host).leave_path();
+            Session::new(w, &mut self.host).leave_path(self.files.as_ref().map(|f| f.0.as_str()));
             self.host.squad_play = std::ptr::null_mut();
             self.host.squad_world = std::ptr::null_mut();
             self.left = true;
@@ -1658,6 +1659,12 @@ impl Play {
         if let Some((slot, mode)) = s.take_click_panel() {
             s.apply_click_panel(&mut self.cursor, slot, mode);
         }
+        // Port fix P30: a fire order that came while the merc's last shot was not out yet.
+        if !self.pause.paused {
+            if let Some(m) = s.kept_orders(&mut self.cursor, &mut self.hover, ticks as i32) {
+                status = Some(m);
+            }
+        }
         timer_ticks(&mut s, &mut self.pause, &mut self.cursor, &mut self.scroll, &mut self.day.lines, ticks as u64);
         // panel.md "Pause (key P) and the clock": the loop's blink step.
         self.pause.pass();
@@ -1720,7 +1727,7 @@ impl Play {
                 self.leave_held = true;
             } else {
                 // world_load.md section 8: the sector ends; Leave path runs once, then play stops.
-                s.leave_path();
+                s.leave_path(self.files.as_ref().map(|f| f.0.as_str()));
                 self.left = true;
             }
         }
@@ -1861,8 +1868,7 @@ impl Play {
                 self.last_box = Some(t);
             }
         }
-        if let Some((t, _)) = self.host.msg_box.take() {
-            crate::events::out(&format!("ev msg {}", t));
+        if let Some((t, _)) = self.host.msg_take() {
             self.day.lines.push(format!("msgbox {}", t));
             self.last_box = Some(t);
         }

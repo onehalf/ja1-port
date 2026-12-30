@@ -488,6 +488,7 @@ mod show_tests {
             ("fn play_modals", "fade (frame)"),
             ("fn play_modals", "fade (frame)"),
             ("fn play_modals", "fade (frame)"),
+            ("fn play_modals", "fade (frame)"),            // #91: a kept set from the restore list
             ("fn play_map", "fade (frame)"),
             ("fn play_map", "fade (frame)"),
             ("fn play_map", "fade (frame)"),
@@ -499,9 +500,9 @@ mod show_tests {
         ];
         let want: Vec<(String, String)> = want.iter().map(|&(k, r)| (k.to_string(), r.to_string())).collect();
         assert_eq!(got, want, "canvas pictures without a card changed");
-        // control panel (2), help card (2), question box, message box (2), say again, trav popup, menu list, battle box, debug page, anim popup,
+        // control panel (2), help card (2), question box, restore list, message box (3), say again, trav popup, menu list, battle box, debug page, anim popup,
         // merc balloon (2: show + face box), guide subtitle box in a sector (Show::Canvas)
-        assert_eq!(cards, 17, "canvas pictures through a card");
+        assert_eq!(cards, 19, "canvas pictures through a card");
     }
 
     #[test]
@@ -638,6 +639,8 @@ mod sdl_window_tests {
         the_end_show_fades_loads_effects_and_speaks();
         the_film_shows_draw_subtitles_by_the_option_and_captions();
         the_speech_waits_hold_until_the_buttons_are_up();
+        a_closed_window_ends_the_pay_balloon();
+        a_cut_voice_is_silent();
         let _g = SDL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         sdl2::hint::set_with_priority("SDL_VIDEODRIVER", "dummy", &sdl2::hint::Hint::Override);
         let sdl = sdl2::init().expect("sdl");
@@ -658,6 +661,10 @@ mod sdl_window_tests {
                                            keys: Default::default() };
             while sink.poll() {}
             assert!(!sink.poll(), "no input");
+            assert!(!sink.has_audio());
+            sink.audio = std::ptr::NonNull::dangling().as_ptr(); // only its null test is read
+            assert!(sink.has_audio());
+            sink.audio = std::ptr::null();
             es.push_event(Event::KeyDown { timestamp: 0, window_id: 0, keycode: Some(Keycode::A), scancode: Some(Scancode::A),
                                            keymod: Mod::NOMOD, repeat: false }).expect("push");
             assert!(sink.poll(), "a key");
@@ -666,6 +673,27 @@ mod sdl_window_tests {
                                                    clicks: 1, x: 10, y: 10 }).expect("push");
             assert!(sink.poll(), "a press");
         });
+    }
+
+    /// Insert #17281 part 5: the window closes while a merc speaks about his pay: the balloon says so (the program ends).
+    fn a_closed_window_ends_the_pay_balloon() {
+        let Some((iso, exe)) = files() else { return };
+        with_window(|cv, tex, ev| {
+            let es = sdl2::init().expect("sdl").event().expect("events");
+            es.push_event(sdl2::event::Event::Quit { timestamp: 0 }).expect("push");
+            let base = vec![0u8; (SW * SH) as usize];
+            assert!(!super::sup::pay_balloon(&iso, &exe, 0, 11, 28, b"X", false, true, &base, &[0; 768], cv, tex, ev));
+        });
+    }
+
+    /// Insert #17281 part 5: a key or a click at the end of a speech wait stops the voice.
+    fn a_cut_voice_is_silent() {
+        let Some((iso, exe)) = files() else { return };
+        let mut s = ja1front::sound::Sound::with_files(&iso, &exe);
+        s.cat_quote("PST", 28, 0);
+        assert!(s.speaking());
+        super::sup::voice_cut(&mut s);
+        assert!(!s.speaking());
     }
 
     /// Held buttons for the button-up wait: one (left, right) state per read, then both up.

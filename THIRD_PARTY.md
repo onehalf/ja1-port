@@ -10,7 +10,7 @@ uses. It lists:
 
 ## Libraries
 
-The release builds link these libraries into `ja1front`. All have licences that allow use in a GPL-3.0 program.
+The release builds link these libraries into `ja1-port` (crate `port/ja1front`). All have licences that allow use in a GPL-3.0 program.
 
 | Part | Licence | Source |
 | --- | --- | --- |
@@ -178,3 +178,7 @@ leaves. Level `off` and level `1.15m` do not change.
 | P26 | 71 | 2026-11-29 | Ivan's Russian lines get their right letters, and five English lines lose a doubled word or a misspelt word ("you you owe", "the the mother", "trespresses", "fledging", "jounals"). Text only: the voices do not change. |
 | P27 | 72 | 2026-12-04 | Guards on the way show once on the island map. Before, the guard screen and the map drew each walking guard twice, and a long row of guard marks ran into the next sector or off the map. |
 | P28 | 73 | 2026-12-22 | Closing a pick-up's inventory screen with a right click on the bottom strip while still holding the item selects the merc who picked it up, so the item cannot be dropped onto another merc's strip from across the map. |
+| P29 | 74 | 2026-12-26 | In the replay of the day, the red flag of real enemies rises before your squad marches in. A sector with no enemy shows no flag, and the flag of beaten attackers burns. |
+| P30 | 75 | 2026-12-27 | A second shot that you order while the first shot of the merc still runs is no longer lost. The merc fires it after the first bullet lands, and pays its AP only then. It does not go when the target is down or moved, or when you give the merc another order. |
+| P31 | 76 | 2026-12-28 | An enemy who climbs out of the water, or into it, while a comrade stands on the next tile no longer keeps the turn for ever. |
+| P32 | 77 | 2026-12-28 | An enemy with a knife no longer keeps the turn for ever when a comrade, whom you do not see, stands on the tile from which he wants to stab. He stabs from another side, or does something else. |

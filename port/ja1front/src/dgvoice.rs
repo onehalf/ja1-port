@@ -88,6 +88,13 @@ fn perk_line(cat: &str, p: u8, q: i32) -> bool {
     cat == "DAY" && p == ja1logic::perks::LARRY && q == PERK_Q && ja1logic::perks::merc_perks_on()
 }
 
+/// #76 merc_perks Sibling Rivalry: a Roachburn kid says DAY 2 when a kill makes him the only leader (death.rs). The
+/// JA1 line is a threat or "some action"; the DG line in that slot reports many enemies ("It's looking like a grunt
+/// farm!"), wrong after a kill (2026-12-26). So with merc_perks on the kids keep the JA1 line, text and voice.
+fn sibling_line(cat: &str, p: u8, q: i32) -> bool {
+    cat == "DAY" && q == ja1logic::perks::SIBLING_QUOTE && ja1logic::perks::is_kid(p)
+}
+
 /// aim::edt after it read the quote file `name` from the game folder `dir` or the CD: with the mod on, every line whose
 /// pick is DG gets the DG record.
 pub fn overlay(dir: &Path, name: &str, data: &mut [u8]) {
@@ -97,7 +104,7 @@ pub fn overlay(dir: &Path, name: &str, data: &mut [u8]) {
             with_alt(dir, k, |a| {
                 for p in 0..60u8 {
                     for q in 0..js as i32 {
-                        if has_alt(a, js, p, q) && pick(k, p, q) {
+                        if has_alt(a, js, p, q) && pick(k, p, q) && !sibling_line(FILES[k].0, p, q) {
                             let at = 200 * (js * p as usize + q as usize);
                             if let Some(d) = data.get_mut(at..at + 200) {
                                 d.copy_from_slice(&a[at..at + 200]);
@@ -126,7 +133,7 @@ pub fn voice_archive(dir: &Path, cat: &str, p: u8, q: i32) -> Option<Vec<u8>> {
             return Some(a);
         }
     }
-    if !on() || p >= 60 {
+    if !on() || p >= 60 || sibling_line(cat, p, q) {
         return None;
     }
     let k = cat_index(cat)?;
@@ -153,6 +160,55 @@ pub fn snds_member(dir: &Path, p: u8, member: &str) -> Option<Vec<u8>> {
     }
     let arc = crate::datacache::read(dir.join("DGALT").join("SNDS").join(p.to_string())).ok()?;
     crate::panel::archive_member(&arc, member).ok()
+}
+
+/// Mod `dg_lines` (#137 c17363, ja1logic dglines.rs): the Deadly Games DAY lines for events that JA1 has no line for:
+/// a kill, a bleeding wound, a near miss. The converter writes them for the 60 + 9 mercs: DGALT/LINES.EDT (record
+/// `LINES.len() * p + k`, 200 bytes) and DGALT/LINES/<p> (member `<p>DAY<q>.8`).
+/// It is a voice and a line of the event log, no balloon: a balloon stops the game and moves the view.
+pub const LINES: [i32; 3] = [ja1logic::dglines::KILL, ja1logic::dglines::BLEED, ja1logic::dglines::NEAR_MISS];
+
+/// The lines said: (day, profile, line). Each merc says each line once per day at most. Not in a save: a new program
+/// start forgets it.
+static SAID: Mutex<Option<std::collections::HashSet<(i32, u8, i32)>>> = Mutex::new(None);
+/// The mod's own random numbers (never the game's); JA1_DG_LINES_SEED fixes them for tests.
+static LINE_RNG: AtomicU64 = AtomicU64::new(0);
+
+/// Does an event play its line? 1 in 2, so the first kill of each day is not always followed by the line.
+fn line_roll() -> bool {
+    let fixed = || std::env::var("JA1_DG_LINES_SEED").ok().and_then(|v| v.parse::<u64>().ok());
+    let s = match LINE_RNG.load(Ordering::Relaxed) {
+        0 => fixed().unwrap_or_else(|| splitmix(seed())),
+        s => s,
+    };
+    let s = splitmix(s).max(1);
+    LINE_RNG.store(s, Ordering::Relaxed);
+    s >> 63 == 1
+}
+
+/// Host op 360: may merc `p` say line `q` on `day` now (not said today, and the roll says yes)?
+pub fn line_wanted(day: i32, p: u8, q: i32) -> bool {
+    let said = SAID.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.contains(&(day, p, q)));
+    LINES.contains(&q) && !said && line_roll()
+}
+
+/// Merc `p` said line `q` on `day`.
+pub fn line_said(day: i32, p: u8, q: i32) {
+    SAID.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((day, p, q));
+}
+
+/// The 200-byte text record of line `q` of merc `p`; None without the file or the text.
+pub fn line_record(dir: &Path, p: u8, q: i32) -> Option<Vec<u8>> {
+    let k = LINES.iter().position(|&l| l == q)?;
+    let t = crate::datacache::read(dir.join("DGALT").join("LINES.EDT")).ok()?;
+    let at = 200 * (LINES.len() * p as usize + k);
+    t.get(at..at + 200).filter(|r| r[0] != 0).map(|r| r.to_vec())
+}
+
+/// The voice of line `q` of merc `p` (22050 Hz); None without it.
+pub fn line_voice(dir: &Path, p: u8, q: i32) -> Option<Vec<u8>> {
+    let a = crate::datacache::file(&dir.join("DGALT").join("LINES").join(p.to_string())).ok()?;
+    crate::panel::archive_member(&a, &format!("{}DAY{}.8", p, q)).ok().filter(|v| !v.is_empty())
 }
 
 #[cfg(test)]
@@ -203,5 +259,58 @@ mod tests {
         let (b, v) = run(true, &dir.join("nothing"));
         assert_eq!((b == base, v), (true, (None, None, None)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Sibling Rivalry: with dg_voices and merc_perks on, DAY 2 of Gary, Larry and Sparky is the JA1 line at every pick, text
+    /// and voice; another merc, another line and merc_perks off still get the DG line.
+    #[test]
+    fn the_brothers_keep_the_ja1_line_after_a_kill() {
+        crate::sidesave::run_alone("dgvoice::tests::the_brothers_keep_the_ja1_line_after_a_kill", || {
+            std::env::set_var("JA1_DG_VOICES", "1");
+            assert!(on());
+            let dir = std::env::temp_dir().join(format!("ja1_sibline_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("DGALT").join("DAY")).unwrap();
+            std::fs::write(dir.join("DGALT").join("DAYQUOTE.EDT"), vec![9u8; 200 * 33 * 60]).unwrap();
+            for p in [1u8, 2, 12, 53] {
+                std::fs::write(dir.join("DGALT").join("DAY").join(p.to_string()), b"dg").unwrap();
+            }
+            // How often (text, voice) of the line is DG over 64 seeds.
+            let count = |p: u8, q: i32| {
+                let mut n = (0, 0);
+                for _ in 0..64 {
+                    reroll();
+                    let mut b = vec![1u8; 200 * 33 * 60];
+                    overlay(&dir, "DAYQUOTE.EDT", &mut b);
+                    n.0 += (b[200 * (33 * p as usize + q as usize)] == 9) as i32;
+                    n.1 += voice_archive(&dir, "DAY", p, q).is_some() as i32;
+                }
+                n
+            };
+            ja1logic::perks::merc_perks_set(true);
+            assert_eq!([1, 12, 53].map(|p| count(p, 2)), [(0, 0); 3]);
+            for (p, q) in [(1, 1), (12, 22), (2, 2)] {
+                let n = count(p, q);
+                assert!(n.0 > 0 && n.0 == n.1, "merc {p} line {q}: {n:?}");
+            }
+            ja1logic::perks::merc_perks_set(false);
+            assert!(count(1, 2).0 > 0 && count(12, 2).1 > 0);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    /// dg_lines: one line per merc and day once it is said; an event that the roll drops can come again.
+    #[test]
+    fn a_line_comes_once_per_merc_and_day() {
+        crate::sidesave::run_alone("dgvoice::tests::a_line_comes_once_per_merc_and_day", || {
+            let n = (0..400).filter(|_| line_wanted(3, 5, 40)).count();
+            assert!((140..260).contains(&n), "{n} of 400");
+            line_said(3, 5, 40);
+            assert!(!(0..64).any(|_| line_wanted(3, 5, 40)));
+            for (d, p, q) in [(4, 5, 40), (3, 6, 40), (3, 5, 28)] {
+                assert!((0..64).any(|_| line_wanted(d, p, q)), "{d} {p} {q}");
+            }
+            assert!(!(0..64).any(|_| line_wanted(3, 5, 17)), "a line that is not in the mod");
+        });
     }
 }

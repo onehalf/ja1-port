@@ -174,9 +174,6 @@ pub fn quick_rows(dir: &std::path::Path) -> Vec<QRow> {
     let qpath = crate::iso::any_case(&dir.join("QUICK.SAV"));
     let qbytes = std::fs::read(&qpath).ok();
     let sum = |b: &[u8]| crate::quicksave::summary(b, true);
-    let mtime = |p: &std::path::Path| {
-        std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())
-    };
     let qs = qbytes.as_deref().and_then(sum);
     let mut rows = vec![QRow {
         name: QUICK_ROW.into(),
@@ -187,7 +184,7 @@ pub fn quick_rows(dir: &std::path::Path) -> Vec<QRow> {
         },
         kept: None,
         team: qs.map(|s| s.team).unwrap_or_default(),
-        time_ns: mtime(&qpath),
+        time_ns: quickkeep::file_ns(&qpath).unwrap_or(0),
     }];
     for k in quickkeep::list(dir) {
         let b = std::fs::read(crate::iso::any_case(&k.folder.join("QUICK.SAV"))).ok();
@@ -1627,7 +1624,7 @@ mod tests {
             s.key(k, &mut st);
         }
         assert_eq!(click_plate(&mut s, GPlate::New, &mut st), Act::Game);
-        assert_eq!(tree(&saves.join("NEW")).keys().cloned().collect::<Vec<_>>(), [crate::games::INFO], "NEW: an empty game");
+        assert_eq!(tree(&saves.join("NEW")).keys().cloned().collect::<Vec<_>>(), [crate::gamecfg::FILE, crate::games::INFO], "NEW: an empty game with its settings");
     }
 
     /// Esc and Enter from each state of GAMES: the name entry (Esc = no; Enter on no name or a name in use = the red

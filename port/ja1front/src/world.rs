@@ -662,6 +662,11 @@ pub fn day_stats_of(soldiers: &[u8]) -> [[u8; 12]; 8] {
 }
 
 impl World {
+    /// Is the current sector safe (owned, no living enemy: ja1logic perks::alone_safe)?
+    pub fn sector_safe(&self) -> bool {
+        ja1logic::perks::alone_safe(&self.sector_state, self.cur_sector as usize)
+    }
+
     /// Sections 1-3 from the bytes of JA.EXE, DAT/JAGGED.DAT and a day save. No sector entry.
     pub fn from_files(exe: &[u8], jagged: &[u8], save: &[u8]) -> io::Result<World> {
         // X09: the Go Ahead rules follow the save byte 21286 (1.15m helper 0x54A70: Go Ahead when it is >= 2).
@@ -1310,6 +1315,8 @@ impl World {
         ja1logic::perks::dug_set(&[]); // Insert #14879: Dug In starts as "stepped"
         ja1logic::perks::murder_set(&[]); // Insert #15349: no kill, no pick
         ja1logic::perks::lazarus_set(&[]); // Insert #15515: no save used, no dying merc
+        ja1logic::perks::family_set(&[]); // Insert #17197 part 3: no dose given, no grief
+        ja1logic::perks::papa_set(&[]); // Insert #17197 part 4: Leon's line is not said
         ja1logic::perks::prank_set(&[]); // Insert #15515 part 5: no Prankster mark
         ja1logic::perks::in_out_set(&[]); // Insert #15515 part 6: no In and Out buff, no door used
         ja1logic::guns::volleys_clear(); // Insert #16242 part 2: no pellet in flight
@@ -1730,6 +1737,20 @@ pub fn clear_stash(counts: &mut [u8], records: &mut Vec<[u8; 3]>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Insert #17212: safe = the current sector is ours (byte 0 bit 0) with no living enemy (byte 1).
+    #[test]
+    fn safe_is_the_current_sector() {
+        let (exe, jag, save) = files(&[]);
+        let mut w = World::from_files(&exe, &jag, &save).unwrap();
+        w.cur_sector = 2;
+        w.sector_state.fill(0);
+        assert!(!w.sector_safe());
+        w.sector_state[18] = 1;
+        assert!(w.sector_safe());
+        w.sector_state[19] = 1;
+        assert!(!w.sector_safe());
+    }
 
     /// #76 Insert #14891: the trait ranks count from the start levels (profile +0x44) of the 1.13b EDT\NEWPROF.EDT:
     /// the Insert's table (16 trait mercs) as the port reads it.

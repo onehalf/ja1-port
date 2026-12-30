@@ -316,6 +316,9 @@ impl ja1front::eod::EodSink for WinEod {
     fn delay(&mut self, ms: u32) {
         ja1front::dostime::pause(std::time::Duration::from_millis(ms as u64));
     }
+    fn has_audio(&self) -> bool {
+        !self.audio.is_null()
+    }
     fn audio(&mut self, pcm: &[i16]) {
         // SAFETY: as above.
         if let Some(q) = unsafe { self.audio.as_ref() } {

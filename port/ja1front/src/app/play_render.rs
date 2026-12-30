@@ -200,8 +200,8 @@ pub(crate) fn play_render(st: &mut PlayWin<'_, '_>, pass: &PassFlags) -> LoopFlo
     // the switch view or a held button is up). Real time only: no game time, no random numbers.
     // The hover follows the mouse place only (a frame with the card held back keeps the hover and its "closed").
     let card_ok = st.stat_keys.is_none() && st.held.is_none() && st.switch_ui.is_none() && !st.play.mouse_out && !st.map.open;
-    let over = if ja1front::panel::spotted_eye_on() && st.e.world.opt_onscreen < 2 {
-        let socks = ja1front::panel::mark_sockets(&st.e.world.soldiers, &st.e.world.knowledge, &st.e.world.tiles);
+    let over = if ja1front::panel::mark_hover_runs(ja1front::panel::spotted_eye_on(), st.e.world.opt_onscreen) {
+        let socks = ja1front::panel::mark_sockets(&st.e.world.soldiers, &st.e.world.knowledge, &st.e.world.tiles, st.e.world.sector_safe());
         ja1front::panel::mark_hover_at(&socks, &st.e.world.soldiers, st.play.mouse_px.frame_or_out().0, st.play.mouse_px.frame_or_out().1)
     } else {
         None
@@ -229,12 +229,12 @@ pub(crate) fn play_render(st: &mut PlayWin<'_, '_>, pass: &PassFlags) -> LoopFlo
         if card_ok && !st.mark_shut && !st.play.mouse_held && ms >= ja1front::panel::MARK_CARD_MS {
             if !st.mark_open {
                 st.mark_open = true;
-                let rows = ja1front::panel::slot_marks(&st.e.world.soldiers, &st.e.world.knowledge, &st.e.world.tiles, m.slot).len();
+                let rows = ja1front::panel::slot_marks(&st.e.world.soldiers, &st.e.world.knowledge, &st.e.world.tiles, st.e.world.sector_safe(), m.slot).len();
                 ja1front::elog!("mark card {} rows {} after {}", m.slot, rows, ms);
             }
             // Insert #15263 part 2b: on the ui_revamp canvas the card opens above its slot (a canvas card); the
             // 320 x 200 frame keeps only the hover frame round the socket (the slot reaches the canvas).
-            let card_box = wide_wd.and_then(|_| ja1front::panel::mark_card_box(&st.e.world.soldiers, &st.e.world.knowledge, &st.e.world.tiles, m.slot));
+            let card_box = wide_wd.and_then(|_| ja1front::panel::mark_card_box(&st.e.world.soldiers, &st.e.world.knowledge, &st.e.world.tiles, st.e.world.sector_safe(), m.slot));
             let keep = card_box.map(|_| idx.clone());
             st.screen.mark_card(st.iso, st.exe, &st.e.world, &m, &mut idx).unwrap_or_else(|c| fail("mark card", c));
             if let (Some(wd), Some(r), Some(keep)) = (wide_wd, card_box, keep) {

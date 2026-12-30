@@ -481,6 +481,14 @@ impl Ai {
         let target = self.s16_at(0x124);
         // 1.
         if self.w_combat() {
+            // Port fix P32 (#2 row 77, #146 C): a walk to a stab (AI action 0xE with its task) that meets somebody would
+            // give the same order again at the walk end, at no AP, without end. The task ends and so does the turn
+            // (+0x197, as for a step with too few AP).
+            if self.s >= 8 && self.rd8(0x1D1) == 0xE && self.rd8(0x1A6) != 0 && crate::fanfix::port_on(32) {
+                self.clear_task();
+                self.wr8(0x1C1, 1);
+                self.wr8(0x197, 1);
+            }
             if tile == target {
                 self.u_tile_point_stop(1);
                 self.call(op::ANIM_STEP, &[slot]);
@@ -543,6 +551,14 @@ impl Ai {
                 let n = if g < 0x97 { 0x33 } else if g < 0x9A { 0x36 } else { 0x39 };
                 self.call(op::SET_ANIM, &[slot, n, 0, 0]);
             }
+        }
+        // Port fix P31 (#2 row 76, #146 A): a climb out of or into water (0x31, 0x32) cannot act, and its script moves on
+        // only in a walk step. A walk that ends in it (somebody stands on the next tile) refuses the stand animation
+        // above, and an enemy never thinks again. The stand animation of the soldier's ground starts with the reset flag.
+        if matches!(code, 0x31 | 0x32) && self.u_code() == code && crate::fanfix::port_on(31) {
+            let g = self.rd8(0x1B2);
+            let n = if !self.in_water() { 4 } else if g < 0x97 { 0x33 } else if g < 0x9A { 0x36 } else { 0x39 };
+            self.call(op::SET_ANIM, &[slot, n, 0, 1]);
         }
         // 2.
         self.call(op::STOP_ANIM, &[slot, self.u_stored_flag()]);
@@ -1590,7 +1606,7 @@ impl Ai {
         // 7. Forgetful merc (+0x19C 2): forgets where it was going.
         let lim = if self.w_combat() { 5 } else { 15 };
         // Mod merc_perks, Concussed (Insert #14780): a concussed merc runs the rule too (forget_roll; mod off = retail).
-        let roll = crate::perks::forget_roll(self.rd8(0x19C), self.rd8(0x179), unsafe { (*self.w).day });
+        let roll = crate::perks::forget_roll(self.rd8(0x19C), self.rd8(0x179), unsafe { (*self.w).day }, self.motel());
         if roll.is_some() && self.s < 8 && self.rd8(0x1AF) > lim && self.random(roll.unwrap_or(15)) == 0 {
             unsafe {
                 (*self.w).quote_slot = self.s as u8;
@@ -1741,9 +1757,8 @@ impl Ai {
         // 3.
         if self.s8(0x183) >= 15 {
             self.stand_up();
-            // Mod merc_perks (Speck rework 2026-12-04): a team merc's alone quote waits for the Nervous Alone bonus
-            // (ALONE_TURNS turn ends alone at Rank I, at once from Steady Alone), so the line and the + AP start
-            // together (the mod's count of mercs who can act). Mod off or slot 8+: the retail op 124 test.
+            // Mod merc_perks (Speck rework 2026-12-04): a team merc's alone quote waits until the trait is active
+            // (perks::alone_active), so the line, the mark and the + AP start together, once a day (Insert #17212). Mod off or slot 8+: the retail op 124 test.
             let perk_line = crate::perks::merc_perks_on() && self.s < 8;
             if self.rd8(0x19C) == 4
                 && unsafe { (*self.w).alone_warned } == 0

@@ -142,6 +142,7 @@ impl Ai {
         let slot = self.slot();
         // Mod gun_roles (Insert #16242 part 2): the other pellets of this shot (none = one retail bullet).
         let (burst, pellets) = crate::guns::volley_take(slot as usize, self.rd8(0));
+        crate::trace::attack::launch(self.s);
         // 1.
         if self.s8(1) < 0 {
             return;
@@ -163,7 +164,8 @@ impl Ai {
         crate::guns::round_set(self.s, crate::ammo::in_gun(self.rd8(0), self.rd8(9)));
         self.wr16(0x1E6, self.rd16(0xDC));
         if self.sh_item_type(self.rd8(0), 2) == KIND_THROW {
-            crate::trace::roll(crate::trace::Roll::Throw { by: slot as u8, item: self.rd8(0), tile: s16(self.rd16(0xDC) as i32) });
+            let id = crate::trace::attack::throw(self.s);
+            crate::trace::roll(crate::trace::Roll::Throw { by: slot as u8, item: self.rd8(0), tile: s16(self.rd16(0xDC) as i32), id });
         }
         self.wr8(0x1C6, self.rd8(0x1A1));
         self.wr8(0x1BE, 0);
@@ -486,6 +488,7 @@ impl Ai {
             self.wr16(0x132, NONE);
             self.wr8(0x1D6, 0);
         }
+        crate::trace::roll(crate::trace::Roll::Done { by: self.slot() as u8, id: crate::trace::attack::flies(self.s) }); // (fight log only)
         // 2.
         self.wr16(0xDC, NONE);
         unsafe { (*self.w).active_slot = NO_SLOT };
@@ -519,8 +522,9 @@ impl Ai {
         }
         let landed = self.call(op::LAND_ITEM, &[slot, t, it as i32, c, x, y]) as i32;
         let t = if crate::fanfix::on(52) { s16(landed) } else { t };
-        crate::trace::roll(crate::trace::Roll::Dud { by: slot as u8, item: it, tile: t });
+        crate::trace::roll(crate::trace::Roll::Dud { by: slot as u8, item: it, tile: t, id: crate::trace::attack::flies(self.s) });
         if self.roll_explode(c) {
+            crate::trace::attack::fuse(t, slot);
             self.impact_effect(t);
         }
         t
@@ -531,6 +535,15 @@ impl Ai {
     }
 
     pub(super) fn projectile_impact(&self, t: i32, x: i32, y: i32, hit: i32) {
+        // (fight log only: the attack of this bullet or item, and the end of an item with no explosion)
+        let (id, thrown) = (crate::trace::attack::flies(self.s), self.rd8(0x1C9) != 0);
+        let _run = crate::trace::attack::run(id);
+        self.impact(t, x, y, hit);
+        if thrown && id != 0 && !crate::trace::attack::explodes(id) {
+            crate::trace::roll(crate::trace::Roll::ThrowEnd { id });
+        }
+    }
+    fn impact(&self, t: i32, x: i32, y: i32, hit: i32) {
         let slot = self.slot();
         let t = s16(t);
         let (mut x, mut y) = (x, y);

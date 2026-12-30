@@ -228,9 +228,14 @@ impl Ctx {
         let b0 = Self::pl(k, 0);
         let t = if self.rd(b0) == 0x4B { self.rd(b0 + 2) as i8 as i32 } else { 0 };
         let mut p = t.wrapping_mul(v) / 100;
-        // Mod merc_perks (#76 Insert #14891): Speck's Steady Hands (Rank III) repairs x 3 / 2, after the tool kit factor.
-        if crate::perks::steady_hands(self.si(k, 0x179) as u8, self.si(k, 0x19C) as u8, lvl as u8) {
+        // Mod merc_perks (#76 Insert #14891): Speck repairs x 3 / 2 from Rank II (Insert
+        // #17216), after the tool kit factor.
+        if crate::perks::steady_alone(self.si(k, 0x179) as u8, self.si(k, 0x19C) as u8, lvl as u8) {
             p = p * crate::perks::HANDS_REPAIR.0 / crate::perks::HANDS_REPAIR.1;
+        }
+        // Mod merc_perks (Insert #17197 part 2): Sparky's Roach Motel, x 1.5 / 1.75 / 2 (the team counts, not the sector).
+        if self.s(k, 0x179) == crate::perks::SPARKY {
+            p = crate::perks::motel_repair(crate::perks::SPARKY, crate::perks::motel_rank(|j, o| self.s(j as i32, o)), p);
         }
         if p == 0 {
             return;
@@ -238,7 +243,7 @@ impl Ctx {
         let mut done = 0i32;
         // Fix the Unfixable Rank III: Boss's repair goes to condition 110 (own and team places), never past it.
         let top = crate::perks::repair_top(self.s(k, 0x179), lvl as u8);
-        if !self.fix_places(k, &mut p, &mut done, top) {
+        if !self.fix_places(k, k, &mut p, &mut done, top) {
             return self.stop_point();
         }
         // Mod merc_perks, Boss's Fix the Unfixable (Insert #15515 part 4, design #109 c15387): the points left go to
@@ -246,7 +251,7 @@ impl Ctx {
         let boss = crate::perks::team_repair(self.s(k, 0x179));
         if boss {
             for j in (0..8).filter(|&j| j != k && self.si(j, HP) > 0) {
-                if !self.fix_places(j, &mut p, &mut done, top) {
+                if !self.fix_places(k, j, &mut p, &mut done, top) {
                     return self.stop_point();
                 }
             }
@@ -270,10 +275,10 @@ impl Ctx {
         }
     }
 
-    /// Repair steps 2a..2c on places 1, 7..11 of soldier j with the points p (strategic.md "Repair"); false = a
+    /// Repair steps 2a..2c of soldier k on places 1, 7..11 of soldier j with the points p (strategic.md "Repair"); false = a
     /// stop point (n and p both negative). `top` = the condition the main item goes to: 100 (1.13b) or Boss's
     /// Rank III 110; with the mod on a condition already past `top` stays as it is (no wrap past 127).
-    fn fix_places(&self, j: i32, p: &mut i32, done: &mut i32, top: i32) -> bool {
+    fn fix_places(&self, k: i32, j: i32, p: &mut i32, done: &mut i32, top: i32) -> bool {
         for i in [1usize, 7, 8, 9, 10, 11] {
             let b = Self::pl(j, i);
             let ty = self.rd(b);
@@ -281,6 +286,7 @@ impl Ctx {
                 continue;
             }
             let q = self.rd(b + 1) as i8 as i32;
+            let (points, cond, jam) = (*done, self.rd(b + 2) as i8 as i32, q < 0 && *p >= 2);
             if q < 0 && *p >= 2 {
                 self.wr(b + 1, q.wrapping_neg() as u8);
                 *done += 2;
@@ -316,6 +322,12 @@ impl Ctx {
                         *p -= 1;
                     }
                 }
+            }
+            if *done != points {
+                crate::trace::roll(crate::trace::Roll::Repair {
+                    by: k as u8, to: j as u8, item: crate::guns::shown(ty, self.rd(b + 8)),
+                    cond: (cond, self.rd(b + 2) as i8 as i32), points: *done - points, jam,
+                });
             }
         }
         true

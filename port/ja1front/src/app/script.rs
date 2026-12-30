@@ -159,6 +159,7 @@ pub(crate) fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, ou
         }
     };
     let mut play = ja1front::play::Play::new(e.seed);
+    play.host.replay_events.append(&mut e.world.replay_log);
     play.day.save_dir = save_dir(None);
     ja1front::record::set_game_dir(play.day.save_dir.as_deref());
     // savegame.md "Which loads take Sound FX and Music from the file": at program start both are on (Music: unless
@@ -311,7 +312,7 @@ pub(crate) fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, ou
             let mut img = map.payday_img(w, None, view).unwrap_or_else(|c| fail("map", c));
             if let Some((_, x0, p, sub)) = said {
                 // The balloon at its full size (frame 4 of the slide), as it shows while the merc speaks.
-                let nick = w.profiles.get(p as usize * 0x5A..p as usize * 0x5A + 10).unwrap_or(&[]);
+                let nick = ja1front::aimgrid::nick_field(&w.profiles, p);
                 let (v, _) = ja1front::balloon::pay_screens(&map.iso, &map.exe, x0, p as u8, nick, sub, &img)
                     .unwrap_or_else(|c| fail("speech balloon", c));
                 img = v[if sub { 0 } else { 4 }].clone();
@@ -684,6 +685,16 @@ pub(crate) fn script(iso: &str, exe: &str, save: &str, seed: u32, path: &str, ou
         // Mods gun_roles and burst: the light and the smoke at the muzzle (shotpic.rs).
         for x in ja1logic::guns::flashes() {
             ja1front::elog!("screen flash {} at {} {} age {} smoke {}", x.slot, x.at.0, x.at.1, x.age, x.smoke as u8);
+        }
+        for x in ja1logic::guns::hit_numbers() {
+            ja1front::elog!("screen hit part {} -{} lane {} at {} {} age {}", x.to, x.damage, x.lane, x.at.0, x.at.1, x.age);
+        }
+        let (boxes, word) = ja1front::hitnum::SEEN.with(|s| s.borrow().clone());
+        for b in boxes {
+            ja1front::elog!("screen hit box {} {} {} {}", b.0, b.1, b.2, b.3);
+        }
+        if let Some(waits) = word {
+            ja1front::elog!("screen hover word {}", if waits { "waits" } else { "shown" });
         }
         // The effect records in use: count, kind (0 = a bullet puff / splash, its look's frame) and look.
         for k in 1..16usize {

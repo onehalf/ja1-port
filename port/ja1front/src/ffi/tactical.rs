@@ -43,7 +43,9 @@ unsafe fn render_scene(iso_path: &str, exe_path: &str, tileset: i32, sc: &Ja1fSc
     // Tables as the static scene uses them: table 28 is the tileset's (LST overrides); 29 already has its overrides.
     let mut remap = c.remap.clone();
     remap[28] = t.table28;
-    let env = SoldierEnv { bank: &bank, remap: &remap, seen, show_all: sc.show_all != 0, viewer: sc.viewer, selected: sc.selected, shade: sc.shade };
+    let art = |l: &crate::soldier::LookWanted| crate::look_art(iso_path, l);
+    let looks: Option<&dyn Fn(&crate::soldier::LookWanted) -> _> = if crate::merc_looks_on() { Some(&art) } else { None };
+    let env = SoldierEnv { bank: &bank, remap: &remap, seen, show_all: sc.show_all != 0, viewer: sc.viewer, selected: sc.selected, shade: sc.shade, looks };
     let soldiers = SceneSoldiers { env, records: std::cell::RefCell::new(records), script_words: words, texts: None };
     let scene = Scene { common: &c, exe: &e, ts: &t, sector: 1, c0, r0, cols, rows, tilemap: Some(tilemap), soldiers: Some(soldiers), cursor: None, lines: Vec::new(), portraits: None, fx: None, shadows: true, roofs: crate::debugkeys::roofs() != 0, dark: None, ground };
     Ok(scene.window())
@@ -119,6 +121,7 @@ pub unsafe extern "C" fn ja1f_hover(
             fast_fire: false,
             drag: 0,
             squad: 0,
+            aim_next: 0,
         };
         for _ in 0..n {
             hv.step(tile);
@@ -161,6 +164,7 @@ pub unsafe extern "C" fn ja1f_press_walks(
             fast_fire: false,
             drag: 0,
             squad: 0,
+            aim_next: 0,
         };
         hv.press_walks(tile) as i32
     })
@@ -275,6 +279,7 @@ pub unsafe extern "C" fn ja1f_click(
             fast_fire: fast_fire != 0,
             drag: 0,
             squad: 0,
+            aim_next: 0,
         };
         let scripted = |a: i32| match a {
             1 => cursor::Answer::Escape,

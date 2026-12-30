@@ -68,11 +68,13 @@ pub fn perk_dose(r: &[u8], profiles: &[u8], day: i32) -> Option<(usize, i32)> {
     ja1logic::perks::lab_dose_now(day, r, profiles.get(po..po + 0x5A)?)
 }
 
-/// Insert #15515 part 2 rest: tell perks which profiles the team records `soldiers` (8 x REC, in use = +0x182 != 0)
-/// hold, so Larry shows Sibling Rivalry only while Gary is on the team. Each screen that draws trait names calls it.
+/// Insert #15515 part 2 rest: tell perks which profiles the team records `soldiers` (8 x REC, in use = +0x182, alive = +0x183)
+/// hold, so Larry and Sparky show Sibling Rivalry only while another kid is on the team. Each screen that draws trait names calls it.
 pub fn sibling_team(soldiers: &[u8]) {
     ja1logic::perks::sibling_team_set((0..8).filter_map(|k| soldiers.get(k * REC..(k + 1) * REC))
-        .filter(|r| r[0x182] != 0).map(|r| r[0x179]));
+        .filter(|r| r[0x182] != 0 && r[0x183] as i8 > 0).map(|r| r[0x179]));
+    // Insert #17197 part 4: Roach Motel, with its rank, in place of Sibling Rivalry.
+    ja1logic::perks::motel_shown_set(ja1logic::perks::motel_rank(|k, o| soldiers.get(k * REC + o).copied().unwrap_or(0)));
 }
 
 /// #76 Insert #14316 todo 4: the TRAIT rows of record `r` (held stat card and inventory hover tip): one row per
@@ -87,7 +89,7 @@ pub fn trait_rows(r: &[u8]) -> Vec<(&'static str, String, u8)> {
     let rank = ja1logic::perks::rank_rec(r);
     let mut v: Vec<_> = shown.iter()
         .map(|t| {
-            let l = ja1logic::perks::rank_label(ja1logic::perks::short_name(t), rank).to_uppercase();
+            let l = ja1logic::perks::rank_label(ja1logic::perks::short_name(t), ja1logic::perks::shown_rank(t, rank)).to_uppercase();
             // Insert #15420: the name in the colour of its kind; the discover "?" keeps 41.
             let ink = panel::trait_ink_tac(&l, 41);
             ("TRAIT  :", l, ink)
@@ -361,15 +363,21 @@ impl Screen {
         Ok(Screen { faces, table0: c.remap[0], alive, profiles, lit, hover: 0xFF, cont: 0x40, combat_seen: 0, mouse_x: 0, pressed: None, menu_open: false, cursor: Default::default(), ov_cursor: None, enemy_track: Default::default() })
     }
 
-    /// panel.md "Faces": frame i of slot k's death morph into its face buffer (the window plays frames 0..9 at a loud
-    /// death); the buffer then counts as a dead face.
-    pub fn morph_frame(&mut self, iso: &str, exe: &str, w: &World, k: usize, i: usize) -> Result<(), i32> {
+    /// The death morph of slot k, read once for its 10 frames (`morph_frame`).
+    pub fn morph(iso: &str, exe: &str, w: &World, k: usize) -> Result<panel::Morph, i32> {
         if k >= 8 {
             return Err(crate::E_ARG);
         }
-        let n = w.soldiers[k * REC + 0x179] as i32;
-        let dir = std::path::Path::new(exe).parent();
-        panel::load_morph(iso, dir, n, i, &mut self.faces[k * 1024..(k + 1) * 1024])?;
+        panel::Morph::load(iso, std::path::Path::new(exe).parent(), w.soldiers[k * REC + 0x179] as i32)
+    }
+
+    /// panel.md "Faces": frame i of slot k's death morph into its face buffer (the window plays frames 0..9 at a loud
+    /// death); the buffer then counts as a dead face.
+    pub fn morph_frame(&mut self, m: &panel::Morph, k: usize, i: usize) -> Result<(), i32> {
+        if k >= 8 {
+            return Err(crate::E_ARG);
+        }
+        m.frame(i, &mut self.faces[k * 1024..(k + 1) * 1024])?;
         panel::drop_dead_face(k);
         self.alive[k] = false;
         Ok(())
@@ -460,7 +468,7 @@ impl Screen {
         let d = panel::panel_data(iso, exe)?;
         let mut table0 = self.table0;
         let mut p = Painter { d: &d, buf: frame, table0: &mut table0, table29: panel::table29(&c) };
-        panel::draw_mark_card(&mut p, &w.soldiers, &w.knowledge, &w.tiles, m);
+        panel::draw_mark_card(&mut p, &w.soldiers, &w.knowledge, &w.tiles, w.sector_safe(), m);
         Ok(())
     }
 
@@ -512,7 +520,8 @@ impl Screen {
         let c = common(iso)?;
         let d = panel::panel_data(iso, exe)?;
         let quotes = crate::eventlog::quotes(iso, exe);
-        let words = crate::eventlog::WorldWords { soldiers: &w.soldiers, quotes: &quotes };
+        let inv = crate::invdraw::inv_data(iso, exe)?;
+        let words = crate::eventlog::WorldWords { soldiers: &w.soldiers, quotes: &quotes, items: &inv.item_names };
         let rows = ((rect.3 - 8) / crate::eventlog::LINE_H) as usize;
         let lines = crate::eventlog::window_lines(&words, rows, crate::eventlog::chars(rect.2));
         let mut table0 = self.table0;
@@ -563,7 +572,7 @@ impl Screen {
         // #79 place C (Insert #14203 item 6, #14238 item 10): the words of the active merc marks as card rows (the
         // held card only, as the #73 rows; none while Shift+B hides the marks).
         if grow && panel::spotted_eye_on() && panel::marks_shown() && panel::marks_place() == 2 {
-            let marks = panel::slot_marks(&w.soldiers, &w.knowledge, &w.tiles, k as usize);
+            let marks = panel::slot_marks(&w.soldiers, &w.knowledge, &w.tiles, w.sector_safe(), k as usize);
             if !marks.is_empty() {
                 rows.get_or_insert_with(Vec::new).extend(marks.iter().map(|&m| (panel::mark_word(m), String::new(), panel::MARK_WORD)));
             }
@@ -707,7 +716,7 @@ impl Screen {
                 panel::draw_cont(&mut p, self.cont, &w.soldiers);
                 // #79 mod spotted_eye: the marks over the faces (and over "cont").
                 if panel::spotted_eye_on() {
-                    panel::draw_spotted(&mut p, &w.soldiers, &w.knowledge, &w.tiles);
+                    panel::draw_spotted(&mut p, &w.soldiers, &w.knowledge, &w.tiles, w.sector_safe());
                 }
             }
         }
@@ -723,6 +732,7 @@ impl Screen {
             // Item 5 (enemy_marks): the grey busts on the map under the row.
             if crate::enemyrow::marks_on() {
                 crate::enemyrow::draw_marks(&mut p, &rows, &w.soldiers, &w.tiles, (w.view_x, w.view_y, view_w, view_h), left, top);
+                crate::cursor::aim_label_again(p.buf, 320, (left, top));
             }
             // Insert #14955: with menu_bar on too, the row stands in the top strip. Insert #15263 part 2b: on the
             // ui_revamp canvas the map-corner row goes to the corner of the big view (main.rs), not into this frame.
@@ -828,6 +838,56 @@ mod tests {
         perks::merc_perks_set(false);
         assert_eq!(draw(&r), None);
         perks::found_clear();
+    }
+
+    /// Insert #15515 / #17197 part 4: Larry shows Sibling Rivalry while another living kid is on the team, and Roach
+    /// Motel while all three are; a kid with 0 health or in an empty slot does not count.
+    #[test]
+    fn the_kids_of_the_team() {
+        use ja1logic::perks;
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        perks::merc_perks_set(true);
+        perks::perk_display_set(0);
+        let mut s = vec![0u8; 8 * REC];
+        for (k, p) in [(1usize, perks::LARRY), (3, perks::GARY), (6, perks::SPARKY)] {
+            (s[k * REC + 0x182], s[k * REC + 0x179], s[k * REC + 0x183], s[k * REC + 0x192]) = (1, p, 60, 3);
+        }
+        let got = |s: &[u8]| {
+            sibling_team(s);
+            (perks::trait_shown(perks::LARRY, 0).contains(&"Sibling Rivalry"), perks::motel_shown(perks::LARRY) > 0)
+        };
+        let all = got(&s);
+        s[6 * REC + 0x182] = 0;
+        let two = got(&s);
+        s[3 * REC + 0x183] = 0;
+        let dead = got(&s);
+        s[3 * REC + 0x183] = 60;
+        s[3 * REC + 0x182] = 0;
+        let gone = got(&s);
+        sibling_team(&[]);
+        perks::merc_perks_set(false);
+        assert_eq!((all, two, dead, gone), ((false, true), (true, false), (false, false), (false, false)));
+    }
+
+    /// The death morph of slot 1: its own face, into its own buffer, which counts as dead after it.
+    #[test]
+    fn the_morph_of_a_slot() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        let (e, j, save) = crate::world::tests::files(&[]);
+        let mut w = World::from_files(&e, &j, &save).unwrap();
+        w.soldiers[..3 * REC].fill(0);
+        w.soldiers[REC + 0x179] = 5;
+        let m = Screen::morph(iso, exe, &w, 1).unwrap();
+        let (mut five, mut got) = (vec![0u8; 1024], vec![0u8; 1024]);
+        panel::Morph::load(iso, None, 5).unwrap().frame(4, &mut five).unwrap();
+        m.frame(4, &mut got).unwrap();
+        assert_eq!(got, five);
+        assert!(Screen::morph(iso, exe, &w, 8).is_err());
     }
 
     /// Ledger row ja1front:19246 (panel.md "The front-end's tactical screen"): only merc slots 0..7 start the stat popup.
@@ -968,10 +1028,21 @@ mod tests {
         // A loud death: the morph frame 0 is in the buffer; the next frame's update keeps it.
         let mut sc = Screen::new(&iso, &exe, &mut w).unwrap();
         panel::note_dead_face(0);
-        sc.morph_frame(&iso, &exe, &w, 0, 0).unwrap();
+        let looks = || crate::iso::LOOKUPS.with(|c| c.get());
+        let at = looks();
+        let morph = Screen::morph(&iso, &exe, &w, 0).unwrap();
+        assert_eq!(looks() - at, 1, "the morph file is looked up once");
+        assert!(Screen::morph(&iso, &exe, &w, 8).is_err() && sc.morph_frame(&morph, 8, 0).is_err());
+        sc.morph_frame(&morph, 0, 0).unwrap();
         let f0 = sc.faces[..1024].to_vec();
         sc.update_faces(&iso, &exe, &w).unwrap();
         assert!(sc.faces[..1024] == f0[..] && f0 != skull, "the morph frame 0 stays");
+        for i in 1..10 {
+            sc.morph_frame(&morph, 0, i).unwrap();
+        }
+        assert_eq!(looks() - at, 1, "the 10 frames ask the disk no more (Insert #17281 part 2)");
+        let inner = |f: &[u8]| (2..27).flat_map(|r| f[r * 32 + 2..r * 32 + 30].to_vec()).collect::<Vec<_>>();
+        assert!(inner(&sc.faces[..1024]) == inner(&skull), "frame 9 is the face of a dead merc");
     }
 
     #[test]

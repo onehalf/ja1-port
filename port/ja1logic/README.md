@@ -23,6 +23,7 @@ These notes cover the first slices only: the AI, the animation, the sector start
 sector click. Each note names the source file, the spec section it came from, the new entry points, the new world
 fields and the host ops. "Op N is now a library op" means: the library runs its own code for that host op unless
 the op's bit is set in `host_ops`. The interface as it is today is in `docs/spec/port_api.md`.
+`Ja1World` grew after the sizes named below: it is 1152 bytes on x86-64 (the size test in `src/ai.rs`).
 
 The first slices (to 2026-10-29) were written only from `docs/spec/` and `defs/types.toml`, with no decompiler
 output; `// SPEC GAP:` marks places where the spec was silent. The first slice was terrain move codes, step AP

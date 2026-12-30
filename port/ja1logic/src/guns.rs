@@ -124,17 +124,17 @@ const fn burst(ap: i32, first: i32, recoil: i32, spread: u8) -> Option<Burst> {
 /// Damage, range, speed, extra AP; aim. Row k is item row `UZI_TYPE` + k of the front-end. The Python has a row per
 /// box: the base type of its entry says which box is in it.
 pub const GUNS: [Gun; 11] = [
-    Gun { burst: burst(BURST_AP, 5, 1, BURST_SPREAD), ..gun(ID_UZI, BERETTA, "Uzi 9mm", [UZI_DAMAGE, UZI_RANGE, 9, 1], 0) },
-    gun(ID_FAL, 10, "FN FAL", [40, 25, 9, 2], 0),
+    Gun { burst: burst(BURST_AP, 0, 1, BURST_SPREAD), ..gun(ID_UZI, BERETTA, "Uzi 9mm", [UZI_DAMAGE, UZI_RANGE, 9, 1], 0) },
+    Gun { burst: burst(4, 5, 2, 8), ..gun(ID_FAL, 10, "FN FAL", [48, 25, 9, 2], 0) },
     gun(1, 1, "Sharps", [34, 20, 5, 6], 20),
     gun(2, 1, "Winchester 66", [24, 18, 7, 1], 10),
     Gun { never_jams: true, ..gun(3, 1, "Python", [22, 14, 6, 2], 10) },
     Gun { never_jams: true, ..gun(3, MAGNUM, "Python", [31, 15, 6, 2], 10) },
     Gun { burst: burst(2, 0, 1, 10), ..gun(4, 2, "Thompson", [30, 12, 7, 1], 0) },
     Gun { burst: burst(3, 0, 1, 10), ..gun(6, BERETTA, "MP5", [24, 16, 8, 2], 5) },
-    Gun { pellets: Some((4, 22)), ..gun(7, 8, "Sawed-off", [18, 6, 7, 0], 0) },
+    Gun { pellets: Some((4, 22)), ..gun(7, 8, "Sawed-off", [28, 6, 7, 0], 0) },
     gun(8, 10, "Remington 700", [46, 30, 5, 6], 15),
-    Gun { burst: burst(3, 5, 1, 6), ..gun(9, 11, "Steyr AUG", [30, 18, 10, 2], 0) },
+    Gun { burst: burst(3, 5, 1, 6), ..gun(9, 11, "Steyr AUG", [40, 20, 10, 2], 0) },
 ];
 
 /// The Modified guns, in the order of `GUNS`, then the Modified Ithaca: row k is item row `UZI_TYPE` + `STORE_MOD` + k.
@@ -151,7 +151,7 @@ pub const MODS: [Gun; 12] = [
     GUNS[8],
     modified(9, "Mod. Remington"),
     modified(10, "Mod. Steyr AUG"),
-    Gun { pellets: Some((4, TIGHT_SPREAD)), ..gun(ID_SHOTGUN, SHOTGUN, "Mod. Ithaca", [16, 8 + TIGHT_RANGE, 5, 2], 0) },
+    Gun { pellets: Some((4, TIGHT_SPREAD)), ..gun(ID_SHOTGUN, SHOTGUN, "Mod. Ithaca", [24, 9 + TIGHT_RANGE, 5, 2], 0) },
 ];
 /// What steel does. A shotgun gets a tight barrel (range, spread in degrees); a gun with a burst loses its recoil; a rifle
 /// and the Python hit harder and shoot farther.
@@ -591,45 +591,93 @@ pub fn crate_place(n: i32, t: i32) -> u32 {
     (1 << 24) + ((n as u32) << 12) + t as u32
 }
 
-/// Insert #16616 part 1: the place of draw k of the cache of sector `s` (cur_sector): k 0 = does the sector get a
-/// cache, 1 = which candidate container (sector.rs `cache_tiles`: an empty closed container with a straight neighbour
-/// to stand on, no story tile), 2 = which gun, 3 = the condition, 4 = free (the ammo box tile of part 2, one box in
-/// the nearest other candidate, is deterministic). Above every map and crate place.
-pub fn cache_place(s: usize, k: u32) -> u32 {
-    (2 << 24) + (s as u32) * 16 + k
+/// Insert #17130 part 3: the place of draw k of the sure find `f` (0..9): k 0 = which free sector of its zone, 1 = which
+/// candidate container (sector.rs `cache_tiles`), 2 = the condition of the gun, 3 = the condition of the boxes. Above
+/// every map and crate place.
+pub fn find_place(f: usize, k: u32) -> u32 {
+    (2 << 24) + (f as u32) * 16 + k
 }
 
-/// Insert #16616 part 1: 1 in CACHE_ONE_IN first visits of a mid or high sector gets a cache (about 6 or 7 in a
-/// retail campaign: only 13 retail sectors have an empty closed container to put it in).
-pub const CACHE_ONE_IN: u32 = 2;
-/// The condition of the cache gun (the retail guns on objects in mid and high sectors have 66 to 98).
-pub const CACHE_CONDITION: std::ops::RangeInclusive<u8> = 70..=90;
-/// The guns a mid / high cache can hold (the Uzi only when `burst` is on; no Python, no Sawed-off). The cache gun is
-/// hidden from the ground view (byte 6 = 0xFF): the hand on the container finds it, as a retail container item.
-const CACHE_MID: [u8; 5] = [ID_SHARPS, ID_WINCHESTER, ID_THOMPSON, ID_MP5, ID_UZI];
-const CACHE_HIGH: [u8; 6] = [ID_THOMPSON, ID_MP5, ID_UZI, ID_FAL, ID_REMINGTON, ID_STEYR];
+/// A sure find: the gun, its base type (which names the ammo too), and the sectors (numbers as the player sees them) of its
+/// zone. The finds of one zone stand together. The Insert names sectors 7 and 52 too, but the only container there is the
+/// one of the Blight cure (sector.rs `QUEST_CACHE_SKIP`), so they can never hold a find.
+pub struct Find {
+    pub id: u8,
+    pub base: u8,
+    pub zone: &'static [u8],
+}
+const NEAR_HOME: &[u8] = &[19, 28, 30, 39, 47, 48, 49, 50, 58, 59];
+const LOWER_MIDDLE: &[u8] = &[26, 45, 46];
+const MIDDLE: &[u8] = &[17, 34, 44];
+const FAR_WEST: &[u8] = &[1, 2, 12, 13, 21, 23, 33, 51];
 
-/// The gun id and condition (70..=90) of the cache that sector `s` (cur_sector) gets in this campaign: None with the
-/// switch off, in a low load, or when the 1-in-CACHE_ONE_IN draw is not 0. Uses `campaign_draw` only. Only the first
-/// visit adds it (sector.rs `setup_sector` step 4b, `tmp == 0`), and never in a supply drop or plant sector.
-pub fn cache_gun(s: usize, tier: Tier) -> Option<(u8, u8)> {
-    if !more_guns_on() || tier == Tier::Low || campaign_draw(campaign(), cache_place(s, 0), CACHE_ONE_IN) != 0 {
-        return None;
-    }
-    let list: Vec<u8> = (if tier == Tier::High { &CACHE_HIGH[..] } else { &CACHE_MID[..] })
-        .iter()
-        .copied()
-        .filter(|&id| id != ID_UZI || burst_on())
-        .collect();
-    let id = list[campaign_draw(campaign(), cache_place(s, 2), list.len() as u32) as usize];
-    let (lo, hi) = (*CACHE_CONDITION.start(), *CACHE_CONDITION.end());
-    let cond = lo + campaign_draw(campaign(), cache_place(s, 3), (hi - lo + 1) as u32) as u8;
-    Some((id, cond))
+/// Each new gun lies hidden one time in a campaign (Insert #17130 part 3). The order is that of the bits of `finds_done`,
+/// which the side file keeps: do not change it. The Python takes the .357 (its first row in `GUNS` is the .38). The Uzi
+/// has no find: the Beretta of sector 17 is one (`map_uzi`).
+pub const FINDS: [Find; 9] = [
+    Find { id: ID_WINCHESTER, base: 1, zone: NEAR_HOME },
+    Find { id: ID_SAWED, base: 8, zone: NEAR_HOME },
+    Find { id: ID_THOMPSON, base: 2, zone: LOWER_MIDDLE },
+    Find { id: ID_SHARPS, base: 1, zone: LOWER_MIDDLE },
+    Find { id: ID_PYTHON, base: MAGNUM, zone: LOWER_MIDDLE },
+    Find { id: ID_MP5, base: BERETTA, zone: MIDDLE },
+    Find { id: ID_REMINGTON, base: 10, zone: FAR_WEST },
+    Find { id: ID_STEYR, base: 11, zone: FAR_WEST },
+    Find { id: ID_FAL, base: 10, zone: FAR_WEST },
+];
+/// The number of ammo boxes that lie with the gun, in one ground entry.
+pub const FIND_BOXES: u8 = 3;
+/// The condition of the gun and of its boxes (the retail guns on objects in mid and high sectors have 66 to 98).
+pub const FIND_CONDITION: std::ops::RangeInclusive<u8> = 70..=90;
+
+/// The sector (cur_sector) of find `f` in this campaign: the finds of a zone go to different sectors of it.
+pub fn find_sector(f: usize) -> usize {
+    let zone = FINDS[f].zone;
+    let first = FINDS.iter().position(|x| x.zone == zone).unwrap_or(f);
+    let mut free = zone.to_vec();
+    (first..f).for_each(|g| {
+        free.remove(campaign_draw(campaign(), find_place(g, 0), free.len() as u32) as usize);
+    });
+    free[campaign_draw(campaign(), find_place(f, 0), free.len() as u32) as usize] as usize - 1
 }
 
-/// The base item type of gun `id` (None: no such gun).
-pub fn base_of(id: u8) -> Option<u8> {
-    GUNS.iter().find(|g| g.id == id).map(|g| g.base)
+/// The find of sector `s` (cur_sector) in this campaign. None with the switch off.
+pub fn find_in(s: usize) -> Option<usize> {
+    (0..FINDS.len()).find(|&f| more_guns_on() && find_sector(f) == s)
+}
+
+fn find_condition(f: usize, k: u32) -> u8 {
+    let (lo, hi) = (*FIND_CONDITION.start(), *FIND_CONDITION.end());
+    lo + campaign_draw(campaign(), find_place(f, k), (hi - lo + 1) as u32) as u8
+}
+
+/// The ground entry of the gun of find `f`; `clip` = the rounds of a full clip of its base type.
+pub fn find_gun(f: usize, clip: u8) -> [u8; 12] {
+    let mut e = [0; 12];
+    (e[0], e[1], e[2], e[8]) = (FINDS[f].base, clip, find_condition(f, 2), mark_of(FINDS[f].id, false));
+    e
+}
+
+/// The ground entry of the ammo boxes of find `f`: normal boxes, so no unit byte is 11 or 12.
+pub fn find_boxes(f: usize) -> Option<[u8; 12]> {
+    let (mut e, c) = ([0; 12], find_condition(f, 3));
+    (e[0], e[1], e[2]) = (crate::micky::box_of(FINDS[f].base)?, FIND_BOXES, c);
+    e[8..8 + FIND_BOXES as usize - 1].fill(c);
+    Some(e)
+}
+
+/// What this campaign put on a map or gave already: bit f = the gun of find f, bit f + 9 = its boxes. The side file
+/// `.GUN` keeps it (gunsave.rs). A new game starts with 0.
+static FINDS_DONE: AtomicU32 = AtomicU32::new(0);
+pub const FIND_BITS: u32 = (1 << (2 * FINDS.len())) - 1;
+pub fn finds_done() -> u32 {
+    FINDS_DONE.load(Relaxed)
+}
+pub fn finds_set(bits: u32) {
+    FINDS_DONE.store(bits & FIND_BITS, Relaxed);
+}
+pub fn find_bit(f: usize, boxes: bool) -> u32 {
+    1 << (f + if boxes { FINDS.len() } else { 0 })
 }
 
 /// The new guns (not the Uzi, which has its own supply) whose base type is `gun`.
@@ -637,19 +685,34 @@ fn siblings(gun: u8) -> impl Iterator<Item = &'static Gun> + Clone {
     GUNS.iter().filter(move |g| g.base == gun && g.id != ID_UZI)
 }
 
-/// Byte +8 of the gun at `place` when it is a new gun in this campaign. A low load or the switch off: None (the
-/// retail gun stays). Mid and high: 2 in 5, the same draw for the same place.
+/// The new gun that can lie in the place of the retail `gun` (Insert #17130 part 2: a find is a step up): the Colt .45
+/// = Thompson, the Beretta = MP5, the Ruger = Python in a mid or high load; the M14 = FN FAL and the M16 = Steyr AUG
+/// in a high load only. The .38 and the two shotguns stay, and so does each gun of a low load.
+fn step_up(gun: u8, tier: Tier) -> Option<u8> {
+    match (gun, tier) {
+        (_, Tier::Low) => None,
+        (2, _) => Some(ID_THOMPSON),
+        (BERETTA, _) => Some(ID_MP5),
+        (MAGNUM, _) => Some(ID_PYTHON),
+        (10, Tier::High) => Some(ID_FAL),
+        (11, Tier::High) => Some(ID_STEYR),
+        _ => None,
+    }
+}
+
+/// Byte +8 of the gun at `place` when it is a new gun in this campaign: 2 in 5 of the guns that `step_up` names, the
+/// same draw for the same place. Else, or with the switch off: None (the retail gun stays).
 pub fn placed_gun(place: u32, gun: u8, tier: Tier) -> Option<u8> {
-    let n = siblings(gun).count() as u32;
-    if !more_guns_on() || tier == Tier::Low || n == 0 || campaign_draw(campaign(), place, MAP_OF) >= MAP_NEW {
+    if !more_guns_on() || campaign_draw(campaign(), place, MAP_OF) >= MAP_NEW {
         return None;
     }
-    siblings(gun).nth(campaign_draw(campaign(), place + (1 << 28), n) as usize).map(|g| mark_of(g.id, false))
+    step_up(gun, tier).map(|id| mark_of(id, false))
 }
 
 /// Byte +8 of the gun of an enemy of `level` (+0x192) who got `gun` (None = the retail gun): an Uzi (`enemy_uzi`),
-/// or 1 time in `UZI_ONE_IN` a new gun for the same box, every gun of the box (the SMGs, the Remington 700, the FN FAL
-/// and the Sawed-off included). Levels below `NEW_GUN_LEVEL`: None, with no draw. The Steyr AUG is never an enemy's.
+/// or 1 time in `UZI_ONE_IN` a new gun for the same box, every gun of the box (the SMGs, the Remington 700 and the
+/// Sawed-off included). Levels below `NEW_GUN_LEVEL`: None, with no draw. The FN FAL and the Steyr AUG are never an
+/// enemy's (Insert #17130 part 2).
 /// `random` is drawn only when the answer can be yes.
 pub fn enemy_gun(level: u8, gun: u8, mut random: impl FnMut(i32) -> i32) -> Option<u8> {
     if level < NEW_GUN_LEVEL {
@@ -658,7 +721,7 @@ pub fn enemy_gun(level: u8, gun: u8, mut random: impl FnMut(i32) -> i32) -> Opti
     if enemy_uzi(level, gun, &mut random) {
         return Some(UZI_MARK);
     }
-    let fit = siblings(gun).filter(|g| g.id != ID_STEYR);
+    let fit = siblings(gun).filter(|g| g.id != ID_STEYR && g.id != ID_FAL);
     let n = fit.clone().count() as i32;
     if !more_guns_on() || n == 0 || random(UZI_ONE_IN) != 0 {
         return None;
@@ -670,22 +733,37 @@ pub fn enemy_gun(level: u8, gun: u8, mut random: impl FnMut(i32) -> i32) -> Opti
 /// The extra id of `gun_drop` (Insert #16340 part 1). Setup tab CAMPAIGN, row "Gun drop"; JA1_GUN_DROP=1 or
 /// JA1_EXTRAS=X16. Needs no other switch.
 pub const GUN_DROP: u32 = 16;
-/// 1 dead enemy in `DROP_ONE_IN` drops the gun in his hand, in this condition.
+/// 1 dead enemy in `DROP_ONE_IN` drops the retail gun in his hand, in this condition.
 pub const DROP_ONE_IN: i32 = 10;
 pub const DROP_CONDITION: std::ops::RangeInclusive<i32> = 20..=50;
+/// The same for a gun of ours (Insert #17130 part 2), and the condition of the ammo box that comes with it.
+pub const DROP_NEW_ONE_IN: i32 = 3;
+pub const DROP_NEW_CONDITION: std::ops::RangeInclusive<i32> = 40..=70;
+pub const DROP_BOX_CONDITION: std::ops::RangeInclusive<i32> = 70..=100;
 
-/// The ground entry of the gun that a dead enemy drops: the gun in his `hand` (its 12 bytes), empty, worn, with its mark
-/// but not set to burst. None when the hand holds no gun, when one of his `pockets` (7, 8, 9) holds a gun, which 1.13b
-/// drops, and for 9 in 10 others. `random` is drawn only when the answer can be yes.
-pub fn dropped_gun(hand: &[u8; 12], pockets: [u8; 3], mut random: impl FnMut(i32) -> i32) -> Option<[u8; 12]> {
+/// The ground entries of the gun that a dead enemy drops: the gun in his `hand` (its 12 bytes), empty, worn, with its
+/// mark but not set to burst, and for a gun of ours one normal ammo box that fits it. None when the hand holds no gun,
+/// when one of his `pockets` (7, 8, 9) holds a gun, which 1.13b drops, and when the draw says no. `random` is drawn
+/// only when the answer can be yes.
+pub fn dropped_gun(hand: &[u8; 12], pockets: [u8; 3], mut random: impl FnMut(i32) -> i32) -> Option<([u8; 12], Option<[u8; 12]>)> {
     let gun = |t: u8| (1..=14).contains(&t);
-    if !crate::fanfix::extra_on(GUN_DROP) || !gun(hand[0]) || pockets.into_iter().any(gun) || random(DROP_ONE_IN) != 0 {
+    if !crate::fanfix::extra_on(GUN_DROP) || !gun(hand[0]) || pockets.into_iter().any(gun) {
         return None;
     }
-    let (lo, hi) = (*DROP_CONDITION.start(), *DROP_CONDITION.end());
+    let ours = of(hand[0], hand[8]).is_some();
+    let (one_in, worn) = if ours { (DROP_NEW_ONE_IN, DROP_NEW_CONDITION) } else { (DROP_ONE_IN, DROP_CONDITION) };
+    if random(one_in) != 0 {
+        return None;
+    }
+    let mut cond = |r: std::ops::RangeInclusive<i32>| (r.start() + random(r.end() - r.start() + 1)) as u8;
     let mut e = [0u8; 12];
-    (e[0], e[2], e[8]) = (hand[0], (lo + random(hi - lo + 1)) as u8, kept_mark(hand[0], hand[8]));
-    Some(e)
+    (e[0], e[2], e[8]) = (hand[0], cond(worn), kept_mark(hand[0], hand[8]));
+    let ammo = crate::micky::box_of(hand[0]).filter(|_| ours).map(|t| {
+        let mut b = [0u8; 12];
+        (b[0], b[1], b[2]) = (t, 1, cond(DROP_BOX_CONDITION));
+        b
+    });
+    Some((e, ammo))
 }
 
 /// Is the gun of this item row a pistol or a revolver (Tex's Quick Draw)? The Uzi counts as one, the other guns with a
@@ -730,11 +808,11 @@ pub struct Role {
 
 /// Insert #16242: part 1 = M14, Modified M14, M16, Modified M16; part 2 = Shotgun, Mossberg 590 (".12g Rifle") and
 /// Modified Mossberg ("Mod.12g Rifle"), damage per pellet. Insert #16342 part 4: Colt .45 and Modified .45; the
-/// damage of the two M16s = 1.13b (#16348). Clip and tracking stay.
+/// damage of the two M16s = 1.13b (#16348). Insert #17130 part 1: the shotguns are as strong as in 1.13b again. Clip and tracking stay.
 pub const ROLES: [Role; 9] = [
-    Role { item: 8, damage: 16, range: 8, speed: 5, extra_ap: 2 },
-    Role { item: 9, damage: 14, range: 10, speed: 7, extra_ap: 2 },
-    Role { item: 12, damage: 16, range: 12, speed: 7, extra_ap: 2 },
+    Role { item: 8, damage: 24, range: 9, speed: 5, extra_ap: 2 },
+    Role { item: 9, damage: 22, range: 12, speed: 7, extra_ap: 2 },
+    Role { item: 12, damage: 24, range: 14, speed: 7, extra_ap: 2 },
     Role { item: 2, damage: 26, range: 11, speed: 7, extra_ap: 1 },
     Role { item: 5, damage: 34, range: 14, speed: 7, extra_ap: 1 },
     Role { item: 10, damage: 42, range: 28, speed: 8, extra_ap: 3 },
@@ -774,6 +852,22 @@ pub fn pellets(shown: u8) -> Option<(u8, u8)> {
         MOD_COMBAT if attach_on() => Some((3, TIGHT_SPREAD)),
         9 | MOD_COMBAT => Some((3, 8)),
         _ => row(shown)?.pellets,
+    }
+}
+
+/// The damage of a bullet or pellet that soldier `slot` fires from the gun of item row `shown`; `table` = the number of the gun.
+/// Insert #17281 part 1: a pellet of an enemy (slot 40 to 47) keeps the damage from before Insert #17130. The rule belongs
+/// to the shooter: a merc with the gun of an enemy has the number of the gun. The real damage (`bullet_damage`) and the
+/// damage that the AI expects (`gun_damage`) both come from here.
+pub(crate) fn fired_damage(slot: usize, shown: u8, table: u8) -> u8 {
+    if !(40..48).contains(&slot) || !roles_on() {
+        return table;
+    }
+    match (shown, row(shown).map(|g| g.id)) {
+        (SHOTGUN | MOD_COMBAT, _) | (_, Some(ID_SHOTGUN)) => 16,
+        (9, _) => 14,
+        (_, Some(ID_SAWED)) => 18,
+        _ => table,
     }
 }
 
@@ -840,7 +934,26 @@ pub const TIPS: [[(i32, i32); 8]; 2] = [
 pub const SPARK_MS: i32 = 50;
 pub const SMOKE_MS: i32 = 450;
 
+/// For the drawing only: the number of one pellet or one bullet of a burst that hit a soldier (the maintainer 2026-12-27: each hit has
+/// its own number). The game state keeps the 1.13b number, there the sum of the attack.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HitNumber {
+    pub to: usize,
+    pub damage: i32,
+    /// The sum of the attack on this soldier up to this hit.
+    pub sum: i32,
+    /// The pixel point (+0x116, +0x118) of the soldier at the hit: the number stays there when he falls or walks.
+    pub at: (i32, i32),
+    /// The place in the group over the soldier, the first free one from 0.
+    pub lane: usize,
+    /// Game time since the hit (ms).
+    pub age: i32,
+}
+/// How long a number of a pellet or a burst bullet stays (ms).
+pub const NUMBER_MS: i32 = 800;
+
 thread_local! {
+    static NUMBERS: std::cell::RefCell<Vec<HitNumber>> = const { std::cell::RefCell::new(Vec::new()) };
     static FLASHES: std::cell::RefCell<Vec<Flash>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The item row of the gun that the slot fired last. (The record keeps only the item type, +0x1F5.)
     static SHOT: std::cell::Cell<[u8; 48]> = const { std::cell::Cell::new([0; 48]) };
@@ -877,9 +990,13 @@ pub(crate) fn round_set(slot: usize, kind: u8) {
 pub(crate) fn round(slot: usize) -> u8 {
     ROUND.with(|u| u.get().get(slot).copied()).unwrap_or(0)
 }
+/// The item row of the gun that `slot` fired last.
+pub(crate) fn shot_row(slot: usize) -> u8 {
+    SHOT.with(|u| u.get().get(slot).copied()).unwrap_or(0)
+}
 /// The gun of ours that fired the bullet of `slot` (None = a retail gun).
 pub(crate) fn shot_gun(slot: usize) -> Option<&'static Gun> {
-    row(SHOT.with(|u| u.get().get(slot).copied()).unwrap_or(0))
+    row(shot_row(slot))
 }
 
 /// An enemy fired his burst of this turn, or he won an interrupt against a merc.
@@ -900,8 +1017,25 @@ pub fn flash_add(f: Flash, off: (i32, i32)) {
     volley(f.slot, |v| v.muzzle = Some(Muzzle { at: f.at, off, burst: !f.smoke }));
     FLASHES.with(|l| l.borrow_mut().push(f));
 }
-/// Timer tick: the sparks and the smoke run on the clock of the effect pictures.
+pub(crate) fn number_add(to: usize, damage: i32, sum: i32, at: (i32, i32)) {
+    NUMBERS.with(|l| {
+        let mut l = l.borrow_mut();
+        let lane = (0..).find(|&k| !l.iter().any(|n| n.to == to && n.lane == k)).unwrap_or(0);
+        l.push(HitNumber { to, damage, sum, at, lane, age: 0 });
+    });
+}
+/// For the drawing: the numbers of the pellets and burst bullets now, oldest first.
+pub fn hit_numbers() -> Vec<HitNumber> {
+    NUMBERS.with(|l| l.borrow().clone())
+}
+/// Timer tick: the sparks, the smoke and the hit numbers run on the clock of the effect pictures.
 pub(crate) fn flash_tick(step: i32) {
+    NUMBERS.with(|l| {
+        l.borrow_mut().retain_mut(|n| {
+            n.age += step;
+            n.age < NUMBER_MS
+        })
+    });
     FLASHES.with(|l| {
         l.borrow_mut().retain_mut(|f| {
             f.age += step;
@@ -921,7 +1055,9 @@ pub fn muzzle(slot: usize) -> Option<Muzzle> {
 /// Forget every pellet: another game is loaded.
 pub fn volleys_clear() {
     crate::ai::barrels::clear();
+    crate::trace::attack::clear();
     FLASHES.with(|l| l.borrow_mut().clear());
+    NUMBERS.with(|l| l.borrow_mut().clear());
     burst_done_clear();
     SHOT.with(|u| u.set([0; 48]));
     ROUND.with(|u| u.set([0; 48]));
@@ -949,7 +1085,7 @@ pub(crate) fn others(slot: usize) -> usize {
     volley(slot, |v| v.others + v.queue.len())
 }
 /// The bullets of a burst that did not leave the gun yet.
-pub(crate) fn queued(slot: usize) -> usize {
+pub fn queued(slot: usize) -> usize {
     volley(slot, |v| v.queue.len())
 }
 pub(crate) fn queue_set(slot: usize, queue: Vec<Pellet>) {
@@ -1032,9 +1168,9 @@ mod tests {
                 5 => Some([34, 14, 7, 1]),
                 10 => Some([42, 28, 8, 3]),
                 13 => Some([46, 33, 8, 3]),
-                8 => Some([16, 8, 5, 2]),
-                9 => Some([14, 10, 7, 2]),
-                12 => Some([16, 12, 7, 2]),
+                8 => Some([24, 9, 5, 2]),
+                9 => Some([22, 12, 7, 2]),
+                12 => Some([24, 14, 7, 2]),
                 11 => Some([36, 20, 10, 2]),
                 14 => Some([40, 25, 10, 2]),
                 _ => None,
@@ -1052,10 +1188,12 @@ mod tests {
     fn numbers_of_the_burst_guns() {
         let b = |ap, first, recoil, spread| Some(Burst { ap, first, recoil, spread });
         for (id, n, aim, want) in [
-            (ID_UZI, [22, 12, 9, 1], 0, b(2, 5, 1, 10)),
+            (ID_UZI, [22, 12, 9, 1], 0, b(2, 0, 1, 10)),
             (ID_THOMPSON, [30, 12, 7, 1], 0, b(2, 0, 1, 10)),
             (ID_MP5, [24, 16, 8, 2], 5, b(3, 0, 1, 10)),
-            (ID_STEYR, [30, 18, 10, 2], 0, b(3, 5, 1, 6)),
+            (ID_STEYR, [40, 20, 10, 2], 0, b(3, 5, 1, 6)),
+            (ID_FAL, [48, 25, 9, 2], 0, b(4, 5, 2, 8)),
+            (ID_SAWED, [28, 6, 7, 0], 0, None),
         ] {
             let g = GUNS.iter().find(|g| g.id == id).unwrap();
             assert_eq!(([g.damage, g.range, g.speed, g.extra_ap], g.aim, g.burst), (n, aim, want), "{}", g.name);
@@ -1107,9 +1245,9 @@ mod tests {
         crate::fanfix::extra_set(old);
     }
 
-    /// Insert #16297 part 3 and #16608 part 1: a place gives the same gun for one seed; about 2 of 5 guns of a mid or
-    /// high load are new ones of the same box, each new gun of a box comes up, another seed gives another map. A low
-    /// load, a gun with no sibling, or the switch off: none.
+    /// Insert #16297 part 3, #16608 part 1 and #17130 part 2: a place gives the same gun for one seed; about 2 of 5 guns
+    /// of a mid or high load are the step up of the table, another seed gives another map. A low load, a gun that is not
+    /// in the table of its tier, or the switch off: none.
     #[test]
     fn campaign_seed_picks_the_map_guns() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1123,20 +1261,33 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         for gun in 0..=15u8 {
-            let want: std::collections::BTreeSet<u8> = GUNS.iter().filter(|g| g.base == gun && g.id != 5).map(|g| mark_of(g.id, false)).collect();
-            let a = map(1234, gun, Tier::Mid);
-            let n = a.iter().flatten().count();
-            assert_eq!(a.iter().flatten().copied().collect::<std::collections::BTreeSet<_>>(), want, "gun {gun}");
-            assert!(if want.is_empty() { n == 0 } else { (1080..1320).contains(&n) }, "gun {gun}: {n} of 3000");
-            assert_eq!(a, map(1234, gun, Tier::Mid));
-            assert_eq!(a, map(1234, gun, Tier::High), "high, gun {gun}");
-            assert!(want.is_empty() || a != map(1235, gun, Tier::Mid), "gun {gun}");
-            assert!(a.iter().flatten().all(|&m| of(gun, m).is_some_and(|g| g.base == gun)));
+            for tier in [Tier::Mid, Tier::High] {
+                let want = match gun {
+                    2 => Some(ID_THOMPSON),
+                    3 => Some(ID_MP5),
+                    4 => Some(ID_PYTHON),
+                    10 if tier == Tier::High => Some(ID_FAL),
+                    11 if tier == Tier::High => Some(ID_STEYR),
+                    _ => None,
+                }
+                .map(|id| mark_of(id, false));
+                let a = map(1234, gun, tier);
+                let n = a.iter().flatten().count();
+                assert!(a.iter().flatten().all(|&m| Some(m) == want), "{tier:?}, gun {gun}");
+                assert!(if want.is_none() { n == 0 } else { (1080..1320).contains(&n) }, "{tier:?}, gun {gun}: {n} of 3000");
+                assert_eq!(a, map(1234, gun, tier));
+                assert!(want.is_none() || a != map(1235, gun, tier), "{tier:?}, gun {gun}");
+                assert!(a.iter().flatten().all(|&m| of(gun, m).is_some_and(|g| g.base == gun)));
+                // one place, 2000 campaigns: only this pair
+                let seeds = (0..2000).filter_map(|k| { campaign_set(k); placed_gun(map_place(33, 4), gun, tier) }).collect::<Vec<_>>();
+                assert!(seeds.iter().all(|&m| Some(m) == want), "{tier:?}, gun {gun}, 2000 seeds");
+                assert!(if want.is_none() { seeds.is_empty() } else { (700..900).contains(&seeds.len()) }, "{tier:?}, gun {gun}: {}", seeds.len());
+            }
             assert!(map(1234, gun, Tier::Low).iter().all(Option::is_none), "low, gun {gun}");
         }
         for off in [1 << (GUN_ROLES - 1), 1 << (MORE_GUNS - 1), 0] {
             crate::fanfix::extra_set(off);
-            assert!((0..15).all(|g| map(1234, g, Tier::Mid).iter().all(Option::is_none)), "mask {off:#x}");
+            assert!((0..15).all(|g| map(1234, g, Tier::High).iter().all(Option::is_none)), "mask {off:#x}");
         }
         crate::fanfix::extra_set(old.0);
         campaign_set(old.1);
@@ -1144,7 +1295,8 @@ mod tests {
 
     /// Insert #16420: the FN FAL came in and the Snub went out, and the guns at the places of the other boxes stay: the
     /// sums (FNV of 3000 places) come from a1493792, before the change. Not in the list: the .38 (1) and the M14 (10).
-    /// Insert #16608 part 1: the tier is mid.
+    /// Insert #16608 part 1: the tier is mid. Insert #17130 part 2 kept the places of the .45, the 9 mm and the .357, which
+    /// have one new gun each; the Shotgun (8) and, in a mid load, the M16 (11) stay retail now, as the 9 always did.
     #[test]
     fn the_other_boxes_keep_their_map_guns() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1164,59 +1316,75 @@ mod tests {
             (2, [15303717035554803461, 11658040773145440851]),
             (3, [1984891123130130565, 7311232716600889851]),
             (4, [2679639802760234757, 3218617551860574503]),
-            (8, [2300372490756212933, 2733478782198865111]),
+            (8, [1049713259462413189, 1049713259462413189]),
             (9, [1049713259462413189, 1049713259462413189]),
-            (11, [3450952629492744581, 17261008184870071551]),
+            (11, [1049713259462413189, 1049713259462413189]),
         ];
         assert_eq!(got, want);
     }
 
-    /// Insert #16616 part 1: the cache gun of a sector. Low: none for seeds 0..999. Mid and high: only guns of the
-    /// list, each one comes up for some seed, the Uzi only with `burst`, about 1 in 2 sectors gets a cache, the same
-    /// seed and sector give the same answer; the switch off gives none. No cache place meets a map or crate place.
+    /// Insert #17130 part 3: in each campaign the 9 guns lie in 9 different sectors, each in its zone, and each sector of
+    /// a zone comes up. The same seed gives the same sectors. The gun is full, in condition 70 to 90, with its mark; 3
+    /// normal boxes fit it. The switch off gives none. No place of a find meets a map or crate place.
     #[test]
-    fn cache_guns_follow_the_tier_and_the_campaign_seed() {
+    fn each_new_gun_has_one_sure_find() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let old = (crate::fanfix::extra_mask(), campaign());
-        let more = 1u64 << (GUN_ROLES - 1) | 1 << (MORE_GUNS - 1);
-        let set = |burst: bool| crate::fanfix::extra_set(more | if burst { 1 << (BURST - 1) } else { 0 });
-        let bset = |v: &[u8]| v.iter().copied().collect::<std::collections::BTreeSet<u8>>();
-        let mid = bset(&[ID_SHARPS, ID_WINCHESTER, ID_THOMPSON, ID_MP5, ID_UZI]);
-        let high = bset(&[ID_THOMPSON, ID_MP5, ID_UZI, ID_FAL, ID_REMINGTON, ID_STEYR]);
-        for (tier, burst, want) in [(Tier::Mid, true, mid.clone()), (Tier::Mid, false, mid.difference(&bset(&[ID_UZI])).copied().collect()),
-                                    (Tier::High, true, high.clone()), (Tier::High, false, high.difference(&bset(&[ID_UZI])).copied().collect())] {
-            set(burst);
-            let mut seen = std::collections::BTreeSet::new();
-            for seed in 0..1000 {
-                campaign_set(seed);
-                if let Some((id, cond)) = cache_gun(33, tier) {
-                    assert!(CACHE_CONDITION.contains(&cond), "{tier:?} {burst} seed {seed}: condition {cond}");
-                    seen.insert(id);
-                }
+        crate::fanfix::extra_set(1 << (GUN_ROLES - 1) | 1 << (MORE_GUNS - 1));
+        let zone = |id: u8| -> &[u8] {
+            match id {
+                ID_WINCHESTER | ID_SAWED => &[19, 28, 30, 39, 47, 48, 49, 50, 58, 59],
+                ID_THOMPSON | ID_SHARPS | ID_PYTHON => &[26, 45, 46],
+                ID_MP5 => &[17, 34, 44],
+                ID_REMINGTON | ID_STEYR | ID_FAL => &[1, 2, 12, 13, 21, 23, 33, 51],
+                _ => panic!("gun {id}"),
             }
-            assert_eq!(seen, want, "{tier:?} burst {burst}");
-        }
-        set(true);
-        for seed in 0..1000 {
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let mut conditions = std::collections::BTreeSet::new();
+        for seed in 0..500 {
             campaign_set(seed);
-            assert_eq!(cache_gun(33, Tier::Low), None, "low seed {seed}");
+            let at: Vec<usize> = (0..9).map(find_sector).collect();
+            let finds: Vec<(usize, usize)> = (0..60).filter_map(|s| find_in(s).map(|f| (s, f))).collect();
+            assert_eq!(finds.len(), 9, "seed {seed}: two guns in one sector: {at:?}");
+            assert!(finds.iter().all(|&(s, f)| at[f] == s && zone(FINDS[f].id).contains(&(s as u8 + 1))), "seed {seed}: {at:?}");
+            seen.extend(finds.iter().map(|&(s, f)| (FINDS[f].id, s)));
+            for f in 0..9 {
+                let (g, b) = (find_gun(f, 6), find_boxes(f).unwrap());
+                assert_eq!(of(g[0], g[8]).map(|x| x.id), Some(FINDS[f].id));
+                let ammo = match FINDS[f].id {
+                    ID_WINCHESTER | ID_SHARPS => 0x36,
+                    ID_THOMPSON => 0x37,
+                    ID_MP5 => 0x38,
+                    ID_PYTHON => 0x39,
+                    ID_SAWED => 0x3B,
+                    ID_REMINGTON | ID_FAL => 0x3C,
+                    _ => 0x3D,
+                };
+                conditions.extend([g[2], b[2]]);
+                assert_eq!((g, b), ([g[0], 6, g[2], 0, 0, 0, 0, 0, g[8], 0, 0, 0], [ammo, 3, b[2], 0, 0, 0, 0, 0, b[2], b[2], 0, 0]));
+            }
         }
-        let n = (0..2000).filter(|&s| { campaign_set(s); cache_gun(33, Tier::Mid).is_some() }).count();
-        assert!((900..=1100).contains(&n), "cache share {n} of 2000");
+        let all: std::collections::BTreeSet<_> = FINDS.iter().flat_map(|x| zone(x.id).iter().map(|&s| (x.id, s as usize - 1))).collect();
+        assert_eq!((seen, FINDS.iter().map(|x| x.id).collect::<std::collections::BTreeSet<_>>().len()), (all, 9), "each gun in each sector of its zone");
+        assert!(conditions.iter().copied().eq(70..=90), "each condition from 70 to 90 comes up: {conditions:?}");
         campaign_set(1234);
-        let a = (cache_gun(33, Tier::Mid), cache_gun(33, Tier::High));
+        let a: Vec<usize> = (0..9).map(find_sector).collect();
+        campaign_set(1);
         campaign_set(1234);
-        assert_eq!(a, (cache_gun(33, Tier::Mid), cache_gun(33, Tier::High)), "same seed, same answer");
-        assert!(a.0.is_some() || cache_gun(0, Tier::Mid).is_some(), "no cache in 2000 seeds");
+        assert_eq!(a, (0..9).map(find_sector).collect::<Vec<_>>());
         for off in [1 << (GUN_ROLES - 1), 1 << (MORE_GUNS - 1), 0] {
             crate::fanfix::extra_set(off);
-            assert!((0..200).all(|s| { campaign_set(s); cache_gun(33, Tier::High).is_none() }), "mask {off:#x}");
+            assert!((0..60).all(|s| find_in(s).is_none()), "mask {off:#x}");
         }
-        // Places: map (s < 60, i < 64), crate (n < 100, t < 3136) and cache (s < 60, k < 5), each and + (1 << 28).
+        assert_eq!((0..9).flat_map(|f| [find_bit(f, false), find_bit(f, true)]).fold(0, |a, b| { assert_eq!(a & b, 0); a | b }), FIND_BITS);
+        // A save keeps only the seed, so these numbers must stay: another number moves the guns of a running campaign.
+        assert_eq!([map_place(3, 5), crate_place(2, 7), find_place(2, 3)], [0xC5, 0x100_2007, 0x200_0023]);
+        // Places: map (s < 60, i < 64), crate (n < 100, t < 3136) and find (f < 9, k < 4), each and + (1 << 28).
         let mut all = std::collections::BTreeSet::new();
         for p in (0..60).flat_map(|s| (0..64).map(move |i| map_place(s, i)))
             .chain((0..100).flat_map(|n| (0..3136).map(move |t| crate_place(n, t))))
-            .chain((0..60).flat_map(|s| (0..5).map(move |k| cache_place(s, k))))
+            .chain((0..9).flat_map(|f| (0..4).map(move |k| find_place(f, k))))
         {
             let (a, b) = (all.insert(p), all.insert(p + (1 << 28)));
             assert!(a && b, "place {p:#x} meets another");
@@ -1226,7 +1394,8 @@ mod tests {
     }
 
     /// Insert #16297 part 3 and #16608 part 2: which guns enemies get, by level (+0x192) (pick 0, 1, .. after a first
-    /// draw of 0). Level 2: none and no draw for every gun. Level 3: every gun of the box except the Steyr AUG.
+    /// draw of 0). Level 2: none and no draw for every gun. Level 3: every gun of the box except the
+    /// FN FAL and the Steyr AUG (Insert #17130 part 2), which no level has.
     #[test]
     fn enemies_get_new_guns() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1243,12 +1412,15 @@ mod tests {
             v
         };
         crate::fanfix::extra_set(more);
-        let want3: [&[u8]; 8] = [&[1, 2, 3], &[4], &[6], &[3], &[7], &[], &[12, 8], &[]];
+        let want3: [&[u8]; 8] = [&[1, 2, 3], &[4], &[6], &[3], &[7], &[], &[8], &[]];
         for (gun, w) in [1, 2, 3, 4, 8, 9, 10, 11].into_iter().zip(want3) {
             assert_eq!(ids(3, gun), w, "level 3, gun {gun}");
             assert_eq!(ids(2, gun), Vec::<u8>::new(), "level 2, gun {gun}");
             assert_eq!(enemy_gun(2, gun, |_| panic!("a draw for a level 2 enemy, gun {gun}")), None, "level 2, gun {gun}");
             assert_eq!(enemy_gun(1, gun, |_| panic!("a draw for a level 1 enemy, gun {gun}")), None, "level 1, gun {gun}");
+        }
+        for (level, gun) in (0..=255u8).flat_map(|l| (0..=15u8).map(move |g| (l, g))) {
+            assert!(ids(level, gun).iter().all(|i| ![ID_FAL, ID_STEYR].contains(i)), "level {level}, gun {gun}");
         }
         assert_eq!(enemy_gun(3, 1, |_| 1), None, "1 in 4");
         // Insert #16427 and #16608 part 2: the Sawed-off is the only new gun of the 12 gauge box at level 3 (no second
@@ -1364,13 +1536,14 @@ mod tests {
             let host = Ja1Host { ctx: &mut log as *mut Log as *mut c_void, random: Some(if good { best } else { worst }), call: Some(call), host_ops: !0 };
             take_rolls();
             crate::ai::click::ja1_gun_jam(&mut *w, &host, 7);
-            let got: Vec<Roll> = take_rolls().into_iter().filter(|r| matches!(r, Roll::Jam { by: 7, .. } | Roll::Unjam { by: 7, .. })).collect();
+            let got: Vec<Roll> = take_rolls().into_iter().filter(|r| matches!(r, Roll::Jam { by: 7, .. } | Roll::Unjam { by: 7, .. } | Roll::Held { by: 7, .. })).collect();
             (sol[e + 1] as i8, sol[e + 2], got)
         };
         set_rolls(true);
-        assert_eq!(run(5, false), (-5, 20, vec![Roll::Jam { by: 7, gun: UZI_TYPE, cond: 20 }]), "a jam");
+        let held = Roll::Held { by: 7, n: 0xFF, id: 0 }; // (no bullet left the gun)
+        assert_eq!(run(5, false), (-5, 20, vec![Roll::Jam { by: 7, gun: UZI_TYPE, cond: 20 }, held]), "a jam");
         assert_eq!(run(5, true), (5, 20, vec![]), "no jam");
-        assert_eq!(run(-5, false), (-5, 20, vec![Roll::Unjam { by: 7, gun: UZI_TYPE, cond: 20, ok: false }]), "a failed try");
+        assert_eq!(run(-5, false), (-5, 20, vec![Roll::Unjam { by: 7, gun: UZI_TYPE, cond: 20, ok: false }, held]), "a failed try");
         assert_eq!(run(-5, true), (5, 20, vec![Roll::Unjam { by: 7, gun: UZI_TYPE, cond: 20, ok: true }]), "a good try");
         set_rolls(false);
         assert_eq!(run(5, false), (-5, 20, vec![]), "off: no record");
@@ -1523,7 +1696,7 @@ mod tests {
         assert_eq!((pellets(of_name("Sawed-off")), pellets(of_name("Uzi 9mm")), pellets(8)), (Some((4, 22)), None, Some((4, 8))));
         // Insert #16427: the Sawed-off hits hard close up
         let g = GUNS.iter().find(|g| g.name == "Sawed-off").unwrap();
-        assert_eq!((g.id, g.base, g.damage, g.range, g.speed, g.extra_ap), (ID_SAWED, 8, 18, 6, 7, 0));
+        assert_eq!((g.id, g.base, g.damage, g.range, g.speed, g.extra_ap), (ID_SAWED, 8, 28, 6, 7, 0));
     }
 
     /// Insert #16420 part 1: the FN FAL (row 1, id 12): its marks, its numbers beside the M14, its Modified form.
@@ -1534,8 +1707,8 @@ mod tests {
         crate::fanfix::extra_set([GUN_ROLES, MORE_GUNS, ATTACHMENTS].iter().fold(0, |m, x| m | 1 << (x - 1)));
         assert_eq!((mark_of(12, false), mark_of(12, true)), (0x96, 0x98));
         let (g, m) = (of(10, 0x96).unwrap(), of(10, 0x98).unwrap());
-        assert_eq!((g.name, [g.damage, g.range, g.speed, g.extra_ap], g.aim, g.burst, g.pellets, g.never_jams), ("FN FAL", [40, 25, 9, 2], 0, None, None, false));
-        assert_eq!((m.name, [m.damage, m.range, m.speed, m.extra_ap], m.never_jams), ("Mod. FN FAL", [44, 30, 9, 2], false));
+        assert_eq!((g.name, [g.damage, g.range, g.speed, g.extra_ap], g.aim, g.burst, g.pellets, g.never_jams), ("FN FAL", [48, 25, 9, 2], 0, burst(4, 5, 2, 8), None, false));
+        assert_eq!((m.name, [m.damage, m.range, m.speed, m.extra_ap], m.burst, m.never_jams), ("Mod. FN FAL", [48, 25, 9, 2], burst(4, 5, 0, 8), false));
         assert_eq!((shown(10, 0x96), shown(10, 0x98), pose(10, 0x96), is_pistol(140)), (140, 151, 10, false));
         assert!(KITS.iter().all(|k| k.2 != ID_FAL && k.2 != ID_SNUB) && GUNS.iter().all(|g| g.id != ID_SNUB));
         crate::fanfix::extra_set(old);
@@ -1601,7 +1774,8 @@ mod tests {
         crate::fanfix::extra_set(old);
     }
 
-    /// Insert #16340 part 1: the rules of the gun that a dead enemy drops.
+    /// Insert #16340 part 1: the rules of the gun that a dead enemy drops. Insert #17130 part 2: a gun of ours
+    /// drops 1 time in 3, less worn, with one ammo box.
     #[test]
     fn gun_drop_rules() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1618,7 +1792,7 @@ mod tests {
         // every gun, and only a gun; worn 20..50, empty, the other bytes 0
         for t in 0..=255u8 {
             for (c, cond) in [(0, 20), (30, 50)] {
-                let want = if (1..=14).contains(&t) { (Some([t, 0, cond, 0, 0, 0, 0, 0, 0, 0, 0, 0]), vec![10, 31]) } else { (None, vec![]) };
+                let want = if (1..=14).contains(&t) { (Some(([t, 0, cond, 0, 0, 0, 0, 0, 0, 0, 0, 0], None)), vec![10, 31]) } else { (None, vec![]) };
                 assert_eq!(get(on, hand(t, 0), [0; 3], 0, c), want, "item {t}");
             }
         }
@@ -1635,24 +1809,48 @@ mod tests {
             }
         }
         assert!(get(on, hand(3, 0), [0x36, 0x42, 15], 0, 0).0.is_some());
-        // the mark goes with the gun, the burst setting does not; a mark of another box is no mark
+        // the mark goes with the gun, the burst setting does not; a mark of another box is no mark. With the guns off it
+        // counts as the retail gun; with them on it is less worn and has its box.
+        let guns = on | [GUN_ROLES, BURST, MORE_GUNS, ATTACHMENTS].iter().fold(0, |m, k| m | 1u64 << (k - 1));
         for g in &GUNS {
-            for m in [0, 2] {
+            let ammo = [(1, 0x36), (2, 0x37), (3, 0x38), (4, 0x39), (8, 0x3B), (10, 0x3C), (11, 0x3D)].into_iter().find(|b| b.0 == g.base).unwrap().1;
+            for (m, b) in [(0, 0), (0, 1), (2, 0), (2, 1)] {
                 let k = mark_of(g.id, false) + m;
-                assert_eq!(get(on, hand(g.base, k), [0; 3], 0, 0).0.unwrap()[8], k, "{}", g.name);
-                assert_eq!(get(on, hand(g.base, k + 1), [0; 3], 0, 0).0.unwrap()[8], k, "{} set to burst", g.name);
+                let gun = |c| [g.base, 0, c, 0, 0, 0, 0, 0, k, 0, 0, 0];
+                let what = format!("{} +{}", g.name, m + b);
+                assert_eq!(get(on, hand(g.base, k + b), [0; 3], 0, 30), (Some((gun(50), None)), vec![10, 31]), "{what}, guns off");
+                crate::fanfix::extra_set(guns);
+                if of(g.base, k + b).is_some() {
+                    for (c, worn, whole) in [(0, 40, 70), (30, 70, 100)] {
+                        let want = Some((gun(worn), Some([ammo, 1, whole, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
+                        assert_eq!(get(guns, hand(g.base, k + b), [0; 3], 0, c), (want, vec![3, 31, 31]), "{what}");
+                    }
+                    for first in [1, 2] {
+                        assert_eq!(get(guns, hand(g.base, k + b), [0; 3], first, 0), (None, vec![3]), "{what}");
+                    }
+                    assert_eq!(get(guns, hand(g.base, k + b), [0, 1, 0], 0, 0), (None, vec![]), "{what}, a gun in a pocket");
+                    assert_eq!(get(guns & !on, hand(g.base, k + b), [0; 3], 0, 0), (None, vec![]), "{what}, gun drop off");
+                }
             }
         }
-        assert_eq!(get(on, hand(5, UZI_MARK), [0; 3], 0, 0).0.unwrap()[8], 0);
+        for t in 1..=14 {
+            assert_eq!(get(guns, hand(t, 0), [0; 3], 0, 0), (Some(([t, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0], None)), vec![10, 31]), "retail {t}, guns on");
+        }
+        assert_eq!(get(on, hand(5, UZI_MARK), [0; 3], 0, 0).0.unwrap().0[8], 0);
         // off: nothing is drawn, whatever the other switches are
         assert_eq!(get(!on, hand(3, 0), [0; 3], 0, 0), (None, vec![]));
         // the rate and the range with a real sequence
-        crate::fanfix::extra_set(on);
-        let mut x = 1u64;
-        let mut rnd = |n: i32| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((x >> 33) % n as u64) as i32 };
-        let got: Vec<u8> = (0..20000).filter_map(|_| dropped_gun(&hand(3, 0), [0; 3], &mut rnd)).map(|e| e[2]).collect();
-        assert!((1850..2150).contains(&got.len()), "{} of 20000", got.len());
-        assert_eq!((got.iter().min(), got.iter().max()), (Some(&20), Some(&50)));
+        for (mark, rate, worn) in [(0, 1850..2150, (20, 50)), (mark_of(ID_MP5, false), 6400..6930, (40, 70))] {
+            crate::fanfix::extra_set(guns);
+            let mut x = 1u64;
+            let mut rnd = |n: i32| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((x >> 33) % n as u64) as i32 };
+            let got: Vec<_> = (0..20000).filter_map(|_| dropped_gun(&hand(3, mark), [0; 3], &mut rnd)).collect();
+            assert!(rate.contains(&got.len()), "mark {mark}: {} of 20000", got.len());
+            let span = |v: Vec<u8>| (v.iter().min().copied(), v.iter().max().copied());
+            assert_eq!(span(got.iter().map(|e| e.0[2]).collect()), (Some(worn.0), Some(worn.1)), "mark {mark}");
+            let want = if mark == 0 { (None, None) } else { (Some(70), Some(100)) };
+            assert_eq!(span(got.iter().filter_map(|e| e.1).map(|b| b[2]).collect()), want, "mark {mark}");
+        }
         crate::fanfix::extra_set(old);
     }
 
@@ -1665,7 +1863,7 @@ mod tests {
         let all = [GUN_ROLES, BURST, MORE_GUNS].iter().fold(0u64, |m, &x| m | 1 << (x - 1));
         let on = all | 1 << (ATTACHMENTS - 1);
         // silencer, scope, steel: damage, range (plus), no recoil
-        let want = [(1, 1, Some((0, 0))), (0, 1, Some((4, 5))), (0, 1, Some((4, 5))), (0, 1, Some((4, 5))), (0, 1, Some((4, 2))), (0, 1, Some((4, 2))),
+        let want = [(1, 1, Some((0, 0))), (0, 1, Some((0, 0))), (0, 1, Some((4, 5))), (0, 1, Some((4, 5))), (0, 1, Some((4, 2))), (0, 1, Some((4, 2))),
             (1, 0, Some((0, 0))), (1, 0, Some((0, 0))), (0, 0, None), (0, 1, Some((4, 5))), (1, 1, Some((0, 0)))];
         for (k, (g, w)) in GUNS.iter().zip(want).enumerate() {
             let m = mark_of(g.id, false);
@@ -1691,7 +1889,8 @@ mod tests {
         // the shotguns: a tight barrel
         let m = mark_of(ID_SHOTGUN, true);
         assert_eq!(fit(STEEL, SHOTGUN, 0), Fit::Steel(m));
-        assert_eq!((pellets(shown(SHOTGUN, m)), of(SHOTGUN, m).unwrap().range, pellets(MOD_COMBAT)), (Some((4, 5)), 11, Some((3, 5))));
+        let t = of(SHOTGUN, m).unwrap();
+        assert_eq!((pellets(shown(SHOTGUN, m)), t.damage, t.range, pellets(MOD_COMBAT)), (Some((4, 5)), 24, 12, Some((3, 5))));
         assert_eq!((fit(STEEL, SHOTGUN, m), fit(STEEL, 9, 0), fit(STEEL, 10, 0), fit(SCOPE, SHOTGUN, 0)), (Fit::No, Fit::Retail, Fit::Retail, Fit::Retail));
         assert_eq!(from_store(store_type(SHOTGUN, m)), (SHOTGUN, m));
         assert_eq!(of(SHOTGUN, mark_of(ID_SHOTGUN, false)), None);
@@ -1700,7 +1899,7 @@ mod tests {
         crate::fanfix::extra_set(1 << (ATTACHMENTS - 1));
         assert_eq!((fit(STEEL, SHOTGUN, 0), fit(STEEL, SHOTGUN, mark_of(ID_SAWED, false))), (Fit::Retail, Fit::Retail), "no gun_roles");
         let b = MODS[0].burst.unwrap();
-        assert_eq!((burst_chances(&b, 80, true, 9), burst_chances(&b, 0, true, 9)), ([75; 3], [0; 3]));
+        assert_eq!((burst_chances(&b, 80, true, 9), burst_chances(&b, 0, true, 9)), ([80; 3], [0; 3]));
         crate::fanfix::extra_set(old);
     }
 

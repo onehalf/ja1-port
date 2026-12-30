@@ -85,6 +85,12 @@ impl Ai {
         if self.s8(0xBA) == 4 {
             return;
         }
+        crate::trace::roll(crate::trace::Roll::Hurt { to: slot as u8, by: a, kind: k, height, id: crate::trace::attack::now(a) }); // (fight log only)
+        // Mod dg_lines: a merc who is hit does not say that a shot missed him.
+        if crate::dglines::on() && slot < 8 {
+            crate::dglines::hit(slot as usize, crate::trace::attack::now(a));
+            self.call(op::DG_LINE, &[slot, crate::dglines::CANCEL]);
+        }
         // 3.
         let prev = self.s8(0x184) - self.s8(0x183) - self.s8(0x185);
         self.wr8(0x1BE, 0);
@@ -557,7 +563,8 @@ impl Ai {
         let m = (self.rd8(0x1FC) / 2) as i8 as i32;
         // 4.
         let wp = unsafe { (*self.w).weapons };
-        let b = own.map_or_else(|| get8(wp, WEAPONS_LEN, 6 * g + 5), |x| x.damage) as i32;
+        let b = own.map_or_else(|| get8(wp, WEAPONS_LEN, 6 * g + 5), |x| x.damage);
+        let b = crate::guns::fired_damage(self.s, own.map_or(g as u8, |_| crate::guns::shot_row(self.s)), b) as i32;
         let mut f = 100 - fall + roll + m;
         // Mod ammo_types (Insert #16361 part 2)
         match crate::guns::round(self.s) {
@@ -565,7 +572,7 @@ impl Ai {
             k => f = f * crate::ammo::damage_percent(k) / 100,
         }
         let d = s16(b.wrapping_mul(f).wrapping_div(100));
-        crate::trace::roll(crate::trace::Roll::Dmg { by: self.slot() as u8, base: b, factor: f, dmg: d.max(1) });
+        crate::trace::roll(crate::trace::Roll::Dmg { by: self.slot() as u8, base: b, factor: f, dmg: d.max(1), id: crate::trace::attack::flies(self.s) });
         d.max(1)
     }
 
@@ -793,6 +800,12 @@ impl Ai {
                     put8(unsafe { (*self.w).knowledge }, KNOWLEDGE_LEN, slot as i64, 0xFF);
                 }
             }
+        }
+        // Mod dg_lines: an enemy's shot went past merc O, and he did not say DAY 1 (MERC_SEES above).
+        if crate::dglines::on() && slot >= 0x28 && o < 8 && (seen || !news)
+            && !crate::dglines::was_hit(o as usize, crate::trace::attack::flies(self.s))
+        {
+            self.call(op::DG_LINE, &[o, crate::dglines::NEAR_MISS]);
         }
         // 10.
         self.call(op::INTERRUPT_CHECK, &[k as i32, slot, old as i32]);

@@ -207,6 +207,7 @@ Steps (tile = the cursor state's tile, which step 3 sets to T and Hide marks can
 10. out_of_range = 0. If mode ≥ 2: limit (s16) = 15 for mode 3; else, when the hand item kind is 0x95, the throw
     reach (click.md step 3, k = 0x95); else range × 15. If World distance (s16 +0x116, s16 +0x118, px(tile),
     py(tile)) (ai.md) > limit: out_of_range = 1.
+    Port mods (not 1.13b): a gun of `guns::GUNS` / `MODS` in the hand uses its own range, not that of its base item.
 
 7a. Soldier tile:
 1. wobble = −1000.
@@ -360,11 +361,11 @@ of steps 1..3: see "Debug keys (level 4)"):
            ap_shadow = 0xFE;
          - Escape: no_blink = 0, tile = 0xC41; Weapon cursor; ap = 0. Done (no shot).
          (Port mod, not 1.13b: with `aim_chance` on, a label under the reticule shows `ja1_aim_preview` at each start
-         and right click: a gun = Chance to hit x Line of fire (#74); a knife = MeleeHit?'s chance at the seen soldier
+         and right click: a gun = Chance to hit x the chance that the real bullet gets there (#74; fire.rs `bullet_path`); a knife = MeleeHit?'s chance at the seen soldier
          on T (99 for a sure blow); a thrown item = ThrowAim's ThrowChance (path 0 = `--` with F58 when T is past
          reach + 16) (#78). The empty hand never reaches the aim step and 1.13b has no rocket. Insert #14408: a label
          whose bottom outline row would leave the view goes above the reticule (bottom outline 2 rows over the sprite
-         place), and it moves sideways only as far as the view edges need: cursor.rs `aim_label_place`.)
+         place), over the health word and the other view texts there, and it moves sideways only as far as the view edges need: cursor.rs `aim_label_place`.)
    **Fire**: r = `ja1_click` (selected, T, hand type). If r ≠ 0: Target memory (S, T), S +0x197 = 0. Then ap =
    0. (The original also plays the merc's "yes" sound; so does the front-end, cursor.rs `ok_sound`.)
 3. **Mode 0 or 1**:
@@ -382,6 +383,13 @@ of steps 1..3: see "Debug keys (level 4)"):
       (S, 2) is false: Set anim (S, 6, 1, 0) (when it is true, its merc text shows). No confirm (unlike the right
       hold's posture). Then r = `ja1_select_merc` (o, 1, 1); if r ≠ 0: Mode cursor with S = record o; done.
       Else, or when r = 0: the status line shows "Not available!".
+
+   Port fix P30 (`fixes = all`, #2 row 75): 1.13b loses a Fire that comes while the merc's last attack runs: Launch clears
+   +0x1BE and Shot end clears u16 +0xDC over the new order. With P30 a Fire with a weapon in the hand is kept (tile, soldier
+   on it, aim) while +0x1BE ≠ 0, +0x1BF = 3, bullets of a volley wait or active_slot = S; S aim keeps the number of the
+   first shot. The kept order runs `ja1_click` in the first pass after that with busy = 0 and a picture that can act. AP
+   are tested then: too few = the "Not enough AP" text and no shot. The order goes away when the target is down or left
+   the tile, when S moved, is below 15 health or holds another weapon, at another order for S, and at the turn's end.
 
 **Right button**:
 1. Hide marks (force = 1 when path_preview ≠ 0).

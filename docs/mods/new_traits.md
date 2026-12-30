@@ -16,7 +16,8 @@ The numbers are not final. A later balance pass can change them.
 On this page:
 
 - [How to read this page](#how-to-read-this-page): to hit, AP and ranks.
-- [The new traits, merc by merc](#the-new-traits-merc-by-merc): the 21 mercs with a trait of their own.
+- [The new traits, merc by merc](#the-new-traits-merc-by-merc): the 21 mercs with a trait of their own, and Leon of the
+  DG mercs.
 - [1.13b traits with a new rule](#113b-traits-with-a-new-rule): Relentless, Nervous Alone, Native.
 - [1.13b traits with a new name only](#113b-traits-with-a-new-name-only).
 - [Rules for every merc](#rules-for-every-merc): Concussed and throw practice.
@@ -25,17 +26,18 @@ On this page:
 
 | Merc | Trait | Merc | Trait |
 |---|---|---|---|
-| Beth | [Eager Student](#eager-student-beth) | Larry | [Lab Rat](#lab-rat-larry), [Sibling Rivalry](#sibling-rivalry-gary-larry) |
-| Biff | [Pacifist](#pacifist-biff) | Lynx | [Lone Wolf](#lone-wolf-wolf-lynx) |
-| Boss | [Fix the Unfixable](#fix-the-unfixable-boss) | Needle | [Lazarus](#lazarus-needle) |
-| Bud | [Brown Noser](#brown-noser-bud) | Raffi | [Knife Surgeon](#knife-surgeon-raffi) |
-| Doc | [Triage](#triage-doc) | Sam | [Old Hand](#old-hand-sam) |
-| Ears | [Big Ears](#big-ears-ears) | Smoke | [Smart Charges](#smart-charges-smoke) |
-| Gary | [Roachburn Blood](#roachburn-blood-gary), [Sibling Rivalry](#sibling-rivalry-gary-larry) | Tex | [Quick Draw](#quick-draw-tex) |
+| Beth | [Eager Student](#eager-student-beth) | Lynx | [Lone Wolf](#lone-wolf-wolf-lynx) |
+| Biff | [Pacifist](#pacifist-biff) | Needle | [Lazarus](#lazarus-needle) |
+| Boss | [Fix the Unfixable](#fix-the-unfixable-boss) | Raffi | [Knife Surgeon](#knife-surgeon-raffi) |
+| Bud | [Brown Noser](#brown-noser-bud) | Sam | [Old Hand](#old-hand-sam) |
+| Doc | [Triage](#triage-doc) | Smoke | [Smart Charges](#smart-charges-smoke) |
+| Ears | [Big Ears](#big-ears-ears) | Sparky | [Sibling Rivalry](#sibling-rivalry-gary-larry-sparky), [Roach Motel](#roach-motel-gary-larry-sparky) |
+| Gary | [Roachburn Blood](#roachburn-blood-gary), [Sibling Rivalry](#sibling-rivalry-gary-larry-sparky), [Roach Motel](#roach-motel-gary-larry-sparky) | Tex | [Quick Draw](#quick-draw-tex) |
 | It | [Body Slam](#body-slam-it) | Turtle | [Bastion](#bastion-turtle) |
 | Jimmy | [In and Out](#in-and-out-jimmy) | Vicki | [Competent](#competent-vicki) |
 | Kaboom | [Blast Proof](#blast-proof-kaboom) | Wink | [Pitcher](#pitcher-wink) |
-| | | Wolf | [Lone Wolf](#lone-wolf-wolf-lynx) |
+| Larry | [Lab Rat](#lab-rat-larry), [Sibling Rivalry](#sibling-rivalry-gary-larry-sparky), [Roach Motel](#roach-motel-gary-larry-sparky) | Wolf | [Lone Wolf](#lone-wolf-wolf-lynx) |
+| Leon (DG mercs) | [Papa Roach](#papa-roach-leon) | | |
 
 ## How to read this page
 
@@ -135,7 +137,8 @@ Larry's experiments change him from day to day.
 - The stat goes up 6 times in 10 (never above 100), else it goes down (never below 85 % of his normal value).
 - He says a line about it at his next turn. The changed stat shows in blue.
 - **Rank II:** up 7 times in 10. **Rank III:** up 8 times in 10.
-- He keeps Forgetful.
+- With [Roach Motel](#roach-motel-gary-larry-sparky) the stat goes up more often: 8, 8.5 or 9 times in 10 by his rank.
+- He keeps Forgetful, but not while Roach Motel is active.
 
 ### Body Slam (It)
 
@@ -183,16 +186,52 @@ Gary learns fast, but his family name costs money. This trait has no ranks.
 - **Downside:** at each new level his pay goes up 1.75 times, not 1.5 times.
 - He keeps Informer.
 
-### Sibling Rivalry (Gary, Larry)
+### Sibling Rivalry (Gary, Larry, Sparky)
 
-The Roachburn brothers try to beat each other. This trait has no ranks.
+The three Roachburn kids try to beat each other. This trait has no ranks. It needs two of them on the team, alive.
 
-- With Gary and Larry in the same sector, the brother with fewer kills this contract gets + 10 to hit. A tie
-  gives no bonus.
-- When a kill puts one brother ahead, he says that his enemy will regret this fight.
-- The 1.13b hate rules between the two are off: they do not refuse to join, give ultimatums, fight at night or
-  leave because of each other.
-- Gary always shows this trait. Larry shows it only while Gary is on the team.
+- Each kid compares his kills this contract with the best other kid. The kids who are behind get a bonus to hit:
+
+  | Kills behind the leader | To hit |
+  |---|---|
+  | 1 or 2 | + 5 |
+  | 3 to 5 | + 10 |
+  | 6 or more | + 15 |
+
+  A tie for the lead gives no bonus.
+- When a kill makes a kid the only leader, he says a line about the fight.
+- The 1.13b hate rules between the kids are off: they do not refuse to join, give ultimatums, fight at night or
+  leave because of each other. Larry still hates Reuban, and Skitz still hates Sparky.
+- Gary always shows this trait. Larry and Sparky show it only while another kid is on the team. With all three on
+  the team, Roach Motel takes the place of its name, and the rivalry goes on.
+
+### Roach Motel (Gary, Larry, Sparky)
+
+The three Roachburn kids together are better than alone. The trait is active while all three are on the team and
+alive. They can be in different sectors. Its rank is the lowest rank of the three.
+
+| Rank | Larry | Gary | Sparky |
+|---|---|---|---|
+| I | + 2 AP | + 10 to hit after a sibling fired this turn | repair duty x 1.5 |
+| II | + 3 AP | + 10 to hit | x 1.75 |
+| III | + 3 AP | + 10 to hit | x 2 |
+
+- **Rank III** also gives Larry and Sparky the + 10 to hit after a sibling fired this turn. The sibling must be in
+  the same sector.
+- Larry is not Forgetful. A concussion can still make him forget.
+- Larry's [Lab Rat](#lab-rat-larry) goes wrong half as often.
+- **Limit:** Roach Motel and Sibling Rivalry together give each kid at most + 20 to hit.
+- **Downside:** when one of the three dies, the trait ends. The other kids and Leon get - 10 to hit on that day and
+  the next. A kid who is fired or leaves gives no penalty.
+
+### Papa Roach (Leon)
+
+Col. Leon Roachburn is the father of the three. He is a merc of the option **DG mercs**. This trait has no ranks.
+
+- + 4 to hit for each of his living kids in his sector.
+- With all three there, also + 2 AP.
+- On the first morning with all three on the team, he says what he thinks about it. He does not leave.
+- He keeps Informer.
 
 ### Old Hand (Sam)
 
@@ -319,9 +358,13 @@ In 1.13b, with no merc within 5 squares, he gets nervous and says so.
 
 - **Rank I:** after 2 turn ends in a row with no merc who can act within 5 squares, he gets + 5 AP a turn, but he
   tires 1.5 times as fast while he stays alone. A friend who comes near starts the count again.
-- **Rank II, Steady Alone:** + 5 AP as soon as he is alone, with no extra tiring.
-- He says his "alone" line (once a day) when the + AP starts, not before.
-- **Rank III, Steady Hands:** also repairs 1.5 times as fast, and a failed lock pick never wears his kit.
+- **Rank II, Steady Alone:** + 5 AP after 1 turn end alone, with no extra tiring. He also repairs 1.5 times as fast.
+- **Rank III, Steady Hands:** also, + 10 to hit with every gun, and a shot with a long gun costs 1 AP less (at least
+  1; a burst once). A failed lock pick never wears his kit. This works alone or not, in every sector.
+- In a safe sector (yours, with no living enemy) he does not care: no + AP, no extra tiring, no line and no mark.
+  Repair and the kit rule work everywhere.
+- The start of a fight counts as a turn end.
+- He says his "alone" line once a day, when the + AP starts. The ALONE mark on his face shows the same moment.
 
 ### Native — the native guides Elio, Hamous, Juan, Wahan
 
@@ -406,7 +449,7 @@ rank.
 Each trait name has the colour of its kind:
 
 - **Gold** = good: Knife Surgeon, Bastion, Quick Draw, Blast Proof, Pitcher, Body Slam, Native, Informer, Steady
-  Alone, Steady Hands, Lazarus, Sibling Rivalry.
+  Alone, Steady Hands, Lazarus, Sibling Rivalry, Roach Motel, Papa Roach.
 - **Gray** = mixed: Lab Rat, Lone Wolf, Pacifist, Relentless, Nervous Alone (Rank I), Roachburn Blood, Old Hand,
   Fix the Unfixable, Smart Charges, In and Out, Triage, Eager Student, Brown Noser, Competent, Big Ears.
 - **Brick red** = bad: Forgetful, Cannot Swim, Poor Shot, Quits After a Kill, Nervous, Concussed.

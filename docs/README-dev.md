@@ -36,8 +36,8 @@ The target is version 1.13b: GOG v1.13 plus the official 1.13b patch files. No s
 exists (the 2004 source release and Stracciatella are JA2 only). Behaviour comes from the asm, the Ghidra decomp
 and live checks in the running original, not from guesses.
 
-- **You need your own copy.** The repo holds no game files. Extract the GOG installer into `rom/` (see
-  [Work on it](#work-on-it)).
+- **You need your own copy.** The repo holds no game files. Six mod picture sheets are edited game art (see
+  [Legal](#legal)). Extract the GOG installer into `rom/` (see [Work on it](#work-on-it)).
 - **The port is not finished.** It aims to be "faithful-ish": the original's behaviour and bugs stay, the internal
   structure may differ.
 - **AI agents do most of the work.** Claude Code and other models write most of the code. The maintainer makes
@@ -46,7 +46,7 @@ and live checks in the running original, not from guesses.
 ## Status
 
 <!-- status:start -->
-As of 2026-12-16 (`./t status`):
+As of 2026-12-27 (`./t status`):
 
 ```
 game functions    1030   named 508 + tentative 522, unnamed 0
@@ -151,6 +151,17 @@ How the setup screen works (all keys: [keys.md](keys.md)):
   next sheet or the sheet before.
 - A row with the └ mark depends on the row above it. It is dim while that row is off.
 
+The tabs RULES and CAMPAIGN belong to the picked game: each game keeps its own in `GAME.CFG` in its save folder. The
+tabs SETUP, CONTROLS and DISPLAY are one set for all games, in ja1.cfg. A game without `GAME.CFG` plays with the lines
+of ja1.cfg. A change to a RULES or CAMPAIGN line in ja1.cfg does nothing for a game that has `GAME.CFG`.
+
+The setup also keeps a second copy, `ja1.cfg.bak`. When ja1.cfg is missing, the next start puts the copy back and the
+setup says so. To go back to the defaults, delete both files.
+
+The music and sound volume (volume keys, VOLUME gauges on the H card) is also
+kept there for the next start. With no volume line, the game starts at the 1.13b volume. The game changes only an
+existing ja1.cfg.
+
 The setup screen keeps its choices in `ja1.cfg`. The music and sound volume (volume keys, VOLUME gauges on the H
 card) is also kept there for the next start. With no volume line, the game starts at the 1.13b volume. The game
 changes only an existing `ja1.cfg`.
@@ -165,10 +176,10 @@ Every mod is off by default, except **Quick keys**, **Help card** and **Item voi
 | Tab | Rows |
 | --- | --- |
 | SETUP | window and sound options, GAME plate |
-| CONTROLS | Quick keys, Arrow keys, Turn warning, Hand, Quiet pickup, Help card |
-| DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises, A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance |
+| CONTROLS | Quick keys, Arrow keys, Turn warning, Restore list, Hand, Quiet pickup, Help card |
+| DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises, A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance, Merc looks |
 | RULES | Fixes (with Old bandages), OverEnth fix, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Cover, Sweep (with Quest items) |
-| CAMPAIGN | New Game+, New traits (with Joke traits), Traits, Guns & ammo, DG mercs, DG voices, DG faces, More barks (with Barks) |
+| CAMPAIGN | New Game+, New traits (with Joke traits), Traits, Guns & ammo, DG mercs, DG voices, DG lines, DG faces, More barks (with Barks) |
 
 Some options have no setup row. You change them on the MODS page of the H card in play: Face, Rsv AP, Unseen enemy,
 Place, Show marks, Last seen, Item voice, Sector intel, Edge scroll, Middle, Pan. UI revamp and its Scale have only a line in `ja1.cfg` for now.
@@ -186,8 +197,8 @@ The `<` and `>` buttons of the plate step through the games. A click on the name
 sheets GAMES, QUICK SAVES and CHEATS.
 
 - **GAMES**: one row per game. A click on a row picks the game.
-  - NEW makes an empty game. Type its name: 1 to 8 letters or digits. The setup refuses a bad or reserved name and says why.
-  - COPY copies the picked game under a new name.
+  - NEW makes an empty game with the switches that are set now. Type its name: 1 to 8 letters or digits. The setup refuses a bad or reserved name and says why.
+  - COPY copies the picked game, with its settings, under a new name.
   - DELETE asks `Delete?` and moves the game to `TRASH`.
 - **QUICK SAVES**: row 1 is QUICK SAVE, then the kept sets, newest first. A kept set holds QUICK.SAV, QUICK.STS, DAY.SAV,
   OFFICE.SAV and their side files, in `<game>/KEPT/`. Click a row to frame it. The buttons act on the framed row:
@@ -280,6 +291,20 @@ Row **Rsv AP** (H card MODS page only). Values: Keep (default), Use.
 - Keep: a merc counts only when his AP above his reserve (the red AP number on his face) pays a step or a shot.
 - Use: the port counts all his AP.
 
+## Restore list
+
+Setup tab CONTROLS, row **Restore list**. Default: off.
+
+Alt+R (and Quick Restore of the Control Panel) shows a list in place of the question `Quick Restore?`. Row 1 is the quick
+save. Below it are the kept sets of the game, newest first, 6 rows at most.
+
+- Each row shows the day, the game time, the sector and the real time of the save. A red sector plate = enemies were there.
+- Up, Down or a click picks a row. OK, Y or Enter restores it. NO, N, Esc or the right button closes the list.
+- A kept set also brings back its own day files, so Restart this day and Abort this day belong to that set. The quick
+  save of before goes into an AUTO set.
+- A save that does not load shows a message, and the game goes on as it was.
+- The list also opens when only kept sets are there, for example after a new day deleted the quick save.
+
 ## Hand
 
 Setup tab CONTROLS, row **Hand**. Values: Now (default, as 1.13b), Wait, Off.
@@ -362,7 +387,7 @@ The Uzi and Micky need the files of Jagged Alliance: Deadly Games (section "Dead
 
 Each old gun gets one job.
 
-| Gun | Damage | Range | Speed | Extra AP to raise it |
+| Gun | Damage | Range | Speed | Extra AP needed for the first shot |
 |---|---|---|---|---|
 | Colt .45 | 26 (22) | 11 | 7 | 1 |
 | Modified .45 | 34 (26) | 14 (13) | 7 | 1 |
@@ -370,15 +395,19 @@ Each old gun gets one job.
 | Modified M14 | 46 (38) | 33 (25) | 8 (9) | 3 (2) |
 | M16 | 36 | 20 (25) | 10 | 2 |
 | Modified M16 | 40 | 25 (30) | 10 | 2 |
-| Ithaca 37 (the Shotgun) | 4 pellets of 16 | 8 | 5 | 2 |
-| Mossberg 590 (the .12g Rifle) | 3 pellets of 14 | 10 | 7 | 2 |
-| Mod. Mossberg (the Mod.12g Rifle) | 3 pellets of 16 | 12 | 7 | 2 |
+| Ithaca 37 (the Shotgun) | 4 pellets of 24 | 9 | 5 | 2 |
+| Mossberg 590 (the .12g Rifle) | 3 pellets of 22 | 12 | 7 | 2 |
+| Mod. Mossberg (the Mod.12g Rifle) | 3 pellets of 24 | 14 | 7 | 2 |
+
+The last column is only a test: a merc needs these AP on top of the shot to raise the gun and fire. The game then takes 2 AP to raise a long gun and 1 AP to raise a handgun, as in 1.13b.
 
 The numbers in brackets are from 1.13b. Two revolvers also have a real name here: the .357 Magnum is the **Ruger GP100**, and the Modified .357 is the **Mod. Ruger**. The recorded item voice still says the old names.
 
 The .38 revolver, the Ruger GP100 and the Mod. Ruger never jam. Enemies use the same numbers, and the item cards show them.
 
-The pellets of one shot leave together in a cone of 8 degrees. Each pellet has its own roll to hit, and it can hit anyone in its way. One shot uses one round. The pellets have short pale trails, and some smoke stays at the muzzle.
+The pellets of one shot leave together in a cone of 8 degrees. Each pellet has its own roll to hit, and it can hit anyone in its way. One shot uses one round. The pellets have short pale trails, and some smoke stays at the muzzle. Each pellet that hits shows its own damage number over the target. The bullets of a burst do the same.
+
+The pellets of an **enemy** are weaker: 16 for the Ithaca 37, 14 for the Mossberg 590, 16 for the Mod. Mossberg and 18 for the Sawed-off. All other numbers are the same. The shooter counts, not the gun: a merc who picks up the gun has the numbers of the table.
 
 ## Uzi + burst (part of Guns & ammo)
 
@@ -406,19 +435,23 @@ Nine more guns use the ammo of the old guns:
 | Python | .38 or .357 | 6 or 10 | 22 or 31 | 14 or 15 | never jams |
 | Thompson | .45 | 6 | 30 | 12 | bursts |
 | MP5 | 9mm | 15 | 24 | 16 | accurate, bursts |
-| Sawed-off | 12g | 6 | 4 pellets of 18 | 6 | wide cone, hard close up |
+| Sawed-off | 12g | 6 | 4 pellets of 28 | 6 | wide cone, hard close up |
 | Remington 700 | M14 | 20 | 46 | 30 | accurate, slow |
-| FN FAL | M14 | 20 | 40 | 25 | faster than an M14 |
-| Steyr AUG | M16 | 20 | 30 | 18 | bursts |
+| FN FAL | M14 | 20 | 48 | 25 | hits harder than an M14, bursts |
+| Steyr AUG | M16 | 20 | 40 | 20 | bursts |
 
-- In a mid or high sector, 2 of 5 guns on the map and in the crates are a new gun with the same ammo. Each campaign picks other ones. The number of guns stays. A low sector keeps the retail guns: no new gun lies on its ground or in its crates. The home sector and most of the east are low.
-- The retail maps hold no .38 gun. The Sharps and the Winchester 66 come from A.I.M. mercs, from enemies and from a cache.
-- Some empty crates and cabinets in mid and high sectors hold a cache. On the first visit to such a sector, 1 in 2 gets one extra gun in an empty closed container: Sharps, Winchester 66, Thompson, MP5 or Uzi in a mid sector; Thompson, MP5, Uzi, FN FAL, Remington 700 or Steyr AUG in a high one. It has 70 to 90 condition. The gun is not in view on the ground: put the hand on the container to search it. When the sector has a second empty container, it holds one box of ammo for the gun, also found by search. A low sector, a supply drop sector and a plant sector get no cache. A reload changes nothing.
+- In a mid or high sector, 2 of 5 guns on the map and in the crates can be a better gun with the same ammo. A Colt .45 becomes a Thompson, a Ruger GP100 a Python and a Beretta an MP5. In a high sector an M14 also becomes an FN FAL, and an M16 a Steyr AUG. Each campaign picks other ones. The number of guns stays. In a low sector the guns on the ground and in the crates stay as in 1.13b. The home sector and most of the east are low.
+- The retail maps hold no .38 gun. The Sharps and the Winchester 66 come from A.I.M. mercs, from enemies, from **Micky** and from a search.
+- **Each campaign hides one of each new gun on the island**, with a full clip, a condition of 70 to 90 and three boxes of its ammo. So a search of closed crates and cabinets pays. The lighter guns lie nearer to home, and the best ones lie in the far west. The places are different in each campaign, and a reload changes nothing.
+  - The gun is not in view on the ground: put the hand on the container to search it.
+  - The boxes lie in a second container of the sector, or on the floor beside the gun's container.
+  - A sector with no free container shows nothing. With **Sweep** on, you get its gun too.
+  - The Uzi is not one of these guns. The section "Uzi + burst" tells where it lies.
 - 13 A.I.M. mercs bring a new gun in place of the old one, with the same ammo. For example, Kelly has the Remington 700 and Ivan has the Winchester 66. Mike has the Uzi when the Deadly Games files are there. The gear page at A.I.M. shows the gun. A merc who is on the team already keeps his gun.
-- 1 in 4 enemies of level 3 and up has a new gun. The SMGs, the Remington 700, the FN FAL and the Sawed-off are included. Enemies of level 1 and 2 keep the retail gun. No enemy has a Steyr AUG.
-- **Key B** sets a gun with bursts to bursts of 3, as for the Uzi. A burst costs 3 AP more than a shot, and 2 AP more with the Thompson.
+- 1 in 4 enemies of level 3 and up has a new gun. The SMGs, the Remington 700 and the Sawed-off are included. Enemies of level 1 and 2 keep the retail gun. No enemy has a Steyr AUG or an FN FAL.
+- **Key B** sets a gun with bursts to bursts of 3, as for the Uzi. A burst costs 3 AP more than a shot, 2 AP more with the Thompson, and 4 AP more with the FN FAL.
 - The Sharps, the Winchester 66 and the two SMGs are held and fired as long guns. They keep the sound of the old gun.
-- Each new gun has its own picture, also on the ground. The Python needs the files of Jagged Alliance: Deadly Games for its picture; without them it shows the Mod. Ruger. The new guns take no steel barrel.
+- Each new gun has its own picture, also on the ground. The Python needs the files of Jagged Alliance: Deadly Games for its picture; without them it shows the Mod. Ruger. All of them but the Sawed-off take steel (section "Attachments").
 - The team store takes the new guns and the Uzi. They stand at the end of its list, after the old item types. The save file itself holds the old gun; the file `.GUN` beside it says which new gun it is. Keep the two files together.
 
 ## Gun kit (part of Guns & ammo)
@@ -436,6 +469,7 @@ This part needs the files of Jagged Alliance: Deadly Games (section "Deadly Game
 
 - His first visit is on the morning of day 3, 4 or 5. The next ones come 2 to 4 days apart. A reload changes neither the days nor the goods.
 - He brings four goods, one of each: two guns and two other things. One of them can be ammo for a gun of your team. From day 11 one of the guns is always a better one.
+- With **New guns** on, that better gun is a new one that neither your team nor the team store has, until you have them all. One of the other goods is then always ammo for a gun of your team, when he has such a box on that day. He sells three boxes at once, for three times the price of one.
 - What you buy goes to the team store. The money goes from the balance of the team.
 - He buys things from the team store for 15 percent of his own price. The condition does not count, so he takes the worst one of its type.
 - Mouse: BUY and SELL choose the side, a click marks a thing, the button at the right does the trade. Keys: B, S, Left, Right, Enter, and Escape to end the visit.
@@ -457,10 +491,10 @@ An ammo box is normal, armor piercing or hollow point. Two supply crates and the
 - A box of another type on a loaded gun changes the type now. This costs 4 AP in a fight and nothing outside.
 - The rounds that were in the gun stay with that gun. They load first when the gun goes back to their type. The file `.GUN` beside the save keeps them.
 - The item box tells the type and its effect, also with **Item stats** off. The box of an ammo stack has a short text then, because the 1.13b text calls each 9mm clip hollow point.
-- A campaign has at most 24 special boxes:
+- A campaign has at most 24 special boxes, or 23 with **New guns** on:
   - The supply crate of day 17 (sector 18) holds 3 armor piercing boxes for the M14.
   - The supply crate of day 26 (sector 43) holds 3 armor piercing and 2 hollow point boxes for the M16.
-  - From day 11 the ammo box of **Micky** is a special one, at twice the price. He sells at most 16. Without Deadly Games only the two crates have special boxes.
+  - From day 11 the ammo box of **Micky** is a special one, at twice the price. He sells at most 16, one at a time. With **New guns** on he sells three at once, and at most 15. Without Deadly Games only the two crates have special boxes.
 - Pellets and the bullets of a burst have the type in the gun. Enemies always have normal rounds.
 - With the mod off, every box and every round is normal. The types come back when the mod is on.
 
@@ -471,10 +505,11 @@ This part acts on the guns that **Gun roles**, **Uzi + burst** and **New guns** 
 | Gun | Silencer | Scope | Steel |
 |---|---|---|---|
 | Sawed-off | no | no | no |
-| Sharps, Winchester 66, Remington 700, FN FAL | no | yes | damage +4, range +5 |
+| Sharps, Winchester 66, Remington 700 | no | yes | damage +4, range +5 |
 | Python | no | yes | damage +4, range +2 |
 | Thompson, MP5 | yes | no | no recoil |
 | Uzi, Steyr AUG | yes | yes | no recoil |
+| FN FAL | no | yes | no recoil |
 | Ithaca 37 | no | no | tight barrel |
 | Mossberg 590 | no | yes | tight barrel |
 
@@ -485,17 +520,19 @@ This part acts on the guns that **Gun roles**, **Uzi + burst** and **New guns** 
 
 ## Gun drop (part of Guns & ammo)
 
-1 in 10 dead enemies drops the gun in his hand. In 1.13b an enemy drops only what is in his pockets.
+A dead enemy can drop the gun in his hand. In 1.13b an enemy drops only what is in his pockets.
 
-- The gun is empty, and its condition is 20 to 50 %.
-- A gun of **New guns** or an Uzi drops as itself. It is not set to bursts.
+- An old gun drops 1 time in 10. Its condition is 20 to 50 %.
+- A gun of **New guns** or an Uzi drops 1 time in 3. Its condition is 40 to 70 %, and one box of its ammo lies with it.
+- The gun is empty.
+- A new gun drops as itself. It is not set to bursts.
 - An enemy with a gun in a pocket drops only that one, as in 1.13b.
 - Guards, allies and mercs follow 1.13b.
-- With **Sweep** on, the gun goes to the team store like any other loose item.
+- With **Sweep** on, the gun and the box go to the team store like any other loose item.
 
 ## Sweep (mod)
 
-Setup tab RULES, row **Sweep**. Default: off. At the end of a day that won a sector, the loose items of that sector go to the team store. The next morning you find them there.
+Setup tab RULES, row **Sweep**. Default: off. At the end of the day, the loose items of each sector that you won that day go to the team store. The next morning you find them there.
 
 An item goes to the store only when all of this is true:
 
@@ -507,7 +544,9 @@ An item goes to the store only when all of this is true:
   go to the store.
 - The store has room for it.
 
-The sweep takes the sector in which the day ends. It does not touch a sector that you won on an older day.
+The sweep takes every sector that you won that day and still hold. All of it happens at the end of the day, so you can come back for an item until then. In a sector that you left, the walk starts at the map edge where the squad left. It does not touch a sector that you won on an older day.
+
+The one exception is the hidden guns of **New guns**. Each day end brings the hidden gun and its three boxes from every sector that you hold with no enemy in it, also from a sector of an older day. They come out of the container, also when it is locked, far away or not searched. A hidden gun that has no place on the map comes to the store in the same way.
 
 Row **Quest items**, under Sweep. Default: off. With it on, the sweep also takes a quest item, by the same rules.
 The item goes into the second hand or a vest pocket of the first merc in the sector with room, not to the store, so
@@ -567,10 +606,13 @@ A page of A.I.M. with all mercs on one grid.
 The chance of a shot, under the aim cursor.
 
 - Setup tab DISPLAY, row **Hit chance**. Default: off.
-- The combat aim step shows the chance under the red reticule: Chance to hit x Line of fire.
+- The combat aim step shows the chance under the red reticule: Chance to hit x the chance that the bullet gets there.
+- The number stops at 99 % before trees and mercs lower it. So more aim clicks can show the same number.
+- A shotgun shows its pellets and the chance of each one: `4x50%`.
+- At the next tile a single shot always hits, so the label shows 100 %. A burst keeps its own numbers there.
   - White: a clear path.
-  - Yellow: trees or a window lower the chance.
-  - Red `--`: a wall blocks the shot.
+  - Yellow: trees, a window or a merc close to the shooter lower the chance.
+  - Red `--`: a wall or a merc farther away blocks the shot.
 - Soldiers that you cannot see count as empty squares.
 - A knife shows the chance of the blow at the soldier on the tile, in white. It is 99 when the target does not see the
   attacker or has less than 15 health. Else it is the game's melee chance. No label shows when no seen soldier stands there.
@@ -640,11 +682,17 @@ A top strip with three buttons in place of six.
 ## More barks (mod, voice pack)
 
 Setup tab CAMPAIGN, row "More barks" (`more_barks`), with the row "Barks" (`bark_pack`) under it. Mercs get extra
-battle barks, and strained ones when hurt (health below 50) or winded (breath below 60). The row "Barks" picks the
-voice: S2 Pro, OmniVoice, VoxCPM2 (AI voices, VoxCPM2 at the start) or Orig (the 1994 barks). It is also live on the MODS page of the H
-card while "More barks" is on.
+battle barks, and strained ones when hurt or winded. Hurt means open wounds above half of the merc's max health: a low
+max and bandaged health do not count. Winded means breath at 40 or below. The row "Barks" picks what plays:
 
-- The voice pack is not published yet. It is a separate zip that adds one folder, `BARKS/`, beside `ja1-port`.
+- Orig: the 1994 barks.
+- Mixed (at the start): the 1994 barks and the new ones.
+- New: only the new ones. A bark that the pack does not have stays the 1994 one.
+
+"Barks" is also live on the MODS page of the H card while "More barks" is on.
+
+- The [voice pack](../README.md#more-barks) `ja1-port-voices-*.zip` is a separate download (about @MB@ MB). Unzip it into the folder of
+  `ja1-port`: it adds one folder, `BARKS/`. A `BARKS/` in the game folder or one folder under the program also works.
 - Without the pack the row is dead (off and dim, cannot be switched on) and the game keeps `more_barks` off.
 - To remove the pack, delete `BARKS/`.
 - Missing profiles or kinds fall back to the original bark. It uses its own RNG and never changes game state.
@@ -818,6 +866,16 @@ Three rows change the item box (the box that an item opens in the inventory scre
 - **Short text** (default: off). One line in place of the full 1.13b text, in a smaller box. An item with no short line keeps its full text. The lines are in `docs/help/item_lines.tsv`.
 - **Item voice** (default: on). On: the item box says the item name (1.13b). Off: the box is silent. Its text and its waits stay.
 
+## Merc looks (mod)
+
+Setup tab DISPLAY, row **Merc looks**. Default: off. The H card (page MODS) switches it during the game.
+
+- Each of the 60 A.I.M. mercs gets an own body in the sector: 6 body shapes, 5 haircuts, 4 skin colours and 7 hair colours.
+- Fidel wears a beret and Ivan wears a fur hat.
+- The game builds the pictures from the `SH.DAT` of your own copy. The short, fat, strong and tall bodies are the exception: their pictures ship with the port (`port/ja1front/art/`), made from the soldier pictures of the game.
+- Enemies, guards, natives and the Deadly Games mercs keep the 1.13b body.
+- It changes the picture only, no game rule and no save.
+
 ## Task chance (mod)
 
 Setup tab DISPLAY, row **Task chance**. Default: off (1.13b).
@@ -859,14 +917,15 @@ The port cannot unpack the GOG installer `setup_jagged_alliance_-_deadly_games_*
 
 It searches the same places as the setup. Give another place with `--dg DIR` (and `--ja DIR` for Jagged Alliance). On Linux, with only the Deadly Games installer in `game/` or `~/Downloads`, it first unpacks the installer (with `innoextract`) into `game/Deadly-Games`. `--remove` puts the game folder back as it was. If you also play the DOS original from the same folder, run `--remove` first: nobody tested the DOS original with the mod files.
 
-### The three mods
+### The four mods
 
-All three are on setup tab CAMPAIGN and off by default.
+All four are on setup tab CAMPAIGN and off by default.
 
 | Setup row | What you see |
 | --- | --- |
 | DG mercs | 9 more mercs at A.I.M.: Malice, Mouse, Postie, Nails, Scope, Leon, Dyno, Buzz and Spam, with their Deadly Games faces, stats, voices and first gear set. Hamous stays the Jagged Alliance guide only: he is not at A.I.M. A save that holds one of these mercs gets a side file `.DGM`. |
 | DG voices | The Deadly Games takes of about 730 A.I.M., day and morning lines of the 60 Jagged Alliance mercs, and of 95 combat voices. Each line plays either the old or the Deadly Games take, with its own text, by a pick that changes each day. The game's random numbers, saves and replays stay the same. |
+| DG lines | A trial: three Deadly Games lines for moments that Jagged Alliance has no line for, for all 69 mercs: a merc kills an enemy, a merc's wound bleeds, a shot goes past a merc. An event brings its line half of the time, and each merc says each line once per day at most. The line waits until nobody talks. It is a voice with no balloon: the view does not move, and the event log shows the words. The game's random numbers and saves stay the same. |
 | DG faces | The 8 faces that Deadly Games painted again (older looks): Gary, Snake, Leech, Hitman, Skitz, Static, It and Vinny. |
 
 | DG mercs | DG voices off / on | DG faces off / on |
@@ -889,7 +948,10 @@ Questions and bug reports: https://github.com/onehalf/ja1-port/issues
 ## Legal
 
 This is an independent reverse engineering project for research, preservation and compatibility. Jagged Alliance
-and its assets belong to their owners. The repo holds no game files and no game art, and the Ghidra output
-(`analysis/`) stays local. You need a legal copy of the game to use any of it.
+and its assets belong to their owners. The repo holds no game files, and the Ghidra output (`analysis/`) stays local.
+Six files are edited game art: `short_body.png`, `short_fat_body.png`, `short_slim_body.png`, `strong_body.png`,
+`tall_slim_body.png` and `tall_woman_body.png` in `port/ja1front/art/`,
+bodies of the mod Merc looks. They will be removed if an owner of the game asks. You need a legal copy of the game to
+use any of it.
 
 The full statement and the licence: [README, "Legal"](../README.md#legal).

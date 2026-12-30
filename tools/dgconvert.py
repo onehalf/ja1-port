@@ -144,6 +144,7 @@ DG_EYES = [9, 0, 11, 9, 10, 9, 10, 9, 8, 10]    # EYE RULE on the GOG DG sheet (
 # dg_voices combat voices: the members the port's tactical bank (ATT..DIE) and cry sample (BAD..HMM) read, in the
 # order of dgvoice.rs SNDS (the pick key).
 SNDS_ALT = ("ATT.8", "OK.8", "HIT.8", "DIE.8", "BAD.VOC", "GOOD.VOC", "EMPTY.VOC", "NOTHING.VOC", "HMM.VOC")
+LINES = (40, 28, 18)                            # mod dg_lines (#137): DG DAY kill, bleeding, near miss (dgconvert.rs LINES)
 PERK_LARRY, PERK_DG_Q, PERK_JA_Q = 12, 31, 29   # #76 merc_perks Lab Rat bonus line (dgconvert.rs PERK_LARRY)
 
 
@@ -329,6 +330,27 @@ class Conv:
         if raw and voice:
             files["DGALT/PERKS.EDT"] = raw + bytes(200 - len(raw))
             files[f"DGALT/PERKS/{PERK_LARRY}"] = arc_write(str(PERK_LARRY).encode(), [(f"{PERK_LARRY}DAY{PERK_JA_Q}.8", voice)])
+        # mod dg_lines (#137): three lines with no JA1 slot, of the 60 and of the 9 mercs. DGALT/LINES.EDT = 77 x 3 records
+        # in the order of LINES, DGALT/LINES/<n> = the voices as members <n>DAY<DG line>.8.
+        out = bytearray(200 * len(LINES) * (DG_IDS[-1] + 1 + SHIFT))
+        for d in [*range(60), *DG_IN]:
+            n = d if d < 60 else d + SHIFT
+            try:
+                items = dict((m.upper(), b) for m, b in arc_read(cased(self.dg_cd, f"DAY/{d}_B"))[0])
+            except (FileNotFoundError, OSError):
+                continue
+            new = []
+            for k, q in enumerate(LINES):
+                raw = dt[200 * (44 * d + q):200 * (44 * d + q + 1)].split(b"\0")[0]
+                v = items.get(f"{d}DAY{q}.8")
+                if not raw or v is None or PLACEHOLDER.match(bytes(c if c == 0x20 else (c - 1) & 0xFF for c in raw)):
+                    continue
+                at = 200 * (len(LINES) * n + k)
+                out[at:at + len(raw)] = raw
+                new.append((f"{n}DAY{q}.8", v))
+            if new:
+                files[f"DGALT/LINES/{n}"] = arc_write(str(n).encode(), new)
+        files["DGALT/LINES.EDT"] = bytes(out)
         return files
 
     def dgrec(self, d):
@@ -514,7 +536,7 @@ class Conv:
 
 
 # ---- player install (Insert #13992): python3 dgconvert.py --install / --remove, no RE tool needed -------------------
-VERSION = 5                                 # port/ja1front/src/dgconvert.rs VERSION (FILES.TXT `version` row)
+VERSION = 6                                 # port/ja1front/src/dgconvert.rs VERSION (FILES.TXT `version` row)
 UZI, UZI_PIC = 11, 25                       # DG item id of the 9mm Uzi SMG, its picture in INV.DAT and SINV.DAT
 UZIMOD_PIC = 26                             # DG picture of the Uzi with a piece at the muzzle (our Modified Uzi)
 SNAKE_PIC = 23                              # DG picture of item 9, the long revolver (INV.DAT)
@@ -756,6 +778,18 @@ def check():
     pv = dict((m.upper(), b) for m, b in arc_read_bytes(files.get(f"DGALT/PERKS/{PERK_LARRY}") or arc_write(b"12", [])))
     dgv = dict((m.upper(), b) for m, b in arc_read(cased(c.dg_cd, f"DAY/{PERK_LARRY}_B"))[0])
     need(list(pv) == ["12DAY29.8"] and pv["12DAY29.8"] == dgv["12DAY31.8"], f"DGALT/PERKS/12: members {list(pv)}")
+    # mod dg_lines: each of the 69 mercs has the three lines, text and voice, as Deadly Games has them
+    lt, dday = files["DGALT/LINES.EDT"], rd(cased(c.dg_hd, "EDT/DAY.EDT"))
+    need(len(lt) == 200 * 3 * 77 and not any(lt[600 * 60:600 * 67]) and not any(lt[600 * EMPTY:600 * (EMPTY + 1)]),
+         "DGALT/LINES.EDT: size or a record of nobody")
+    for d in [*range(60), *DG_IN]:
+        n = d if d < 60 else d + SHIFT
+        got = dict(arc_read_bytes(files.get(f"DGALT/LINES/{n}") or arc_write(b"x", [])))
+        src = dict((m.upper(), b) for m, b in arc_read(cased(c.dg_cd, f"DAY/{d}_B"))[0])
+        need(got == {f"{n}DAY{q}.8": src[f"{d}DAY{q}.8"] for q in (40, 28, 18)}, f"DGALT/LINES/{n}: voices {list(got)}")
+        for k, q in enumerate((40, 28, 18)):
+            t = lt[200 * (3 * n + k):200 * (3 * n + k + 1)].split(b"\0")[0]
+            need(t and t == dday[200 * (44 * d + q):200 * (44 * d + q + 1)].split(b"\0")[0], f"DGALT/LINES.EDT {n}/{q}: text")
     for rel, src in (("DAT/MAIN.DAT", "DAT/MAIN.DAT"), ("DAT/MF2.DAT", "DAT/MF2.DAT")):
         old = dict(arc_read(cased(GAME, src))[0])
         new = dict((n, b) for n, b in arc_read_bytes(files[rel]))

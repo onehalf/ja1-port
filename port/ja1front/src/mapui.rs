@@ -1879,6 +1879,7 @@ impl MapUi {
             self.assign_screen = None;
             self.redraw(w)?;
             self.fire_base = Some(self.img.clone());
+            let muted = crate::mute::on(&w.soldiers[k * 0x200..(k + 1) * 0x200]);
             let mut cw = Ja1World::view(w);
             self.host.stash = std::mem::take(&mut w.stash_records);
             let h = Ja1Host { ctx: &mut self.host as *mut MapHost as *mut c_void, random: Some(cb_random), call: Some(cb_call),
@@ -1888,6 +1889,7 @@ impl MapUi {
             ja1_calc_ledger_all(&mut cw, &h);
             cw.store(w);
             w.stash_records = std::mem::take(&mut self.host.stash);
+            crate::mute::mark_fired(&mut self.host.said, muted);
         }
         self.selected = None;
         self.assign_screen = None;
@@ -2198,6 +2200,7 @@ impl MapUi {
     /// fire_quote arguments (None: a native or a merc that leaves without a quote).
     pub fn payroll_fire(&mut self, w: &mut World, k: usize) -> Option<Vec<i32>> {
         let (slot, x, y) = crate::dayend::fire_args(&w.soldiers, k);
+        let muted = crate::mute::on(&w.soldiers[k * 0x200..(k + 1) * 0x200]);
         self.host.said.clear();
         let mut cw = Ja1World::view(w);
         self.host.stash = std::mem::take(&mut w.stash_records);
@@ -2207,7 +2210,8 @@ impl MapUi {
         ja1_team_compact(&mut cw, &h, 0);
         cw.store(w);
         w.stash_records = std::mem::take(&mut self.host.stash);
-        let said = std::mem::take(&mut self.host.said);
+        let mut said = std::mem::take(&mut self.host.said);
+        crate::mute::mark_fired(&mut said, muted);
         said.into_iter().find(|(op, _)| *op == 328).map(|(_, a)| a)
     }
 
@@ -2720,6 +2724,43 @@ mod tests {
         let rec2 = w.soldiers[2 * r..3 * r].to_vec();
         w.soldiers[..r].copy_from_slice(&rec2);
         assert_eq!(slot2, m.payday_ask_img(&w, &under, 0, 0, None).unwrap());
+    }
+
+    /// The assignment screen's Fire (yes) of slot 1: his quote carries his own mute mark, also with others not muted.
+    #[test]
+    fn assignment_fire_takes_the_mute_of_its_slot() {
+        let Some((mut m, mut w)) = game() else { return };
+        for muted in [0u8, 1] {
+            w.soldiers.fill(0);
+            for (k, p) in [(0usize, 3u8), (1, 5), (2, 8)] {
+                let s = &mut w.soldiers[k * 512..(k + 1) * 512];
+                (s[0x182], s[0x138], s[0x183], s[0x179], s[0x17A]) = (1, 1, 60, p, k as u8);
+            }
+            w.soldiers[512 + 0x16C] = muted;
+            m.host.said.clear();
+            m.answer_fire(&mut w, 1, true).unwrap();
+            let q = m.host.said.iter().find(|(op, _)| *op == 328).expect("no quote");
+            assert_eq!((q.1[0], q.1[3], crate::mute::fired(&q.1)), (1, 5, muted == 1));
+        }
+    }
+
+    /// The day-end Fire (strategic.md part 2) of slot 1: his quote is asked for at his own face (11 + 37, 20), with the
+    /// mark of a muted merc, and the team closes up.
+    #[test]
+    fn payroll_fire_of_slot_1() {
+        let Some((mut m, mut w)) = game() else { return };
+        for muted in [0u8, 1] {
+            w.soldiers.fill(0);
+            for (k, p) in [(0usize, 3u8), (1, 5), (2, 8)] {
+                let s = &mut w.soldiers[k * 512..(k + 1) * 512];
+                (s[0x182], s[0x138], s[0x183], s[0x179], s[0x17A]) = (1, 1, 60, p, k as u8);
+            }
+            w.soldiers[512 + 0x16C] = muted;
+            let mut want = vec![1, 48, 20, 5];
+            want.extend((muted == 1).then_some(1));
+            assert_eq!(m.payroll_fire(&mut w, 1), Some(want));
+            assert_eq!((w.soldiers[0x179], w.soldiers[512 + 0x179], w.soldiers[1024 + 0x182]), (3, 8, 0));
+        }
     }
 
     fn game() -> Option<(MapUi, World)> {

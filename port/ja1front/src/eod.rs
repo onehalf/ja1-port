@@ -27,6 +27,10 @@ pub trait EodSink {
     }
     /// Mixed sound of the screen's time (sound.md "Output"); the window queues it.
     fn audio(&mut self, _pcm: &[i16]) {}
+    /// True when `audio` reaches a sound device.
+    fn has_audio(&self) -> bool {
+        false
+    }
 }
 
 /// The screen's front-end state: the picture P, the screen S, the work palette W and the shown palette D.

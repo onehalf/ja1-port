@@ -27,9 +27,10 @@ struct Recipe {
     own: &'static [&'static str],
 }
 
-/// The characters of the rows below and their palette colours; a space = no pixel.
-const KEY: &str = "K0123456789ABCDEFGHIJLMNOPQRSTUVWXYZab";
-const COLOURS: [u8; 38] = [226, 225, 1, 230, 107, 227, 111, 9, 182, 12, 82, 80, 47, 81, 50, 51, 231, 239, 242, 243, 48, 190, 191, 10, 2, 253, 79, 189, 3, 232, 223, 228, 185, 184, 246, 245, 251, 240];
+/// The characters of the rows below and their palette colours; a space = no pixel. Only colours that keep their look on
+/// every screen (test `colours_hold_on_every_screen`): 0xB8 is a dark grey in tileset 0, but light blue on the map screens.
+const KEY: &str = "K0123456789ABCDEFHIJLMNOPQRSTUVWXYZab";
+const COLOURS: [u8; 37] = [226, 225, 1, 230, 107, 227, 111, 9, 182, 12, 82, 80, 47, 81, 50, 51, 231, 242, 243, 48, 190, 191, 10, 2, 253, 79, 189, 3, 232, 223, 228, 185, 224, 246, 245, 251, 240];
 
 /// Pictures drawn by us: gun id (guns::GUNS), place of the first column in the 42 pixels, rows.
 #[rustfmt::skip]
@@ -53,6 +54,7 @@ const OWN: [(u8, usize, &[&str]); 8] = [
     // Sharps
     (1, 0, &[
         "",
+        "",
         "                            01",
         " K                         01",
         "V434VV4V34VV4V434VV4VV432V301",
@@ -71,7 +73,7 @@ const OWN: [(u8, usize, &[&str]); 8] = [
         "                           0X",
         " K               K4       0X1",
         "V43V444V444V434V444KbbbbbHbH",
-        "11K11111111M64M6MM6MHGHH11HHIW6",
+        "11K11111111M64M6MM6MHbHH11HHIW6",
         "4KV4KKK4KKKSMKSMSSMSHHHIHHHIJM6WW6WW",
         " 1111111111111111111IIIJJIIJJSM6M6M66WW6WH",
         "                       0 K 0X  ESM6M6M6MMb",
@@ -146,7 +148,7 @@ const OWN: [(u8, usize, &[&str]); 8] = [
         "                                      MMM1",
     ]),
     // Steyr AUG
-    (9, 0, &[
+    (9, 2, &[
         "",
         "            32222222223",
         "            50000000051",
@@ -414,7 +416,7 @@ const HANDGUNS: [Recipe; 7] = [
 
 /// The Python, made from picture 23 of the Deadly Games INV.DAT (its item 9): frame and grip; the barrel is ours.
 #[rustfmt::skip]
-const SNAKE: Recipe = Recipe { left: 0, wide: 42, cols: &[(11, 42, 4)], dy: 0, map: &[(10, 190), (11, 190), (12, 10), (47, 191), (48, 2), (49, 51), (50, 51), (108, 228), (109, 226), (111, 253), (185, 10), (190, 2), (191, 2), (223, 1), (224, 111), (228, 107), (245, 185), (246, 182)],
+const SNAKE: Recipe = Recipe { left: 3, wide: 42, cols: &[(11, 42, 4)], dy: 0, map: &[(10, 190), (11, 190), (12, 10), (47, 191), (48, 2), (49, 51), (50, 51), (108, 228), (109, 226), (111, 253), (185, 10), (190, 2), (191, 2), (223, 1), (224, 111), (228, 107), (245, 185), (246, 182)],
         own: &[
             "  04",
             " 4244324333 3",
@@ -466,6 +468,7 @@ const MODIFIED: [(u8, usize, &[&str]); 8] = [
     // Sharps
     (1, 0, &[
         "",
+        "",
         "                            01",
         "3F3F3F3F3F3F3F             01",
         "K1K1K1K1K1K1K1434VV4VV432V301",
@@ -484,7 +487,7 @@ const MODIFIED: [(u8, usize, &[&str]); 8] = [
         "                           0X",
         "3F3F3F3F3F3F3    K4       0X1",
         "V3V3V3V3V3V3V34V444KbbbbbHbH",
-        "11K11111111M64M6MM6MHGHH11HHIW6",
+        "11K11111111M64M6MM6MHbHH11HHIW6",
         "4KV4KKK4KKKSMKSMSSMSHHHIHHHIJM6WW6WW",
         " 1111111111111111111IIIJJIIJJSM6M6M66WW6WH",
         "                       0 K 0X  ESM6M6M6MMb",
@@ -543,7 +546,7 @@ const MODIFIED: [(u8, usize, &[&str]); 8] = [
         "                                      MMM1",
     ]),
     // Steyr AUG
-    (9, 0, &[
+    (9, 2, &[
         "",
         "            32222222223",
         "            50000000051",
@@ -586,7 +589,7 @@ const GUN_KIT: [&str; 16] = [
     "000000000000f53130303030fefefefdfd304c4930303031f50000000000",
     "000000000000f531303030303030303030304c4930303031f50000000000",
     "000000000000f5dfdfdfdfdfdfdfdfdfdfdf30dfdfdfdf31f50000000000",
-    "000000000000f3eff3eff3eff3efe669696969e64c49dffbf50000000000",
+    "000000000000f3f0f3f0f3f0f3f0e669696969e64c49dffbf50000000000",
     "0000000000313131dfdfdfdfdfdfdfdfdfdfdfdfdfdffbfb171717171717",
     "00000000f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6fbfbfb171717171700",
     "00000000f6f6ebebf6f6f6f6f6f6f6f6f6ebebf6f6fbfbfb171717170000",
@@ -805,6 +808,65 @@ mod tests {
         }
     }
 
+    /// The colours of our gun pictures look the same on every screen (2026-12-25: bright blue pixels on a barrel).
+    /// Each is a colour of a retail item picture, none turns blue or green, and the dark strip (table 29) makes none lighter.
+    #[test]
+    fn colours_hold_on_every_screen() {
+        let Some((iso, exe)) = files() else { return };
+        let d = crate::invdraw::inv_data_with(iso, exe, true, false, true).unwrap();
+        let off = crate::invdraw::inv_data_with(iso, exe, true, false, false).unwrap();
+        let retail: std::collections::HashSet<u8> = (1..136).filter_map(|t| shown(&off, t)).flatten().copied().collect();
+        let kit = ja1logic::guns::KIT_ROW as usize;
+        let mut used: Vec<u8> = COLOURS.to_vec();
+        used.extend((1..=14).chain([kit]).filter_map(|t| shown(&d, t)).flatten());
+        used.extend([&SNAKE, &SNAKE_MOD].iter().flat_map(|r| r.map.iter().map(|m| m.1)));
+        used.retain(|&c| c != CLEAR && c != SHADOW);
+        used.sort_unstable();
+        used.dedup();
+        let dark = crate::common(iso).unwrap().remap[29];
+        let map = crate::eod::scale_palette(&crate::island::island_map(iso, exe, &[0; 540], &crate::island::guard_marks()).unwrap().1);
+        let mut pals: Vec<[u8; 768]> = (0..10).map(|ts| crate::palette(iso, ts).unwrap()).collect();
+        pals.push(map);
+        for &c in &used {
+            assert!(retail.contains(&c), "no retail item picture has colour {c:#x}");
+            for (n, pal) in pals.iter().enumerate() {
+                let rgb = |c: u8| [0, 1, 2].map(|i| pal[3 * c as usize + i] as i32);
+                let light = |c: u8| rgb(c).iter().zip([30, 59, 11]).map(|(v, k)| v * k).sum::<i32>() / 100;
+                // the map screens have no dark strip
+                for v in [c, dark[c as usize]].into_iter().take(if n < 10 { 2 } else { 1 }) {
+                    let [r, g, b] = rgb(v);
+                    assert!(b - r.max(g) <= 12 && g - r.max(b) <= 12, "colour {c:#x} shows as {r},{g},{b} in palette {n}");
+                }
+                assert!(n == 10 || light(dark[c as usize]) <= light(c) + 4, "colour {c:#x} gets lighter in the dark strip, palette {n}");
+            }
+        }
+    }
+
+    /// Our pictures lie in the middle of the box as the retail guns do: at most 1 pixel off to a side and 1.5 rows off.
+    #[test]
+    fn guns_lie_in_the_middle() {
+        let middle = |px: &[u8], wide: usize| {
+            let at: Vec<usize> = (0..px.len()).filter(|&i| !matches!(px[i], CLEAR | SHADOW)).collect();
+            let ends = |f: &dyn Fn(usize) -> usize| at.iter().map(|&i| f(i)).min().unwrap() + at.iter().map(|&i| f(i)).max().unwrap();
+            // twice the distance from the middle
+            (ends(&|i| i % wide) as i32 - (wide as i32 - 1), ends(&|i| i / wide) as i32 - 15)
+        };
+        let good = |(x, y): (i32, i32)| x.abs() <= 2 && (-3..=1).contains(&y);
+        for o in OWN.iter().chain(&MODIFIED) {
+            let m = middle(&drawn(WIDE, o.1, o.2), WIDE);
+            assert!(good(m), "gun {}: {m:?}", o.0);
+        }
+        let Some((iso, exe)) = files() else { return };
+        for on in [false, true] {
+            let d = crate::invdraw::inv_data_with(iso, exe, true, false, on).unwrap();
+            for t in 1..=14 {
+                let px = shown(&d, t).unwrap();
+                let m = middle(px, px.len() / 16);
+                assert!(good(m), "item {t}, gun_art {on}: {m:?}");
+            }
+        }
+    }
+
     /// Option `gun_art` changes the pictures of items 1..=14 and nothing else: the own guns, the other items, the item
     /// rows, names and texts stay. The bank pictures belong to one item each.
     #[test]
@@ -824,8 +886,8 @@ mod tests {
         }
         assert!(rest == on.inv, "gun_art changes more than the 14 pictures");
         let sums: Vec<u32> = (1..=14).map(|t| fnv(shown(&on, t).unwrap())).collect();
-        assert_eq!(sums, [2900618534, 1905564020, 4175329673, 2844072349, 2432372878, 4073645483, 1171664958, 958590618, 816721606,
-            2847238950, 3684817016, 2168153626, 514807357, 1842888227], "a picture is not the approved one");
+        assert_eq!(sums, [2900618534, 1905564020, 4175329673, 2844072349, 2432372878, 4073645483, 1171664958, 2864652730, 1335792166,
+            2847238950, 3684817016, 362935738, 514807357, 1842888227], "a picture is not the approved one");
     }
 
     /// Each gun of ours has its own picture, the same for both boxes of the Python. Without the Deadly Games pictures
@@ -843,7 +905,7 @@ mod tests {
             d.item_types[12 * (first + k) + 4] = d.item_types[12 * g.base as usize + 4];
         }
         let kit = ja1logic::guns::KIT_ROW as usize;
-        assert_eq!(fnv(shown(&d, kit).unwrap()), 1687693572, "the gun kit is not the approved picture");
+        assert_eq!(fnv(shown(&d, kit).unwrap()), 3197951356, "the gun kit is not the approved picture");
         assert!(d.inv_off.len() == kit + 1 && d.item_types.len() == 12 * (kit + 1));
         d.inv_off.truncate(first);
         d.item_types.truncate(12 * kit);
@@ -865,8 +927,8 @@ mod tests {
         add_pictures(&mut e, [Some(vec![1; 10]), None], Some(vec![1; 10]));
         assert_eq!(shown(&e, first), shown(&bare, first));
         let sums: Vec<u32> = (0..GUNS.len()).map(|k| fnv(shown(&d, first + k).unwrap())).collect();
-        assert_eq!(sums, [3543073669, 767342336, 1334881026, 1523716336, 3106910334, 3106910334, 1031811341, 2236742990, 3326240101,
-            371326539, 1118476840], "a picture is not the approved one");
+        assert_eq!(sums, [3543073669, 767342336, 1896335482, 3996075461, 3126360392, 3126360392, 1875400701, 2684474734, 2918924469,
+            371326539, 3641459856], "a picture is not the approved one");
         // Insert #16340 part 2: the Modified guns; the Uzi takes UZIMOD.PIC, without it the picture of the plain Uzi
         let n = GUNS.len();
         assert_eq!(shown(&d, first + n), shown(&d, first), "no UZIMOD.PIC");
@@ -885,7 +947,8 @@ mod tests {
             assert_ne!(shown(&f, first + n + k), shown(&f, plain), "{}", ja1logic::guns::MODS[k].name);
         }
         let sums: Vec<u32> = mods.iter().filter(|&&k| k != 0).map(|&k| fnv(shown(&f, first + n + k).unwrap())).collect();
-        assert_eq!(sums, [3609756939, 2971567278, 464045832, 2592762570, 2592762570, 1368456599, 55298456, 1217548786, 3002862743, 1156053721], "a Modified picture is not the approved one");
+        assert_eq!(sums, [3609756939, 3558218030, 1862806109, 2592762570, 2592762570, 8774343, 290730088, 1217548786, 453885479,
+            1028729625], "a Modified picture is not the approved one");
     }
 
     /// Insert #16345 part 5: the ground sprites have the approved pixels, only colours of the retail gun sprites, and one

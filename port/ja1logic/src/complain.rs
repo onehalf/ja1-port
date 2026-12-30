@@ -81,7 +81,7 @@ impl Ctx {
                 continue;
             }
             let d = self.prof(p, 0x3A);
-            // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, the Gary-Larry pair gives no ultimatum.
+            // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, two Roachburn kids give no ultimatum.
             if crate::perks::sibling_pair(p as u8, d) {
                 continue;
             }
@@ -126,6 +126,14 @@ impl Ctx {
         let m = self.s(j, PROFILE_ID);
         pk::murder_pick_set(Some(m));
         self.ai.call(HATE_QUOTE, &[k, m as i32]);
+    }
+
+    /// Mod merc_perks, Papa Roach (Insert #17197 part 4): the first morning with Leon and the three kids on the team, he
+    /// says PST 6 about them (host op 291, as the retail ultimatum). A joke: no hate byte is set, he does not leave.
+    fn papa_morning(&self) {
+        if let Some(k) = crate::perks::papa_says(|k, o| self.s(k as i32, o)) {
+            self.ai.call(HATE_QUOTE, &[k as i32, crate::perks::GARY as i32]);
+        }
     }
 
     /// Returns whether a complaint was told (the informer spoke).
@@ -240,6 +248,7 @@ pub extern "C" fn ja1_hated_check(w: *mut Ja1World, h: *const Ja1Host) {
             if !c.hated() {
                 c.murder_morning();
             }
+            c.papa_morning();
         }));
     }
 }

@@ -3331,7 +3331,8 @@ instead: Set owned (Sector battles), Workable trees (Day accounts; Connected to 
 3. For i = 0 .. n − 1: e = replay_record (i); f = from, t = to (signed byte), c = code. If bit 24 of e is set: show = 0.
    s0 = show (the value at this moment). Then by c:
    - `J` (a squad moves f -> t): if s0: replay_anim (1, f, t, 1) (march). If shown and not owned(f): replay_anim (0,
-     f, 2, 0). If shown and not owned(t): replay_anim (0, t, 2, 1). R(t, 2) = R(f, 2); R(f, 2) = 0.
+     f, 2, 0). If shown and not owned(t): replay_anim (0, t, 2, 1). R(t, 2) = R(f, 2); R(f, 2) = 0. The march moves
+     these two bytes itself (0x64D20, done byte 0x963BD), so the two flag shows after it see the squad in t.
    - `K`: R(t, 1) += carry; R(f, 1) −= carry; carry = 0.
    - `L` (enemies move): if s0: replay_anim (0, f, 2, 1), then if shown: replay_anim (1, f, t, 2). R(t, 1) += carry;
      R(f, 1) −= carry; carry = 0.
@@ -3358,6 +3359,10 @@ instead: Set owned (Sector battles), Workable trees (Day accounts; Connected to 
    - c > 100 (signed byte): carry = c − 100.
    - Any other code: nothing.
    All byte changes wrap.
+   Port fix P29 (`fixes = all`, #2 row 74): `J`: when R(t, 1) ≠ 0, replay_anim (0, t, 2, 1) comes before the march and the
+   march shows the red flag in t; no flag rises after it; the flag of f goes down only when R(f, 1) ≠ 0. `Y`: the red
+   flag only when R(f, 1) ≠ 0. `T`: when R(f, 1) becomes 0 in an owned sector with mercs: replay_anim (3, f, 2, 0).
+   replay_draw 1: the red flag of each sector by its own R(s, 1).
 4. If show = 0: workable all, then replay_draw (0, 0).
 
 **The battle show** (code `M` in sector f; uses the game's random numbers): three bursts k = 0, 1, 2, each with a

@@ -38,6 +38,8 @@ struct Waiting {
     /// The soldier who started it (0x30 and up = nobody).
     by: u8,
     shot: bool,
+    /// Its attack ID (fight log only).
+    id: u32,
 }
 
 #[derive(Default)]
@@ -101,7 +103,7 @@ pub(super) fn keeps_tile(w: *mut Ja1World, t: i32) -> bool {
 /// A bullet of `slot` stopped on tile t. A red drum there goes off when no bullet flies any more.
 pub(super) fn hit(w: *mut Ja1World, t: i32, slot: i32) {
     if red(w, t) {
-        with(|s| add(s, Waiting { tile: t, by: slot as u8, shot: true }, 0));
+        with(|s| add(s, Waiting { tile: t, by: slot as u8, shot: true, id: crate::trace::attack::now(slot as u8) }, 0));
     }
 }
 
@@ -131,7 +133,7 @@ pub(super) fn chain(c: i32, by: u8, blast: impl FnOnce()) {
     with(|s| {
         let mut hit = std::mem::replace(&mut s.touched, outer);
         hit.sort_by_key(|&t| ((px(t) - px(c)).pow(2) + (py(t) - py(c)).pow(2), t));
-        hit.into_iter().for_each(|tile| add(s, Waiting { tile, by, shot: false }, CHAIN_MS));
+        hit.into_iter().for_each(|tile| add(s, Waiting { tile, by, shot: false, id: crate::trace::attack::now(by) }, CHAIN_MS));
     });
 }
 
@@ -167,6 +169,7 @@ pub(super) fn frame(w: *mut Ja1World, h: *const Ja1Host) {
     if let Some((d, gas)) = next.and_then(|d| drum(w, d.tile).map(|g| (d, g))) {
         roll(Roll::Barrel { by: d.by, tile: d.tile, shot: d.shot });
         with(|s| (s.burning, s.wait) = (Some(d.tile), CHAIN_MS));
+        let _run = crate::trace::attack::run(d.id);
         blast::explode(w, h, d.by, d.tile, if gas { GAS } else { KIND }, 1);
         // Now, not when the blast comes (effect_hit, some frames later): a drum that goes off cannot wait again.
         explode::explode_dat(w, h, d.tile, 0);
@@ -492,6 +495,7 @@ mod tests {
         e.w.turn_moves = 1;
         e.run(|w, h| turns::next_turn(w, h, 1));
         while waiting() || !e.fx.iter().step_by(0x12).all(|&c| c == 0) {
+            assert!(e.fake.now < 10_000, "the drums never go off");
             assert_eq!((e.w.active_slot, e.w.turn_moves), (ME as u8, 1), "the attack goes on at {} ms", e.fake.now);
             e.step();
         }
@@ -502,8 +506,14 @@ mod tests {
         let gaps: Vec<i32> = t.windows(2).map(|t| t[1] - t[0]).collect();
         assert!(gaps.iter().all(|g| (250..300).contains(g)), "{gaps:?}");
         assert!(drums.iter().all(|&t| e.t1(t) == RUBBLE));
-        let rolls: Vec<_> = trace::take_rolls().into_iter().filter(|r| matches!(r, Roll::Barrel { .. })).collect();
+        let all = trace::take_rolls();
+        let rolls: Vec<_> = all.iter().copied().filter(|r| matches!(r, Roll::Barrel { .. })).collect();
         trace::set_rolls(false);
+        // #143 part 4: the bullet, each drum of the chain and the wound of the last one are one attack.
+        let shot = all.iter().find_map(|r| match *r { Roll::Fire { by: 2, id, .. } => Some(id), _ => None }).unwrap();
+        let blasts: Vec<u32> = all.iter().filter_map(|r| match *r { Roll::Blast { by: 2, id, .. } => Some(id), _ => None }).collect();
+        assert!(shot != 0 && blasts == [shot; 4], "{shot} {blasts:?}");
+        assert!(all.iter().any(|r| matches!(*r, Roll::ThrowEnd { id } if id == shot)), "{all:?}");
         let want = drums.map(|tile| Roll::Barrel { by: ME as u8, tile, shot: tile == DRUM });
         assert_eq!(rolls, want);
         assert!(e.fake.log.iter().any(|l| l.1 == Ev::Hurt(41, ME as i32)), "the last drum hurts for the shooter: {:?}", e.fake.log);

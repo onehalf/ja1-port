@@ -626,10 +626,13 @@ impl T {
         // step 12's AP refill reads Max AP. Mod off or no nervous merc: nothing (no read).
         if crate::perks::merc_perks_on() && (0..8).any(|k| self.g8(k, 0x19C) == 4) {
             let so: Vec<u8> = (0..8 * 0x200).map(|i| self.g8(i / 0x200, i % 0x200)).collect();
-            crate::perks::alone_turn_end(&so);
+            let row = [0, 1].map(|i| self.sector_state_at(9 * self.w().cur_sector as usize + i));
+            crate::perks::alone_turn_end(&so, crate::perks::alone_safe(&row, 0));
         }
         // Mod merc_perks (Insert #14879): Dug In moves this turn's step bit to the last turn's.
         crate::perks::dug_turn_end();
+        // Mod merc_perks (Insert #17197 part 2): the mercs' turn starts, so no Roachburn kid fired yet.
+        crate::perks::kids_fired_clear();
         // 12.
         for k in 0..0x28 {
             if self.g8(k, 0x182) != 0 && self.g8(k, 0x138) != 0 && self.g8(k, 0x183) != 0 {
@@ -1050,6 +1053,10 @@ impl Ai {
         // 5.
         let id = self.rd8(0x17A) as usize;
         put(unsafe { (*self.w).bled }, BLED_LEN, id, 1);
+        // Mod dg_lines: a merc on his feet (a merc who is down says DAY 9 above).
+        if crate::dglines::on() && self.s < 8 && self.s8(0x183) >= 15 && self.rd8(0x186) == 0 {
+            self.call(op::DG_LINE, &[slot, crate::dglines::BLEED]);
+        }
         // 6.
         let q = self.cdiv(self.s8(0x183), self.s8(0x1F2) + 10);
         self.wr16(0x1F0, q.wrapping_add(1) as u16);
@@ -1125,7 +1132,7 @@ impl Ai {
         }
         // Mod merc_perks (Insert #14657): an AP spend of any merc resets the count of each nervous merc in company.
         if self.any_nervous() {
-            crate::perks::alone_spend(&self.merc_records());
+            crate::perks::alone_spend(&self.merc_records(), self.sector_safe());
         }
         // 2.
         let mut d = amount as u8;
@@ -1840,6 +1847,7 @@ mod guard_tests {
     /// (no quote) keeps its delay. Ledger row c2aea50:ja1logic:8385.
     #[test]
     fn new_turn_no_quote_slot_keeps_delay() {
+        let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // (the turn and the morning change trait state)
         let mut sol = vec![0u8; 48 * 0x200];
         let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
         w.soldiers = sol.as_mut_ptr();

@@ -366,35 +366,50 @@ pub fn load_face(iso_path: &str, d: &PanelData, n: i32, kind: i32, out: &mut [u8
         }
         2 => {
             // The 10 frames play in order into (2, 2); only frame 9 stays.
-            load_morph(iso_path, Some(&d.dir), n as i32, 9, out)?;
+            Morph::load(iso_path, Some(&d.dir), n as i32)?.frame(9, out)?;
             Ok(None)
         }
         _ => Err(crate::E_ARG),
     }
 }
 
-/// Frame i (0..9) of face n's death morph `MORF<n>.PCC` (CD DAT/MF1.DAT for n < 30, else DAT/MF2.DAT; 10 frames of
-/// 28 x 25 side by side) into a face buffer at (2, 2). The game folder `dir` first (OpenCDFile 0x38304 order; the GOG
-/// folder copies equal the CD files; #43: a mod's mixed archive goes there).
-pub fn load_morph(iso_path: &str, dir: Option<&Path>, n: i32, i: usize, out: &mut [u8]) -> Result<(), i32> {
-    if n < 0 || i > 9 || out.len() < 1024 {
-        return Err(crate::E_ARG);
+/// Face n's death morph `MORF<n>.PCC` (CD DAT/MF1.DAT for n < 30, else DAT/MF2.DAT): 10 frames of 28 x 25 side by side.
+pub struct Morph {
+    w: usize,
+    px: Vec<u8>,
+}
+
+impl Morph {
+    /// The game folder `dir` first (OpenCDFile 0x38304 order; the GOG folder copies equal the CD files; #43: a mod's mixed
+    /// archive goes there). The only disk access of a morph (Insert #17281 part 2: it was once per frame).
+    pub fn load(iso_path: &str, dir: Option<&Path>, n: i32) -> Result<Morph, i32> {
+        if n < 0 {
+            return Err(crate::E_ARG);
+        }
+        let name = if n < 30 { "DAT\\MF1.DAT" } else { "DAT\\MF2.DAT" };
+        let arc = match dir.and_then(|d| crate::iso::read_any_case(d, name)) {
+            Some(a) => a,
+            None => Iso::open(iso_path).and_then(|mut iso| iso.read(name)).map_err(|_| crate::E_FILE)?,
+        };
+        let m = archive_member(&arc, &format!("MORF{}.PCC", n)).map_err(|_| crate::E_FILE)?;
+        let (w, h, px) = pcx(&m).map_err(|_| crate::E_FILE)?;
+        if w < 280 || h < 25 {
+            return Err(crate::E_FILE);
+        }
+        Ok(Morph { w, px })
     }
-    let name = if n < 30 { "DAT\\MF1.DAT" } else { "DAT\\MF2.DAT" };
-    let arc = match dir.and_then(|d| crate::iso::read_any_case(d, name)) {
-        Some(a) => a,
-        None => Iso::open(iso_path).and_then(|mut iso| iso.read(name)).map_err(|_| crate::E_FILE)?,
-    };
-    let m = archive_member(&arc, &format!("MORF{}.PCC", n)).map_err(|_| crate::E_FILE)?;
-    let (w, h, px) = pcx(&m).map_err(|_| crate::E_FILE)?;
-    if w < 280 || h < 25 {
-        return Err(crate::E_FILE);
+
+    /// Frame i (0..9) into a face buffer at (2, 2).
+    pub fn frame(&self, i: usize, out: &mut [u8]) -> Result<(), i32> {
+        if i > 9 || out.len() < 1024 {
+            return Err(crate::E_ARG);
+        }
+        for r in 0..25 {
+            let s = r * self.w + 28 * i;
+            out[(2 + r) * 32 + 2..(2 + r) * 32 + 30].copy_from_slice(&self.px[s..s + 28]);
+        }
+        Ok(())
     }
-    for r in 0..25 {
-        let s = r * w + 28 * i;
-        out[(2 + r) * 32 + 2..(2 + r) * 32 + 30].copy_from_slice(&px[s..s + 28]);
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -886,14 +901,16 @@ pub enum Own {
     Lock,
     /// Cannot swim (+0x19C = 5) in a swim animation: the tire step 5 test.
     NoSwim,
-    /// Nervous (+0x19C = 4), health 15 or more, no merc within 5 tiles: the ActiveFrame step 3 test.
+    /// Nervous (+0x19C = 4), health 15 or more, no merc within 5 tiles: the ActiveFrame step 3 test. With merc_perks
+    /// the trait must be active (perks::alone_active).
     Alone,
 }
 
 /// The own-state marks of merc `slot` that are active now, priority order. Each test is the game code's own (shared
 /// with ja1logic): bleed = turns.rs bleed step 1, swim = tire step 5, alone = update.rs ActiveFrame step 3 with the
 /// NearestMerc EDX 0x63, lock = MoveMercTo step 2 (ai::relentless_lock, on the map `tiles`, 8 bytes per tile).
-pub fn own_marks(soldiers: &[u8], tiles: &[u8], slot: usize) -> Vec<Own> {
+/// `safe` = World::sector_safe.
+pub fn own_marks(soldiers: &[u8], tiles: &[u8], safe: bool, slot: usize) -> Vec<Own> {
     let mut v = Vec::new();
     let Some(s) = soldiers.get(slot * REC..(slot + 1) * REC) else { return v };
     let (wounds, mark) = (s[0x185] as i8, s[0x186] as i8);
@@ -909,7 +926,13 @@ pub fn own_marks(soldiers: &[u8], tiles: &[u8], slot: usize) -> Vec<Own> {
     if ja1logic::ai::swim_tired(s[0x19C], ja1logic::ai::rec_anim(s)) {
         v.push(Own::NoSwim);
     }
-    if s[0x19C] == 4 && s[0x183] as i8 >= 15 && ja1logic::ai::nearest_merc_now(soldiers, slot, 0x63) > 5 {
+    // Mod merc_perks (Insert #17212): the mark = the trait is active, the same test as his + AP.
+    let alone = || if ja1logic::perks::merc_perks_on() {
+        ja1logic::perks::alone_active(soldiers, slot, safe)
+    } else {
+        ja1logic::ai::nearest_merc_now(soldiers, slot, 0x63) > 5
+    };
+    if s[0x19C] == 4 && s[0x183] as i8 >= 15 && alone() {
         v.push(Own::Alone);
     }
     v
@@ -1022,13 +1045,13 @@ pub fn mark_word(m: Mark) -> &'static str {
 
 /// Every active mark of merc `slot` (the enemy mark first, then the own-state marks by priority); none for a merc
 /// out of the current sector or out of play.
-pub fn slot_marks(soldiers: &[u8], knowledge: &[u8], tiles: &[u8], slot: usize) -> Vec<Mark> {
+pub fn slot_marks(soldiers: &[u8], knowledge: &[u8], tiles: &[u8], safe: bool, slot: usize) -> Vec<Mark> {
     let Some(s) = soldiers.get(slot * REC..(slot + 1) * REC) else { return Vec::new() };
     if slot >= 8 || s[0x182] == 0 || s[0x138] == 0 {
         return Vec::new();
     }
     let seen = spotted_mark(spotted_level(soldiers, knowledge, slot)).map(Mark::Seen);
-    seen.into_iter().chain(own_marks(soldiers, tiles, slot).into_iter().map(Mark::Own)).collect()
+    seen.into_iter().chain(own_marks(soldiers, tiles, safe, slot).into_iter().map(Mark::Own)).collect()
 }
 
 /// One mark socket on the screen: merc `slot`, top-left corner (x, y), the mark.
@@ -1046,7 +1069,7 @@ pub struct MarkSocket {
 /// beside the face over the view (the enemy mark first), 10 pixels apart: the left column grows right from x 50, the
 /// right column grows left from x 261 (2 pixels from the panel on both sides; SPEC GAP: #79 c14202 says "from x 263"
 /// for the right column). Place C (card only), Shift+B hidden and a switch view up: none.
-pub fn mark_sockets(soldiers: &[u8], knowledge: &[u8], tiles: &[u8]) -> Vec<MarkSocket> {
+pub fn mark_sockets(soldiers: &[u8], knowledge: &[u8], tiles: &[u8], safe: bool) -> Vec<MarkSocket> {
     let mut v = Vec::new();
     let place = marks_place();
     if !marks_shown() || place == 2 {
@@ -1061,7 +1084,7 @@ pub fn mark_sockets(soldiers: &[u8], knowledge: &[u8], tiles: &[u8]) -> Vec<Mark
         if soldiers.len() < (slot + 1) * REC {
             break;
         }
-        let marks = slot_marks(soldiers, knowledge, tiles, slot);
+        let marks = slot_marks(soldiers, knowledge, tiles, safe, slot);
         if marks.is_empty() {
             continue;
         }
@@ -1091,6 +1114,11 @@ pub fn mark_socket_at(sockets: &[MarkSocket], x: i32, y: i32) -> Option<MarkSock
     sockets.iter().copied().find(|m| (m.x..m.x + 9).contains(&x) && (m.y..m.y + 9).contains(&y))
 }
 
+/// The long hover of the marks: the mod is on, and the faces show (not in the full-screen view, On Screen 2).
+pub fn mark_hover_runs(eye: bool, onscreen: u8) -> bool {
+    eye && onscreen < 2
+}
+
 /// The long-hover target under screen pixel (x, y) (Insert #14410 todo 3). Place A: the socket on the face. Place B:
 /// the row over the view is display only (the mouse goes to the map); the merc's face picture (31 x 28) is the target
 /// and gives that merc's first row socket (its card and frame).
@@ -1108,8 +1136,8 @@ pub fn mark_hover_at(sockets: &[MarkSocket], soldiers: &[u8], x: i32, y: i32) ->
 }
 
 /// #79 the marks on the faces (and over "cont"): every socket of `mark_sockets`. Nothing with the mod off.
-pub fn draw_spotted(p: &mut Painter, soldiers: &[u8], knowledge: &[u8], tiles: &[u8]) {
-    for m in mark_sockets(soldiers, knowledge, tiles) {
+pub fn draw_spotted(p: &mut Painter, soldiers: &[u8], knowledge: &[u8], tiles: &[u8], safe: bool) {
+    for m in mark_sockets(soldiers, knowledge, tiles, safe) {
         let (shape, col) = mark_icon(m.mark);
         put_socket(p, m.x, m.y, &socket(shape, col));
     }
@@ -1134,8 +1162,8 @@ pub fn mark_card_rect(slot: usize, rows: usize, longest: usize) -> (i32, i32, i3
 }
 
 /// The card rectangle of merc `slot` now (`mark_card_rect` of its marks), or None when it has no mark (no card).
-pub fn mark_card_box(soldiers: &[u8], knowledge: &[u8], tiles: &[u8], slot: usize) -> Option<(i32, i32, i32, i32)> {
-    let marks = slot_marks(soldiers, knowledge, tiles, slot);
+pub fn mark_card_box(soldiers: &[u8], knowledge: &[u8], tiles: &[u8], safe: bool, slot: usize) -> Option<(i32, i32, i32, i32)> {
+    let marks = slot_marks(soldiers, knowledge, tiles, safe, slot);
     let longest = marks.iter().map(|&k| mark_word(k).len()).max()?;
     Some(mark_card_rect(slot, marks.len(), longest))
 }
@@ -1190,8 +1218,8 @@ pub(crate) fn card_name(s: &[u8]) -> Vec<u8> {
 /// round the socket), then the card (POPINV leather): row 1 the merc name (font 0, yellow), then one 11 px row per
 /// active mark (socket at x + 4, word at x + 16, font 0, tan, shadow 8). The caller draws it on the frame copy only, so
 /// the screen under it comes back when it closes.
-pub fn draw_mark_card(p: &mut Painter, soldiers: &[u8], knowledge: &[u8], tiles: &[u8], m: &MarkSocket) {
-    let marks = slot_marks(soldiers, knowledge, tiles, m.slot);
+pub fn draw_mark_card(p: &mut Painter, soldiers: &[u8], knowledge: &[u8], tiles: &[u8], safe: bool, m: &MarkSocket) {
+    let marks = slot_marks(soldiers, knowledge, tiles, safe, m.slot);
     if marks.is_empty() {
         return;
     }
@@ -1201,7 +1229,7 @@ pub fn draw_mark_card(p: &mut Painter, soldiers: &[u8], knowledge: &[u8], tiles:
         p.put(m.x - 1, m.y + i, CARD_HOVER);
         p.put(m.x + 9, m.y + i, CARD_HOVER);
     }
-    let (x, y, w, h) = mark_card_box(soldiers, knowledge, tiles, m.slot).unwrap_or_default();
+    let (x, y, w, h) = mark_card_box(soldiers, knowledge, tiles, safe, m.slot).unwrap_or_default();
     leather(p, x, y, w, h);
     let name = card_name(&soldiers[m.slot * REC..(m.slot + 1) * REC]);
     p.text(&name, x + 5, y + 5, false, CARD_YELLOW, CARD_SHADOW, 0);
@@ -2229,8 +2257,9 @@ pub fn trait_tip_texts(r: &[u8], day: i32) -> Vec<TraitText> {
     // Insert #14891: the rank of the hired merc (record level +0x192) names and numbers his card.
     let rank = ja1logic::perks::rank_rec(r);
     ja1logic::perks::trait_shown(r[0x179], r[0x19C]).into_iter().filter(|&t| t != "?").chain(conc)
-        .map(|t| (t, ja1logic::perks::trait_card_rank(t, rank))).filter(|(_, c)| !c.is_empty())
-        .map(|(t, c)| trait_text(&ja1logic::perks::rank_label(t, rank), &c)).collect()
+        .map(|t| (t, ja1logic::perks::shown_rank(t, rank)))
+        .map(|(t, r)| (ja1logic::perks::rank_label(t, r), ja1logic::perks::trait_card_rank(t, r))).filter(|(_, c)| !c.is_empty())
+        .map(|(l, c)| trait_text(&l, &c)).collect()
 }
 
 /// One trait's tip text: "NAME: text" upper case, wrapped to TRAIT_CELLS characters (mock C wrap).
@@ -2409,6 +2438,8 @@ mod spotted_tests {
     /// Insert #14203 item 5: each own-state test on and off on a record set up for it, and the priority order.
     #[test]
     fn own_marks_each_test() {
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        ja1logic::perks::merc_perks_set(false);
         let mut so = vec![0u8; 8 * REC];
         for (k, t) in [(0usize, 2000i16), (1, 2002)] {
             let s = &mut so[k * REC..(k + 1) * REC];
@@ -2419,37 +2450,51 @@ mod spotted_tests {
             s[0x114..0x116].copy_from_slice(&t.to_le_bytes());
         }
         let r = |so: &mut Vec<u8>, off: usize, v: u8| so[off] = v;
-        assert_eq!(own_marks(&so, &[], 0), []);
+        assert_eq!(own_marks(&so, &[], false, 0), []);
         // Light bleed: wounds 13 (12 = none); first aid (+0x1B9 4 or 6) stops it.
         r(&mut so, 0x185, 12);
-        assert_eq!(own_marks(&so, &[], 0), []);
+        assert_eq!(own_marks(&so, &[], false, 0), []);
         r(&mut so, 0x185, 13);
-        assert_eq!(own_marks(&so, &[], 0), [Own::Bleed]);
+        assert_eq!(own_marks(&so, &[], false, 0), [Own::Bleed]);
         r(&mut so, 0x1B9, 4);
-        assert_eq!(own_marks(&so, &[], 0), []);
+        assert_eq!(own_marks(&so, &[], false, 0), []);
         r(&mut so, 0x1B9, 0);
         // Heavy bleed: the mark +0x186 = 1, with no wounds too.
         r(&mut so, 0x185, 0);
         r(&mut so, 0x186, 1);
-        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy]);
+        assert_eq!(own_marks(&so, &[], false, 0), [Own::BleedHeavy]);
         r(&mut so, 0x1B9, 6);
-        assert_eq!(own_marks(&so, &[], 0), []);
+        assert_eq!(own_marks(&so, &[], false, 0), []);
         r(&mut so, 0x1B9, 0);
         // Cannot swim: +0x19C 5 in the swim animation 0x39 (the current word +0x1E8 + 2 x +0x1F3).
         r(&mut so, 0x19C, 5);
-        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy]);
+        assert_eq!(own_marks(&so, &[], false, 0), [Own::BleedHeavy]);
         r(&mut so, 0x1F3, 1);
         r(&mut so, 0x1EA, 0x39);
-        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy, Own::NoSwim]);
+        assert_eq!(own_marks(&so, &[], false, 0), [Own::BleedHeavy, Own::NoSwim]);
         r(&mut so, 0x19C, 4);
         // Nervous: merc 1 two tiles away = not alone; far away = alone; health 14 = no mark.
-        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy]);
+        assert_eq!(own_marks(&so, &[], false, 0), [Own::BleedHeavy]);
         so[REC + 0x114..REC + 0x116].copy_from_slice(&3000i16.to_le_bytes());
-        assert_eq!(own_marks(&so, &[], 0), [Own::BleedHeavy, Own::Alone]);
+        assert_eq!(own_marks(&so, &[], false, 0), [Own::BleedHeavy, Own::Alone]);
         r(&mut so, 0x186, 0);
-        assert_eq!(own_marks(&so, &[], 0), [Own::Alone]);
+        assert_eq!(own_marks(&so, &[], false, 0), [Own::Alone]);
         r(&mut so, 0x183, 14);
-        assert_eq!(own_marks(&so, &[], 0), []);
+        assert_eq!(own_marks(&so, &[], false, 0), []);
+
+        // Mod merc_perks (Insert #17212): the mark = the trait is active. Profile 35 without start levels = Rank I or
+        // more by level; 2 turn ends are enough for each rank. Mid-turn (count 0) and a safe sector: no mark.
+        r(&mut so, 0x183, 60);
+        ja1logic::perks::merc_perks_set(true);
+        ja1logic::perks::alone_set(&[0]);
+        let mid = own_marks(&so, &[], false, 0);
+        ja1logic::perks::alone_set(&[2]);
+        let (on, safe) = (own_marks(&so, &[], false, 0), own_marks(&so, &[], true, 0));
+        r(&mut so, 0x183, 14);
+        let low = own_marks(&so, &[], false, 0);
+        ja1logic::perks::alone_set(&[]);
+        ja1logic::perks::merc_perks_set(false);
+        assert_eq!((mid, on, safe, low), (vec![], vec![Own::Alone], vec![], vec![]));
     }
 
     /// Insert #14203 item 5: the relentless lock = MoveMercTo step 2 on the merc's record and the map: target tile
@@ -2468,21 +2513,21 @@ mod spotted_tests {
         tiles[1010 * 8 + 5] = 0x2A;
         so[0x2A * REC + 0x183] = 40;
         so[REC + 0x114..REC + 0x116].copy_from_slice(&1001i16.to_le_bytes());
-        assert_eq!(own_marks(&so, &tiles, 0), [Own::Lock]);
+        assert_eq!(own_marks(&so, &tiles, false, 0), [Own::Lock]);
         so[0x2A * REC + 0x183] = 0;                 // the target died
-        assert_eq!(own_marks(&so, &tiles, 0), []);
+        assert_eq!(own_marks(&so, &tiles, false, 0), []);
         so[0x2A * REC + 0x183] = 40;
         so[0x19C] = 2;                              // not relentless
-        assert_eq!(own_marks(&so, &tiles, 0), []);
+        assert_eq!(own_marks(&so, &tiles, false, 0), []);
         so[0x19C] = 3;
         so[0x00] = 0x11;                            // no gun in hand
-        assert_eq!(own_marks(&so, &tiles, 0), []);
+        assert_eq!(own_marks(&so, &tiles, false, 0), []);
         so[0x00] = 5;
         so[0x1D5] = 0;                              // no move left
-        assert_eq!(own_marks(&so, &tiles, 0), []);
+        assert_eq!(own_marks(&so, &tiles, false, 0), []);
         so[0x1D5] = 1;
         so[0x185] = 20;                             // a bleed comes first
-        assert_eq!(own_marks(&so, &tiles, 0), [Own::Bleed, Own::Lock]);
+        assert_eq!(own_marks(&so, &tiles, false, 0), [Own::Bleed, Own::Lock]);
     }
 
     /// Insert #14238 item 10: the card sits where the stat card opens (slot x + 48 left, slot x - width right, slot
@@ -2496,6 +2541,77 @@ mod spotted_tests {
                             Mark::Own(Own::Bleed), Mark::Own(Own::Lock), Mark::Own(Own::NoSwim), Mark::Own(Own::Alone)]
             .iter().map(|&m| mark_word(m)).collect();
         assert_eq!(w, ["SEEN NOW", "SEEN BEFORE", "HEARD", "BLEEDING HEAVY", "BLEEDING", "LOCKED ON TARGET", "CAN'T SWIM", "ALONE"]);
+    }
+
+    /// Insert #17281 part 5: the long-hover card of a slot is `mark_card_rect` of its mark count and its longest word; a
+    /// merc without marks has no card, and the picture changes only inside the card and the 11 x 11 hover frame.
+    #[test]
+    fn mark_card_box_of_a_slot() {
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        ja1logic::perks::merc_perks_set(false);
+        let mut so = vec![0u8; 48 * REC];
+        for (k, t) in [(1usize, 2000i16), (6, 3000)] {
+            let s = &mut so[k * REC..(k + 1) * REC];
+            (s[0x182], s[0x138], s[0x183], s[0x17A]) = (1, 1, 60, k as u8);
+            s[0x114..0x116].copy_from_slice(&t.to_le_bytes());
+        }
+        let card = |so: &[u8], k: usize| mark_card_box(so, &[0; 512], &[], false, k);
+        assert_eq!((card(&so, 1), card(&so, 6)), (None, None));
+        so[REC + 0x186] = 1;
+        assert_eq!(card(&so, 1), Some((48, 56, 76, 27)), "BLEEDING HEAVY");
+        so[6 * REC + 0x185] = 13;
+        so[6 * REC + 0x19C] = 4;
+        assert_eq!(card(&so, 6), Some((272 - 52, 98, 52, 38)), "BLEEDING, ALONE");
+    }
+
+    /// Nervous (1.13b): alone = the nearest merc is more than 5 tiles away.
+    #[test]
+    fn alone_mark_starts_at_6_tiles() {
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        ja1logic::perks::merc_perks_set(false);
+        let mut so = vec![0u8; 8 * REC];
+        for k in 0..2 {
+            let s = &mut so[k * REC..(k + 1) * REC];
+            (s[0x182], s[0x138], s[0x183], s[0x17A], s[0x19C]) = (1, 1, 60, k as u8, 4);
+            s[0x114..0x116].copy_from_slice(&2000i16.to_le_bytes());
+        }
+        let mut seen = [false; 2];
+        for t in 2000..2012i16 {
+            so[REC + 0x114..REC + 0x116].copy_from_slice(&t.to_le_bytes());
+            let near = ja1logic::ai::nearest_merc_now(&so, 0, 0x63);
+            assert_eq!(own_marks(&so, &[], false, 0).contains(&Own::Alone), near >= 6, "{near}");
+            if near == 5 || near == 6 {
+                seen[near as usize - 5] = true;
+            }
+        }
+        assert_eq!(seen, [true; 2]);
+    }
+
+    /// Insert #14651: the inventory tip has one text per shown trait, "NAME: ..." in capitals; none for "?", none with
+    /// perk_display off.
+    #[test]
+    fn trait_tip_has_a_text_per_trait() {
+        use ja1logic::perks;
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = vec![0u8; REC];
+        r[0x179] = perks::TEX;
+        perks::merc_perks_set(true);
+        perks::perk_display_set(0);
+        let names = perks::trait_shown(perks::TEX, 0);
+        let tips = trait_tip_texts(&r, 3);
+        perks::perk_display_set(1);
+        perks::found_clear();
+        let hidden = (perks::trait_shown(perks::TEX, 0), trait_tip_texts(&r, 3).len());
+        perks::perk_display_set(2);
+        let off = trait_tip_texts(&r, 3).len();
+        perks::perk_display_set(0);
+        perks::merc_perks_set(false);
+        assert!(!names.is_empty());
+        assert_eq!(tips.len(), names.len());
+        for (t, n) in tips.iter().zip(&names) {
+            assert!(format!("{t:?}").contains(&n.to_uppercase()), "{t:?}");
+        }
+        assert_eq!((hidden, off), ((vec!["?"], 0), 0));
     }
 
     /// Insert #14238 item 9: a socket's 81 pixels equal build2.py's `socket()` (#79 c14237) for each mark.
@@ -2620,6 +2736,10 @@ mod cont_tests {
 
 #[cfg(test)]
 mod morph_tests {
+    fn load_morph(iso: &str, dir: Option<&std::path::Path>, n: i32, i: usize, out: &mut [u8]) -> Result<(), i32> {
+        super::Morph::load(iso, dir, n)?.frame(i, out)
+    }
+
     /// The death morph frames differ one from the next, and frame 9 is the face that load_face kind 2 leaves.
     #[test]
     fn morph_frames() {
@@ -2630,18 +2750,63 @@ mod morph_tests {
         let mut frames = vec![];
         for i in 0..10 {
             let mut f = vec![0u8; 1024];
-            super::load_morph(iso, None, 5, i, &mut f).unwrap();
+            load_morph(iso, None, 5, i, &mut f).unwrap();
             frames.push(f);
         }
         assert!(frames.windows(2).filter(|p| p[0] != p[1]).count() >= 5);
+        // each frame is its own 28 x 25 cell of the picture in the archive
+        let arc = crate::iso::Iso::open(iso).unwrap().read("DAT/MF1.DAT").unwrap();
+        let (w, _, px) = super::pcx(&super::archive_member(&arc, "MORF5.PCC").unwrap()).unwrap();
+        for (i, f) in frames.iter().enumerate() {
+            assert!((0..25).all(|y| (0..28).all(|x| f[(y + 2) * 32 + x + 2] == px[y * w + i * 28 + x])), "frame {i}");
+        }
         let mut nine = vec![0u8; 1024];
-        super::load_morph(iso, None, 5, 9, &mut nine).unwrap();
+        load_morph(iso, None, 5, 9, &mut nine).unwrap();
         assert_eq!(nine, frames[9]);
-        assert!(super::load_morph(iso, None, 5, 10, &mut nine).is_err());
+        assert!(load_morph(iso, None, 5, 10, &mut nine).is_err());
         // ReplayDeathAnim 0x65FB0 takes MF1.DAT for a face below 30 (`c < 0x1e`), MF2.DAT from face 30 on: each
         // archive holds only its own faces, so both sides of the limit must load.
-        super::load_morph(iso, None, 29, 0, &mut nine).unwrap();
-        super::load_morph(iso, None, 30, 0, &mut nine).unwrap();
+        load_morph(iso, None, 29, 0, &mut nine).unwrap();
+        load_morph(iso, None, 30, 0, &mut nine).unwrap();
+    }
+
+    /// `load_face` kind 2 = frame 9; the arguments out of range; a picture that is too small for 10 frames.
+    #[test]
+    fn morph_bad_arguments() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let iso = iso.to_str().unwrap();
+        let (mut nine, mut face) = (vec![0u8; 1024], vec![0u8; 1024]);
+        load_morph(iso, None, 0, 9, &mut nine).unwrap();
+        let d = super::panel_data(iso, exe.to_str().unwrap()).unwrap();
+        assert_eq!(super::load_face(iso, &d, 0, 2, &mut face), Ok(None));
+        assert_eq!(face, nine);
+        assert_eq!(load_morph(iso, None, -1, 0, &mut nine), Err(crate::E_ARG));
+        assert_eq!(load_morph(iso, None, 0, 0, &mut nine[..1023]), Err(crate::E_ARG));
+        load_morph(iso, None, 0, 0, &mut [0u8; 2048]).unwrap();
+        // MORF30.PCC with a header one column (at 8) or one row (at 10) smaller
+        let arc = crate::iso::Iso::open(iso).unwrap().read("DAT/MF2.DAT").unwrap();
+        let m = super::archive_member(&arc, "MORF30.PCC").unwrap().to_vec();
+        let at = arc.windows(m.len()).position(|w| w == &m[..]).unwrap();
+        let (w, h, _) = super::pcx(&m).unwrap();
+        for (o, max) in [(8, 278u16), (10, 23)] {
+            let mut a = arc.clone();
+            a[at + o..at + o + 2].copy_from_slice(&max.to_le_bytes());
+            let mut b = m.clone();
+            b[o..o + 2].copy_from_slice(&max.to_le_bytes());
+            let small = super::pcx(&b).unwrap();
+            assert!(if o == 8 { small.0 == 279 && small.1 == h } else { small.1 == 24 && small.0 == w }, "{} {}", small.0, small.1);
+            // (a folder of its own: the file cache keeps a file of the same path and size)
+            let dir = std::env::temp_dir().join(format!("ja1_morph_bad{o}_{}", std::process::id()));
+            std::fs::create_dir_all(dir.join("DAT")).unwrap();
+            std::fs::write(dir.join("DAT/MF2.DAT"), &a).unwrap();
+            let got = load_morph(iso, Some(&dir), 30, 0, &mut nine);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(got, Err(crate::E_FILE), "{o}");
+        }
     }
 
     /// #43 read hook: an MF2.DAT in the game folder (any case) wins over the CD archive; an empty folder falls back
@@ -2656,8 +2821,8 @@ mod morph_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("dat")).unwrap();
         let (mut cd, mut fold) = (vec![0u8; 1024], vec![0u8; 1024]);
-        super::load_morph(iso, None, 31, 4, &mut cd).unwrap();
-        super::load_morph(iso, Some(&dir), 31, 4, &mut fold).unwrap();
+        load_morph(iso, None, 31, 4, &mut cd).unwrap();
+        load_morph(iso, Some(&dir), 31, 4, &mut fold).unwrap();
         assert_eq!(cd, fold, "empty folder: the CD archive");
         // A folder archive whose MORF31.PCC is frame 0..9 of MORF30: frame 4 is MORF30's frame 4.
         let mut arc = crate::iso::Iso::open(iso).unwrap().read("DAT/MF2.DAT").unwrap();
@@ -2667,8 +2832,8 @@ mod morph_tests {
         arc[at..at + 10].copy_from_slice(b"MORF31.PCC");
         std::fs::write(dir.join("dat").join("mf2.dat"), &arc).unwrap();
         let mut thirty = vec![0u8; 1024];
-        super::load_morph(iso, None, 30, 4, &mut thirty).unwrap();
-        super::load_morph(iso, Some(&dir), 31, 4, &mut fold).unwrap();
+        load_morph(iso, None, 30, 4, &mut thirty).unwrap();
+        load_morph(iso, Some(&dir), 31, 4, &mut fold).unwrap();
         assert_eq!(fold, thirty, "the folder archive wins");
         assert_ne!(fold, cd);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2943,6 +3108,7 @@ mod trait_tip_tests {
         let mods = (0..=255u8).filter_map(|p| ja1logic::perks::mod_trait(p).map(|t| t.0));
         let mut v: Vec<&'static str> = ja1logic::perks::RETAIL_TRAITS.iter().chain(ja1logic::perks::MOD_RETAIL_NAMES.iter())
             .copied().chain(mods).filter(|n| !n.is_empty() && *n != "Native").collect();
+        v.push("Roach Motel"); // no trait of one merc (Insert #17197 part 4)
         v.sort();
         v.dedup();
         v
@@ -3058,5 +3224,15 @@ mod trait_tip_tests {
         assert_eq!([slot_column_in(true, 0), slot_column_in(true, 1), slot_column_in(true, 7)], [0, 0, 0]);
         assert_eq!([slot_column_in(false, 0), slot_column_in(false, 1), slot_column_in(false, 7)], [0, 1, 7]);
         assert_eq!(slot_side(0)[0], (14, 3));
+    }
+}
+
+#[cfg(test)]
+mod mark_hover_tests {
+    /// Insert #17281 part 5: the marks answer the mouse with the mod on, not in the full-screen view.
+    #[test]
+    fn the_marks_hover_only_beside_the_faces() {
+        let runs = |eye| [0, 1, 2, 3].map(|o| super::mark_hover_runs(eye, o));
+        assert_eq!((runs(true), runs(false)), ([true, true, false, false], [false; 4]));
     }
 }

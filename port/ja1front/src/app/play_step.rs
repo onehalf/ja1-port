@@ -481,8 +481,9 @@ pub(crate) fn play_step(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> LoopF
                 held_gone(&mut st.play, &st.e.world, ja1front::pointer::held_gone(st.screen.cursor.over_map));
                 // Insert #14823 B: the death sound (op 186) goes on through the frames: mixed by wall time.
                 let (m0, mut mixed) = (Instant::now(), 0u128);
+                let morph = ja1front::screen::Screen::morph(st.iso, st.exe, &st.e.world, k as usize).unwrap_or_else(|c| fail("death morph", c));
                 for i in 0..10 {
-                    st.screen.morph_frame(st.iso, st.exe, &st.e.world, k as usize, i).unwrap_or_else(|c| fail("death morph", c));
+                    st.screen.morph_frame(&morph, k as usize, i).unwrap_or_else(|c| fail("death morph", c));
                     let idx = play_frame(st.iso, st.exe, st.e, st.screen, st.c0, st.r0, &mut st.play, false);
                     // canvas: frame (death morph)
                     blit_canvas(&mut st.tex, &idx, &st.pal, SW, SH);
@@ -513,9 +514,8 @@ pub(crate) fn play_step(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> LoopF
             } else if st.play.host.msg_box.is_none() && !st.play.host.msg_more.is_empty() {
                 st.play.host.msg_box = Some((st.play.host.msg_more.remove(0), 25000));
             }
-            if let Some((text, ms)) = st.play.host.msg_box.take() {
+            if let Some((text, ms)) = st.play.host.msg_take() {
                 ja1front::elog!("window msgbox {} {}", ms, text);
-                ja1front::events::out(&format!("ev msg {}", text));
                 pointer_top(false);
                 pointer_left(false);
                 pointer_box(true);

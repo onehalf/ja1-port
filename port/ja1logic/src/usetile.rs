@@ -409,6 +409,10 @@ impl Ai {
         let put = |b6: u8| {
             put_at(b6, 1, 0, 1);
         };
+        // (a worn mine is only put down)
+        if self.rd8(0) != 0x11 || self.s8(2) >= 10 {
+            crate::trace::roll(crate::trace::Roll::Plant { by: slot as u8, item: self.rd8(0), tile });
+        }
         if self.rd8(0) == 0x11 {
             // 2.
             if self.s8(2) < 10 {
@@ -462,6 +466,7 @@ impl Ai {
     /// combat.md "A detected mine gets a blue flag, exact steps" (op 118).
     fn mine_flag(&self, tile: i32) {
         let slot = self.slot();
+        self.log_found(tile);
         // 1.
         self.ut_tile_put(tile, 1, 0x86);
         let w = self.ut_w();
@@ -523,8 +528,11 @@ impl Ai {
             // SPEC GAP: a difficulty outside 0..2 reads past the table; the port takes the hard value.
             _ => 100,
         };
+        let tile = self.s16_at(0x134);
+        let log = |kit| crate::trace::roll(crate::trace::Roll::Lock { by: slot as u8, tile, safe: true, skill: skill as i32, need, kit });
         // 4.
         if skill as i32 >= need {
+            log((b(2), b(2)));
             self.call(op::CRY, &[self.rd8(0x179) as i32, -1, 1, 1, 1]);
             self.call(op::VOICE, &[0x2B11, 0x32, 1]);
             self.call(op::DELAY, &[1000]);
@@ -548,6 +556,7 @@ impl Ai {
                     self.wr8(2, c.wrapping_sub(n));
                 }
             }
+            log((c as i8 as i32, b(2)));
         }
     }
 }
@@ -682,6 +691,14 @@ impl Ai {
     fn blast_listed(&self, t: i32) -> bool {
         (0..30i64).any(|k| self.blast_word(k) == t)
     }
+    /// The fight log only: a line for an explosive that has no blue flag and is not in the blast list yet.
+    fn log_found(&self, t: i32) {
+        if crate::trace::rolls_on() && self.tb(t, 1) != 0x86 && !self.blast_listed(t) {
+            let g = self.ut_ground(t);
+            let item = if g < 0xFF { self.ut_ge(g, 0) } else { 0 };
+            crate::trace::roll(crate::trace::Roll::Found { by: self.slot() as u8, item, tile: t });
+        }
+    }
     /// BlastListRemove? 0x3B718: the first word equal to `t` -> 0xC41.
     fn blast_list_remove(&self, t: i32) {
         let p = self.ut_w().blast_list;
@@ -699,6 +716,7 @@ impl Ai {
                 return;
             }
             if v == NONE {
+                self.log_found(t);
                 put(p, BLAST_LIST_LEN, 2 * k, t as u8);
                 put(p, BLAST_LIST_LEN, 2 * k + 1, (t >> 8) as u8);
                 return;
@@ -866,16 +884,21 @@ impl Ai {
         // 6.
         let chance = disarm_chance(self.s8(0x18F), self.s8(0x18C), self.s8(0x192), self.s8(0x18D));
         let roll = self.random(100);
+        let item = self.ut_ge(g, 0);
+        let log = |res| crate::trace::roll(crate::trace::Roll::Disarm { by: slot as u8, item, tile, chance, roll, res });
         if roll >= chance {
             self.call(op::STAT_PRACTICE, &[slot, 6, 5, 0]);
             // Mod merc_perks, Smoke's Smart Charges (Insert #15515 part 5, design #109 c15389): a small miss (Rank I)
             // or any miss (Rank II+) cancels as the "no" answer: no blast, he can try again.
             if crate::perks::smart_cancel(self.rd8(0x179), self.rd8(0x192), roll, chance) {
+                log(2);
                 cancel();
                 return 0;
             }
+            log(1);
             return set_off();
         }
+        log(0);
         let salvage = crate::perks::smart_salvage(self.rd8(0x179), self.rd8(0x192));
         // 7.
         self.call(op::STAT_PRACTICE, &[slot, 6, 10, 0]);

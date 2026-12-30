@@ -557,6 +557,7 @@ enum {
     JA1_OP_SLIDE_VIEW = 357,
     JA1_OP_EFFECT_PASS = 358,
     JA1_OP_EFFECT_HIT = 359,
+    JA1_OP_DG_LINE = 360,
     JA1_OP_ENEMY_WALK_IN = 329,
     JA1_OP_HOME_LOST_MSG = 330,
     JA1_OP_RATING_WORD = 331,
@@ -793,7 +794,7 @@ uint16_t ja1_move_code(uint8_t ground, uint8_t object, uint8_t roof, uint16_t pr
 void ja1_rebuild_move_codes(const uint8_t *tiles, const uint8_t *ground_class, const uint8_t *object_class, uint16_t *move_codes);
 int32_t ja1_step_ap(uint16_t move_code, uint8_t sneak, uint8_t byte177, uint8_t alt);
 int32_t ja1_guns_tier(const uint8_t *levels, uint32_t len);
-int32_t ja1_cache_probe(Ja1World *w, const Ja1Host *h, const uint8_t *levels, uint32_t nlevels, uint32_t seed, uint64_t mask, uint16_t *out, int32_t out_len);
+int32_t ja1_cache_probe(Ja1World *w, const Ja1Host *h, uint32_t seed, uint64_t mask, uint16_t *out, int32_t out_len);
 int32_t ja1_wire_entry(uint8_t slice, uint8_t *out);
 int32_t ja1_find_path(int32_t start, int32_t dest, const uint16_t *move_codes, const uint8_t *ground, const uint8_t *occupant, uint8_t byte177, uint8_t byte_b9, uint8_t slot, uint8_t combat, uint8_t *dirs_out, uint16_t *count_out);
 

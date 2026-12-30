@@ -137,11 +137,17 @@ The crate has about 145 source files, most of them one screen, box or mod each. 
 - `src/render.rs`: the 384 x 854 back buffer and the four drawing steps.
 - `src/world.rs`: the library's world from JA.EXE, JAGGED.DAT and a day save; the world image.
 - `src/host.rs`: `Ja1World` / `Ja1Host` (repr(C), port_api.md) over a `World`, the random numbers, the host ops.
+- `src/looks.rs`, `src/looks/`: the mod `merc_looks` (#41): body shapes and haircuts built from the player's SH.DAT
+  (finished pictures: `art/short_body.png`, `art/short_fat_body.png`, `art/short_slim_body.png`, `art/strong_body.png`, `art/tall_slim_body.png`, `art/tall_woman_body.png`), the look
+  of each A.I.M. merc and the colour maps; `soldier.rs` draws them.
 - `src/enter.rs`: sector entry (map, `ja1_enter_sector`, first draw) and the world view with soldiers.
 - `src/island.rs`: the island map picture (cells and markers), sector under the mouse, sector frame.
 - `src/mapui.rs`: the map view of the play window (mouse, click, keys, status line).
-- `src/lib.rs` + `src/ffi/`: cache and C entry points; `src/play/`: host and tactical loop; `src/main.rs` + `src/app/`: SDL2 viewer and PNG writer.
-- `src/setup.rs`, `src/config.rs`: the setup screen and `ja1.cfg`. `src/aimgrid.rs`: the A.I.M. grid.
+- `src/lib.rs` + `src/ffi/`: cache and C entry points; `src/play/`: host and tactical loop.
+- `src/main.rs`: the command line. `src/app/`: the SDL2 window (`play_*.rs` = the play window and its steps, `modals.rs` = boxes and
+  lists, `script.rs` = `--script` and `--serve`).
+- `src/config.rs`: the table of all options (ja1.cfg, setup rows, MODS page). `src/setup*.rs`: the setup screen.
+- Each other file starts with a comment that says which screen, mod or side file it holds.
 
 Spec gaps are marked `// SPEC GAP:` in the code.
 

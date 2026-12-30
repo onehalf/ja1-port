@@ -361,6 +361,25 @@ static HI: AtomicU64 = AtomicU64::new(0);
 //     the other merc, letting a far-away merc receive the picked-up item (ja1front invscreen.rs held_select,
 //     play/session.rs Session::inventory). Test: ja1front unit test
 //     play::tests::tests::right_click_exit_with_held_item_selects_picker_with_p28.
+// P29 #2 row 74: the flags of the day replay (replay.rs events J, T, Y; ja1front replaypic.rs). 1.13b raises a red flag
+//     in every sector the squad enters and does not own, after the squad stands there, so the enemy seems to attack;
+//     it does so with no enemy in it too. A squad that beats attackers in its own sector keeps their flag beside it,
+//     and replay_draw 1 keeps a red flag on for later sectors (row 31). With P29 the flag of real enemies rises before
+//     the squad marches in, an empty sector shows none, and the flag of beaten attackers burns.
+//     Test: ja1logic unit test ai::replay::tests::flags_of_a_march.
+// P30 #2 row 75: a fire order that comes while the merc's last shot still runs is kept and goes after it. 1.13b takes
+//     the click, but LaunchProjectile 0x58DE4 clears the attack stage +0x1BE (0x58E8C) when the bullet leaves and
+//     ShotEnd the tile +0xDC when it lands, so the order is lost; at some times its AP go too (ja1front shotkeep.rs,
+//     cursor.rs keep_order + kept_orders). Test: smoke_play step_shot_order.
+// P31 #2 row 76: an enemy that climbs out of or into water (animations 0x31, 0x32) when somebody stands on the next
+//     tile no longer keeps the turn for ever. The walk ends in an animation that cannot act and that refuses the stand
+//     animation, so AiThink waits without end (update.rs walk_end). Test: ja1logic unit test
+//     lock_climb_ends_in_a_stand.
+// P32 #2 row 77: an enemy with a knife no longer keeps the turn for ever when a comrade that the player does not see
+//     stands on the tile from which it wants to stab. 1.13b calls that tile free (tile_standable reads +0x9C), the
+//     walk stops at the comrade, and the kept task orders the same walk again at no AP (click.rs reach_tile,
+//     update.rs walk_blocked). Tests: ja1logic unit tests lock_stab_side_with_a_comrade,
+//     lock_blocked_stab_ends_the_turn.
 static PORT: AtomicU64 = AtomicU64::new(0);
 /// Every port fix (level `all`).
 pub const PORT_ALL: u64 = u64::MAX;
@@ -552,9 +571,9 @@ pub extern "C" fn ja1_go_ahead_set(on: i32) {
 /// The highest extra id.
 pub const EXTRA_MAX_ID: u32 = 64;
 /// The ja1.cfg key of each extra, X01 first (Insert #14004: one key per extra).
-pub const EXTRA_KEYS: [&str; 20] = [
+pub const EXTRA_KEYS: [&str; 21] = [
     "gear", "inv", "aim", "impact", "air", "healthy", "rating", "arrows", "goahead", "fixed_perks", "gun_roles", "burst", "sweep", "sweep_story", "more_guns",
-    "gun_drop", "attachments", "gun_kit", "micky", "ammo_types",
+    "gun_drop", "attachments", "gun_kit", "micky", "ammo_types", "dg_lines",
 ];
 
 /// Is extra `Xnn` (`id` = nn) on?

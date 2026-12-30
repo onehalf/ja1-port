@@ -10,7 +10,7 @@ use crate::app::gfx::{
 use crate::app::keys::{full_view, show_mouse_flag};
 use crate::app::modals::{
     control_panel_loop, help_card_loop, help_world_sum, menu_choose, question_box,
-    question_box_under, trav_choose,
+    question_box_under, restore_choose, trav_choose, wait_press,
 };
 use crate::app::play_state::{LoopFlow, PassFlags, PlayWin};
 use crate::frame;
@@ -111,7 +111,7 @@ pub(crate) fn play_modals(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> Loo
         // panel.md "The Control Panel" Opening step 2: the full draw under the panel is the dark view.
         ja1front::enter::darken_next();
         let base = play_frame(st.iso, st.exe, st.e, st.screen, st.c0, st.r0, &mut st.play, false);
-        let restore = st.play.day.save_dir.as_ref().is_some_and(|d| ja1front::iso::any_case(&d.join("QUICK.SAV")).exists());
+        let restore = ja1front::restorelist::can_restore(st.play.day.save_dir.as_deref());
         // Plan D part 2 (B3): on the ui_revamp canvas the dark view is the whole canvas (map, surfaces, band) with
         // the dark table of the view (table 28 of the tileset); the panel text card stays bright over it.
         if let Ok(t) = ja1front::tileset_data(st.iso, st.e.tileset) {
@@ -151,9 +151,19 @@ pub(crate) fn play_modals(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> Loo
         // savegame.md "Quick Save and Quick Restore: the steps": step 1, the question box over the redrawn
         // tactical screen.
         let base = play_frame(st.iso, st.exe, st.e, st.screen, st.c0, st.r0, &mut st.play, false);
+        // #91 mod restore_list: the list in the place of the question. `set` = the kept set that was picked.
+        let mut set = None;
+        let listed = !save && ja1front::restorelist::on();
         let (text, pic) = if save { ja1front::quicksave::SAVE_ASK } else { ja1front::quicksave::RESTORE_ASK };
-        let imgs = ja1front::question::screens(st.iso, st.exe, text, Some(pic), &base).unwrap_or_else(|c| fail("question box", c));
-        if question_box_under(&mut st.canvas, &mut st.tex, &mut st.events, &imgs, &st.pal, Some(&base)) {
+        let yes = if listed {
+            let mut rows = st.play.day.save_dir.as_deref().map(ja1front::restorelist::rows).unwrap_or_default();
+            let pick = restore_choose(&mut st.canvas, &mut st.tex, &mut st.events, st.iso, st.exe, &base, &st.pal, &rows);
+            pick.map(|i| set = rows.swap_remove(i).kept).is_some()
+        } else {
+            let imgs = ja1front::question::screens(st.iso, st.exe, text, Some(pic), &base).unwrap_or_else(|c| fail("question box", c));
+            question_box_under(&mut st.canvas, &mut st.tex, &mut st.events, &imgs, &st.pal, Some(&base))
+        };
+        if yes {
             // The "Saving..." / "Restoring..." message box with no wait: it stays on the screen while the file
             // is written or read, the next draw covers it.
             let mut boxed = base.clone();
@@ -169,6 +179,27 @@ pub(crate) fn play_modals(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> Loo
                     Ok(n) => ja1front::elog!("quick save {} bytes", n),
                     Err(m) => ja1front::elog!("quick save: {}", m),
                 }
+            } else if let Err(m) = match &set {
+                Some(k) => st.play.use_kept(&st.e.world, k),
+                None if listed => st.play.check_quick(&st.e.world, st.play.day.save_dir.as_deref().unwrap_or(std::path::Path::new(""))),
+                None => Ok(()),
+            } {
+                // #91: a save that does not load leaves the game as it is.
+                ja1front::elog!("restore list error: {}", m);
+                let mut boxed = base.clone();
+                msgbox_on(st.iso, st.exe, st.e.tileset, ja1front::restorelist::error_text(&m), &mut boxed);
+                blit_canvas(&mut st.tex, &boxed, &st.pal, SW, SH);
+                st.canvas.draw(&st.tex);
+                st.canvas.present();
+                wait_press(&mut st.events);
+            } else if let Some(k) = set {
+                // Restart day and Abort day need the day files of the set, so the game starts from them as at
+                // "Continue last day in progress?" (menu_loop), with nothing of the game before.
+                ja1front::elog!("restore list set {}", k.name);
+                // canvas: fade (frame)
+                fade_show8(&mut st.canvas, &mut st.tex, &base, &st.pal, 24, 256, 0, Show::Canvas);
+                st.resume = true;
+                return LoopFlow::Break;
             } else {
                 match st.play.quick_restore(&mut st.e.world) {
                     Ok(t) => ja1front::elog!("quick restore day {} sector {} theme {}", st.e.world.day, st.e.world.cur_sector, t),

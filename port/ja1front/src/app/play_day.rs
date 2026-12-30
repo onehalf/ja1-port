@@ -240,12 +240,12 @@ pub(crate) fn play_day(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> LoopFl
             Some((mouse.0, mouse.1, b))
         }));
         let pv_say = pv.clone();
-        st.play.host.pay_say = Some(Box::new(move |k: i32, x0: i32, p: i32, sub: bool| {
+        st.play.host.pay_say = Some(Box::new(move |k: i32, x0: i32, p: i32, sub: bool, muted: bool| {
             // SAFETY: as for pay_win.
             let (cv, tx, ev, map, w) = unsafe { (&mut *cv, &mut *tx, &mut *ev, &*mp, &*wp) };
             let under = map.payday_img(w, None, &pv_say.borrow()).unwrap_or_else(|c| fail("map", c));
-            let nick = w.profiles.get(p as usize * 0x5A..p as usize * 0x5A + 10).unwrap_or(&[]);
-            if !pay_balloon(&map.iso, &map.exe, k, x0, p, nick, sub, &under, &dpal, cv, tx, ev) {
+            let nick = ja1front::aimgrid::nick_field(&w.profiles, p);
+            if !pay_balloon(&map.iso, &map.exe, k, x0, p, nick, sub, muted, &under, &dpal, cv, tx, ev) {
                 exit(0);
             }
         }));
@@ -638,7 +638,7 @@ pub(crate) fn play_day(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> LoopFl
                                 // strategic.md "Firing a merc": the fired A.I.M. merc's quote balloon at its face.
                                 if let Some((fa, under)) = r.fire.as_ref() {
                                     let p = fa.get(3).copied().unwrap_or(0);
-                                    let pr = w.profiles.get(p as usize * 0x5A..p as usize * 0x5A + 10).unwrap_or(&[]);
+                                    let pr = ja1front::aimgrid::nick_field(&w.profiles, p);
                                     let nick: Vec<u8> = pr.iter().copied().take_while(|&b| b != 0).collect();
                                     let sub = ja1front::ctlpanel::sub_byte(w.update.opt_step_text);
                                     if !fire_balloon(&oiso, &oexe, fa, &nick, sub, under, &a.pal, cv, tx, ev) {
@@ -706,7 +706,9 @@ pub(crate) fn play_day(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> LoopFl
         }));
         if let Some(sr) = st.play.host.sunrise.as_mut() {
             // SAFETY: as for pay_win (the day steps run inside this round of the loop).
-            sr.sink = Some(Box::new(WinEod { canvas: cv, tex: tx, events: ev, last: Instant::now(), audio: std::ptr::null(), clock: None, keys: Default::default() }));
+            sr.sink = Some(Box::new(WinEod { canvas: cv, tex: tx, events: ev, last: Instant::now(),
+                // The day replay's sounds (dayloop.rs day_replay) go to the window's queue.
+                audio: st.audio.as_ref().map_or(std::ptr::null(), |q| q as *const _), clock: None, keys: Default::default() }));
         }
         let mut said_quit = false;
         {

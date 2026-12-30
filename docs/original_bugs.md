@@ -13,7 +13,7 @@ all of them.
 
 - **Off** (default): the game as 1.13b, bugs included.
 - **1.15m**: the fixes of the unofficial 1.15m patch, with ids from F01 to F75.
-- **All**: 1.15m plus the fixes of the port, with ids from P01 to P28.
+- **All**: 1.15m plus the fixes of the port, with ids from P01 to P32.
 - **none**: the bug has no fix.
 
 [THIRD_PARTY.md](../THIRD_PARTY.md) lists every fix: the F ids in the section "Unofficial patch 1.15m", the P ids
@@ -50,6 +50,9 @@ in the section "Port fixes".
 | Looking along the top edge | A merc looks along the top edge of the map. The game can overwrite part of the record of the last enemy in the sector. | Not reachable | none |
 | Night healing | A merc bled during the day and gets a night of healing. He can wake up unable to act in combat: every turn he has less than zero action points. | Not proved | none |
 | Sector victory quote | After the last enemy falls, the port plays no victory quote to mark the sector as clear. The original reads a speaker that may not exist. | Port | none |
+| Lost second shot | You order a second shot while the first shot of the merc still runs. The aim opens and takes the clicks, but no second bullet comes. | Not proved | P30 |
+| Enemy at the water | An enemy climbs out of the water, or into it, while another enemy stands on the next tile. The enemy keeps the turn for ever and the fight hangs. | Not proved | P31 |
+| Enemy with a knife | An enemy wants to stab from a tile where another enemy stands, whom you do not see. The enemy keeps the turn for ever and the fight hangs. | Not proved | P32 |
 
 ## Doors, mines and explosives
 
@@ -78,6 +81,7 @@ in the section "Port fixes".
 | Enemy moves one group | When the enemy moves troops out of a sector during the day, it usually sends only one group, even with many soldiers to spare. It sends a second group only by chance. | Not proved | none |
 | Replay: enemy flag | In the replay of the day, once a sector with mercs and enemies shows its enemy flag, every later sector with mercs also shows one, even with no enemies there. | Not reachable | none |
 | Replay: shifted marks | In the replay of the day, a battle in the top left sector (sector 1) shows a second, shifted copy of the markers of that sector (guards, trees, mercs) while the battle flashes. The copy stays on the replay map. | Forced | P14 |
+| Replay: attack flag | You walk into a sector. The replay of the day shows an enemy flag beside your squad, as if the enemy attacked you, also in a sector with no enemy. After you beat attackers in your own sector, their flag stays. | Not proved | P29 |
 | Plant capacity (first plant) | Your first repaired processing plant starts to work. The speech of the guide about the new capacity is lost. His face (or an empty caption box) shows with no voice and no words until you press a key or click. | Forced | none |
 | Plant capacity (end of day) | On a day when your plant capacity goes up while your home plant does not work yet, the end-of-day remark of the guide is lost. His face shows for less than a second with a short piece of another voice line and no words. | Forced | P20 |
 | Extra guard marks | After you send guards from the guard screen, the island map shows extra guard marks on the target sector until you next open the guard screen. | Not reachable | none |

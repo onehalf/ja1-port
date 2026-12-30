@@ -208,7 +208,7 @@ impl B {
         }
         if (dmg != 0 || stun != 0) && p.s8(0xBA) != 4 {
             let cond = (hand, p.s8(2));
-            crate::trace::roll(crate::trace::Roll::Blasted { to: o, kind: kind as i32, dmg, stun, item: p.rd8(0), cond });
+            crate::trace::roll(crate::trace::Roll::Blasted { to: o, kind: kind as i32, dmg, stun, item: p.rd8(0), cond, id: crate::trace::attack::now(blaster) });
         }
         // 8.
         p.wr8(0x1C4, 1);
@@ -282,6 +282,7 @@ impl B {
 
     // ---- Blast ----
     fn blast(&self, c: i32, r: i32, kind: u32) {
+        let _run = crate::trace::attack::run(crate::trace::attack::blast_at(c)); // (fight log only)
         // Insert #16389: the red drums that the blast touches go off after it.
         super::barrels::chain(c, self.w().blaster, || self.blast_rings(c, r, kind));
     }
@@ -342,7 +343,7 @@ impl B {
     fn explode(&self, thrower: u8, t: i32, kind: i32, hit: i32) {
         // 1.
         let kind = if kind == 10 { 3 } else { kind };
-        crate::trace::roll(crate::trace::Roll::Blast { by: thrower, tile: t, kind });
+        crate::trace::roll(crate::trace::Roll::Blast { by: thrower, tile: t, kind, id: crate::trace::attack::blast(t, thrower) });
         let (size, loud, mut vol) = match kind {
             2 => (2, 25, 30),
             3 => (3, 50, 50),
@@ -474,6 +475,14 @@ impl B {
 
     // ---- Effect hit ----
     fn effect_hit(&self, t: i32, kind: i32, power: i8) {
+        let id = crate::trace::attack::blast_at(t); // (fight log only)
+        let _run = crate::trace::attack::run(id);
+        self.effect_hits(t, kind, power);
+        if id != 0 {
+            crate::trace::roll(crate::trace::Roll::ThrowEnd { id });
+        }
+    }
+    fn effect_hits(&self, t: i32, kind: i32, power: i8) {
         // 1.
         if self.a.tb(t, 1) == 0x86 {
             self.tile_or(t, 1, 0, 0);

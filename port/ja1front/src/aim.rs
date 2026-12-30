@@ -284,6 +284,7 @@ fn trait_cards_end(fonts: &[panel::Font; 3], pi: u8, pers: u8, rank: u8, top: i3
     let mut y = top;
     let mut last = top;
     for t in ja1logic::perks::trait_shown(pi, pers).into_iter().filter(|&t| t != "?") {
+        let rank = ja1logic::perks::shown_rank(t, rank);
         let text = format!("{}: {}", ja1logic::perks::rank_label(t, rank), ja1logic::perks::trait_card_rank(t, rank));
         let (ls, _) = crate::msgbox::lines_wrap(&fonts[2].widths, text.as_bytes(), 217);
         last = y + 9 * (ls.len() as i32 - 1);
@@ -1602,7 +1603,9 @@ impl Aim {
         }
         let pr = &w.profiles[pi * PROFILE..(pi + 1) * PROFILE];
         let nick = cstr(&pr[..10]).to_vec();
-        let sub = crate::ctlpanel::subtitles(w);
+        // A muted merc of the team has no voice: his words show in the box of Subtitles (mute.rs).
+        let muted = crate::mute::profile(&w.soldiers, pi as u8);
+        let sub = crate::ctlpanel::subtitles(w) || muted;
         if sub {
             out.lines.push(format!("aim quote {} {}", pi, q));
         }
@@ -1614,7 +1617,11 @@ impl Aim {
                 *s = crate::sound::Sound::with_files(&iso, &exe);
             }
             let n = s.started.len();
-            s.cat_quote("AIM", pi as u8, q.max(0));
+            if muted {
+                s.speech_stop();
+            } else {
+                s.cat_quote("AIM", pi as u8, q.max(0));
+            }
             s.started.get(n).cloned()
         });
         out.lines.push(format!("aim voice {}", n.as_deref().map_or("none", |v| v.trim_start_matches("quote:"))));
@@ -1790,10 +1797,12 @@ impl Aim {
                 self.tip.hide(&mut Painter { d: &self.pd, buf: &mut base, table0: &mut table0, table29: panel::table29(&self.c) });
                 self.base = base;
                 self.said.clear();
+                let muted = crate::mute::on(&w.soldiers[k as usize * 512..]);
                 self.call(w, |cw, h| {
                     ja1_fire_merc_core(cw, h, k as i32, fx, fy);
                     ja1_team_compact(cw, h, 0);
                 });
+                crate::mute::mark_fired(&mut self.said, muted);
                 if let Some(i) = self.said.iter().position(|(op, _)| *op == 328) {
                     let a = self.said.remove(i).1;
                     out.lines.push(format!("aim fire quote {} {} {} {}", a[0], a[1], a[2], a[3]));
@@ -1980,6 +1989,7 @@ fn page_draw(p: &mut Painter, c: &crate::Common, d: &AimData, main: &invdraw::In
         for t in ja1logic::perks::trait_shown(pi as u8, pr[0x2F]).into_iter().filter(|&t| t != "?") {
             // Insert #14891: the rank of the merc at his profile level +0x44 names and numbers his card.
             let rank = ja1logic::perks::rank_of(pi as u8, pr[0x44]);
+            let rank = ja1logic::perks::shown_rank(t, rank);
             let name = format!("{}:", ja1logic::perks::rank_label(t, rank));
             let text = format!("{} {}", name, ja1logic::perks::trait_card_rank(t, rank)).into_bytes();
             let (ls, _) = crate::msgbox::lines_wrap(&p.d.fonts[2].widths, &text, 217);
@@ -2419,10 +2429,12 @@ mod trait_page_tests {
         let d = panel::panel_data(iso.to_str().unwrap(), exe.to_str().unwrap()).unwrap();
         let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut widest = (0, String::new());
-        // Insert #15515 part 2 rest: also with Gary on the team (Larry's Sibling Rivalry); Gary's header is short.
-        for (on, team) in [(true, vec![]), (true, vec![perks::GARY]), (false, vec![perks::GARY])] {
+        // Insert #15515 part 2 rest: also with the Roachburn kids on the team (Sibling Rivalry); Gary's header is short.
+        // Insert #17197 part 4: also with all three (Roach Motel).
+        for (on, team, motel) in [(true, vec![], 0), (true, perks::KIDS.to_vec(), 0), (true, perks::KIDS.to_vec(), 1), (false, perks::KIDS.to_vec(), 1)] {
             perks::merc_perks_set(on);
             perks::sibling_team_set(team);
+            perks::motel_shown_set(motel);
             for (disp, finds) in [(0u8, vec![0u8]), (1, vec![0, perks::FOUND_MOD, perks::FOUND_RETAIL, perks::FOUND_MOD | perks::FOUND_RETAIL])] {
                 perks::perk_display_set(disp);
                 for p in 0..64usize {
@@ -2446,14 +2458,19 @@ mod trait_page_tests {
         perks::found_clear();
         perks::perk_display_set(0);
         perks::merc_perks_set(true);
-        perks::sibling_team_set([perks::GARY]);
+        perks::sibling_team_set(perks::KIDS);
+        perks::motel_shown_set(0);
         let gary = trait_head(&d.fonts, perks::GARY, np[perks::GARY as usize * PROFILE + 0x2F]);
         let larry = trait_head(&d.fonts, perks::LARRY, np[perks::LARRY as usize * PROFILE + 0x2F]);
+        perks::motel_shown_set(2);
+        let motel = [perks::GARY, perks::LARRY, perks::SPARKY].map(|p| trait_head(&d.fonts, p, np[p as usize * PROFILE + 0x2F]).unwrap_or_default());
+        perks::motel_shown_set(0);
         perks::sibling_team_set([]);
         perks::merc_perks_set(false);
         assert!(widest.0 > 100 && widest.0 <= 217, "header {widest:?}");
         assert_eq!(gary.as_deref(), Some("Traits: Roachburn, Rivalry, Informer"));
         assert!(larry.as_deref().unwrap_or("").contains("Sibling Rivalry"), "{larry:?}");
+        assert_eq!(motel, ["Traits: Roachburn, Roach Motel, Informer", "Traits: Lab Rat, Roach Motel", "Traits: Roach Motel, Cannot Swim"]);
     }
 
     /// Insert #14891 part 3: the TRAIT page cards of every profile with a trait (mod on, show) at Rank I, II and III
@@ -2473,9 +2490,11 @@ mod trait_page_tests {
         perks::perk_display_set(0);
         let mut lowest = (0, 0usize, 0u8);
         let mut no_head = vec![];
-        perks::sibling_team_set([perks::GARY]);
-        for p in 0..64usize {
-            for rank in 1..=3u8 {
+        perks::sibling_team_set(perks::KIDS);
+        // Insert #17197 part 4: with the three kids together at each rank (Roach Motel), and with two of them.
+        for (p, rank, motel) in (0..64usize).flat_map(|p| (1..=3u8).flat_map(move |r| (0..=3u8).map(move |m| (p, r, m)))) {
+            {
+                perks::motel_shown_set(motel);
                 // As the page: the cards start under the header, or at the header row when they would not fit.
                 let mut y = TRAIT_TOP;
                 if trait_cards_end(&d.fonts, p as u8, np[p * PROFILE + 0x2F], rank, TRAIT_TOP) > TRAIT_LAST_ROW {
@@ -2483,6 +2502,7 @@ mod trait_page_tests {
                     no_head.push((p, rank));
                 }
                 for t in perks::trait_shown(p as u8, np[p * PROFILE + 0x2F]) {
+                    let rank = perks::shown_rank(t, rank);
                     let text = format!("{}: {}", perks::rank_label(t, rank), perks::trait_card_rank(t, rank)).into_bytes();
                     let (ls, _) = crate::msgbox::lines_wrap(&d.fonts[2].widths, &text, 217);
                     let last = y + 9 * (ls.len() as i32 - 1);
@@ -2494,9 +2514,10 @@ mod trait_page_tests {
             }
         }
         perks::sibling_team_set([]);
+        perks::motel_shown_set(0);
         perks::merc_perks_set(false);
         assert!(lowest.0 <= TRAIT_LAST_ROW, "lowest card line {lowest:?} (no header: {no_head:?})");
-        assert!(no_head.iter().all(|&(p, _)| p == perks::GARY as usize || p == perks::LARRY as usize), "{no_head:?}");
+        assert!(no_head.iter().all(|&(p, _)| perks::KIDS.contains(&(p as u8))), "{no_head:?}");
         assert_eq!(perks::rank_label("Quick Draw", 2), "Quick Draw II");
         assert_eq!((perks::rank_label("Native", 3), perks::rank_label("Relentless", 3), perks::rank_label("?", 2)),
                    ("Native".into(), "Relentless III".into(), "?".into()));
@@ -2913,5 +2934,37 @@ mod count_tests {
         let counted = boxed(&a.base);
         a.redraw(&w);
         assert_eq!(counted, boxed(&a.base));
+    }
+
+    /// "Fire NICK?" yes at the team face of slot 1: his quote with his own place, slot, profile and mute mark, the
+    /// screen under the balloon, and the team closes up.
+    #[test]
+    fn fire_yes_at_a_team_face() {
+        let _g = crate::sound::SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        for muted in [0u8, 1] {
+            let mut w = World::new_game(iso, exe, 0, 0).unwrap();
+            w.soldiers.fill(0);
+            for (k, p) in [(0usize, 3u8), (1, 5), (2, 8)] {
+                let s = &mut w.soldiers[k * 512..(k + 1) * 512];
+                (s[0x182], s[0x138], s[0x183], s[0x179], s[0x17A]) = (1, 1, 60, p, k as u8);
+            }
+            w.soldiers[512 + 0x16C] = muted;
+            let (mut a, _) = Aim::new(iso, exe, &mut w, 1).unwrap();
+            a.timed = false;
+            a.redraw(&w);
+            let mut out = Poll::default();
+            a.answer(&mut w, Ask::Fire(1), true, &mut out);
+            let (x, y) = face_xy(1);
+            let mut want = vec![1, x, y, 5];
+            want.extend((muted == 1).then_some(1));
+            assert_eq!(out.fire.expect("no quote").0, want);
+            assert_eq!((w.soldiers[0x179], w.soldiers[512 + 0x179], w.soldiers[1024 + 0x182]), (3, 8, 0));
+        }
     }
 }

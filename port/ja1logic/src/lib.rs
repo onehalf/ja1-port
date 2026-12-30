@@ -6,6 +6,7 @@ pub mod ffi;
 pub mod ammo;
 pub mod guns;
 pub mod micky;
+pub mod dglines;
 pub use ai::sweep;
 pub mod perks;
 pub mod sector;
@@ -394,14 +395,11 @@ pub extern "C" fn ja1_guns_tier(levels: *const u8, len: u32) -> i32 {
     }
 }
 
-/// Insert #16616 part 3: the cache candidates and the cache place of one sector load (`sector::cache_probe`) for the
-/// Python mirror in validate/mapgen_port.py. out = 72 u16: [0] candidate count, [1..65] candidate tiles (rising, up
-/// to 64), [65] gun tile or 0xFFFF, [66] gun byte 0 (base), [67] byte 1 (clip), [68] byte 2 (condition), [69] byte 8
-/// (mark), [70] box tile or 0xFFFF, [71] box byte 0 (type). Returns the candidate count, or -1 on a bad pointer.
+/// Insert #16616 part 3, #17130 part 3: the container candidates and the sure find of one sector load, for the Python
+/// mirror in validate/mapgen_port.py. `sector::cache_probe` gives the layout of `out` (77 u16).
 #[no_mangle]
-pub extern "C" fn ja1_cache_probe(w: *mut ai::Ja1World, h: *const ai::Ja1Host, levels: *const u8, nlevels: u32,
-    seed: u32, mask: u64, out: *mut u16, out_len: i32) -> i32 {
-    catch_unwind(|| sector::cache_probe(w, h, levels, nlevels, seed, mask, out, out_len)).unwrap_or(-1)
+pub extern "C" fn ja1_cache_probe(w: *mut ai::Ja1World, h: *const ai::Ja1Host, seed: u32, mask: u64, out: *mut u16, out_len: i32) -> i32 {
+    catch_unwind(|| sector::cache_probe(w, h, seed, mask, out, out_len)).unwrap_or(-1)
 }
 
 /// The 12-byte XRA ground entry of tripwire slice `slice` (0 west, 1 middle, 2 east; `ai::wires::entry`).

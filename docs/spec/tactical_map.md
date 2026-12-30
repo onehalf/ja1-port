@@ -264,6 +264,28 @@ script word the soldier's script position points at: the frame it shows), and fi
     table 28 (TILESET*n*.LST overrides applied) and table 29 has its overrides. The shade table is usually 28.
     Same buffer rules as the static scene.
 
+### Merc looks (port-only mod `merc_looks`, not 1.13b)
+
+Off by default (#41, Insert #16906). With the mod on, a soldier with slot < 8 and profile 0..59 has a **look**: a body
+shape, a haircut, a skin and a hair colour (`port/ja1front/src/looks/roster.rs`). Every other soldier keeps the steps
+above. The look changes steps 10 and 12 only; place, size, anchor and frame number stay.
+
+- Step 12 reads bitmap f × 182 + frame from the merc's look bank. The port builds that bank from SH.DAT. Average is the game
+  body. Six shapes (#138) have finished frames in `port/ja1front/art/`: `short_body.png`, `short_fat_body.png` (the short body with
+  a round belly), `short_slim_body.png` (the short body, slim, with a soft chest: Beth and Sparky), `strong_body.png` (wide shoulders),
+  `tall_slim_body.png` and `tall_woman_body.png` (tall slim with a soft chest: Vicki and Fox): 161 of the 182 frames (157 in NE, SE, SW, NW), the rest are the game's (swimmers, 54).
+- A short fat, short slim, strong or tall slim bitmap has an edge of 4 pixels on each side, for body pixels outside the bitmap of the game (a tall head
+  is up to 2 pixels above it). The bitmap of the game stays at its place; the edge draws around it.
+- The gun tip of a short body is 1 right and 2 down, of a tall one 1 left and 2 up, so the light and the start of the trail of the
+  mods gun_roles and burst move with it. The path of a bullet does not change.
+- Long hair: soft pixels on top of the sprite, placed by quarter pixels on the path of the head, as the hats (`looks/hair.rs`). In
+  deep water and on the ground the hair is hard pixels in the bank.
+- Colour of a pixel v:
+  1. 0x18 and 0x1C: as in step 12.
+  2. +0x1AD (`shaded`) ≠ 0: table 0x1B for every v, no look colour.
+  3. v is hair (0x01..0x0A) or skin (0x3D..0x4F, 0x57..0x66): the look colour is the final value, no table after it.
+  4. Any other v: table k of step 10, with colour 1 in place of 7 and 8 (these two also darken the skin shades).
+
 ### Soldier texts
 
 After step 12 (also when the bitmap is missing), with x, y after step 8 and the width w of step 6. Text = panel.md

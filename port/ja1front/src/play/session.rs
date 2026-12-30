@@ -27,6 +27,14 @@ pub(crate) fn tile_dist(a: i32, b: i32) -> i32 {
     ja1_tile_dist(a, b)
 }
 
+/// The map (8 bytes per tile) and the items of sector `from` (0-based) that the squad left: the CD's map with `tmp` on it.
+pub(super) fn left_map(common: &crate::data::Common, from: u8, tmp: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let mut tiles = vec![0u8; 8 * 3136];
+    common.fill_map(from as usize + 1, &mut tiles);
+    let ground = crate::host::read_tmp_file(tmp, &mut tiles);
+    (tiles, ground)
+}
+
 /// One library call session on `w`: the C world view is made at the start and stored back at the end.
 pub struct Session<'a> {
     pub(super) w: &'a mut World,
@@ -65,12 +73,19 @@ impl<'a> Session<'a> {
         unsafe { (*(self.h.ctx as *mut PlayHost)).world = &mut self.cw };
     }
 
+    /// The cursor steps on this session: the Control Panel's switches, no key held, no drag, one merc.
+    pub(super) fn cursor<'b>(&'b mut self, st: &'b mut crate::cursor::CursorState, hs: &'b mut crate::cursor::HoverState,
+                             gv_t3: &'b [u8; 256]) -> crate::cursor::Hover<'b> {
+        crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
+                               confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0, aim_next: 0 }
+    }
+
     /// One cursor.md "Hover" step at tile `t`.
     pub fn hover(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256],
                  t: i32, shift: bool, alt: bool) {
         self.bind();
-        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift, alt,
-                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+        let mut hv = self.cursor(st, hs, gv_t3);
+        (hv.shift, hv.alt) = (shift, alt);
         hv.step(t);
     }
 
@@ -89,8 +104,9 @@ impl<'a> Session<'a> {
         self.bind();
         // OverviewMouse 0x24645: the overview step counts as the mouse on the map (0x14308 reads it when the mouse leaves).
         st.over_map = 1;
-        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift, alt,
-                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag, squad: self.squad };
+        let squad = self.squad;
+        let mut hv = self.cursor(st, hs, gv_t3);
+        (hv.shift, hv.alt, hv.drag, hv.squad) = (shift, alt, drag, squad);
         let (x, y) = crate::viewmode::overview_point(t);
         hv.overview(ov, x, y, buttons)
     }
@@ -101,8 +117,9 @@ impl<'a> Session<'a> {
                        t: i32, shift: bool, alt: bool) -> bool {
         self.bind();
         let drag = 0;
-        let hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift, alt,
-                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag, squad: self.squad };
+        let squad = self.squad;
+        let mut hv = self.cursor(st, hs, gv_t3);
+        (hv.shift, hv.alt, hv.drag, hv.squad) = (shift, alt, drag, squad);
         hv.press_walks(t)
     }
 
@@ -121,8 +138,9 @@ impl<'a> Session<'a> {
     pub fn press(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256],
                  t: i32, shift: bool, alt: bool, right: bool, y: i32, drag: i32) -> crate::cursor::ClickOut {
         self.bind();
-        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift, alt,
-                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag, squad: self.squad };
+        let squad = self.squad;
+        let mut hv = self.cursor(st, hs, gv_t3);
+        (hv.shift, hv.alt, hv.drag, hv.squad) = (shift, alt, drag, squad);
         if right { hv.right(t, y) } else { hv.left(t) }
     }
 
@@ -130,17 +148,23 @@ impl<'a> Session<'a> {
     pub fn answer(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256],
                   wait: crate::cursor::ClickWait, a: crate::cursor::Answer) -> crate::cursor::ClickOut {
         self.bind();
-        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
-                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+        let mut hv = self.cursor(st, hs, gv_t3);
         hv.answer(wait, a)
+    }
+
+    /// Port fix P30: the fire orders that wait for the end of an attack (`Hover::kept_orders`).
+    pub fn kept_orders(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, ticks: i32) -> Option<String> {
+        self.bind();
+        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3: &[0; 256], shift: false, alt: false,
+                                                  confirm_move: false, fast_fire: false, drag: 0, squad: 0, aim_next: 0 };
+        hv.kept_orders(ticks)
     }
 
     /// #80 mod hold_actions: the release of an open hold moved Right (`Hover::hold_right`).
     pub fn hold_right(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256],
                       g: crate::cursor::Hold, y: i32) -> crate::cursor::ClickOut {
         self.bind();
-        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
-                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+        let mut hv = self.cursor(st, hs, gv_t3);
         hv.hold_right(g, y)
     }
 
@@ -148,8 +172,7 @@ impl<'a> Session<'a> {
     pub fn hold_up(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256],
                    g: crate::cursor::Hold, y: i32) -> crate::cursor::ClickOut {
         self.bind();
-        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
-                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+        let mut hv = self.cursor(st, hs, gv_t3);
         hv.hold_up(g, y)
     }
 
@@ -158,7 +181,7 @@ impl<'a> Session<'a> {
                      t: i32) -> crate::cursor::UpAction {
         self.bind();
         let hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
-                                               confirm_move: false, fast_fire: false, drag: 0, squad: 0 };
+                                               confirm_move: false, fast_fire: false, drag: 0, squad: 0, aim_next: 0 };
         hv.up_action(t)
     }
 
@@ -378,8 +401,13 @@ impl<'a> Session<'a> {
         // soldier_update.md "Merc sighting": the front-end's part, before the library's loop head.
         unsafe {
             let host = &mut *(self.h.ctx as *mut PlayHost);
+            host.msg_log();
             let mut cry = None;
             let r = crate::sighting::loop_head(&mut host.sight, &mut self.cw, &self.h, &mut host.msg_box, &mut cry);
+            if host.msg_box.as_ref().map(|b| &b.0) != host.msg_told.as_ref() {
+                host.ev.poll(&self.cw); // (the `ev sees` lines first)
+                host.msg_log();
+            }
             host.spotted_cry(cry);
             if let Some(r) = r {
                 host.say(&r);
@@ -441,8 +469,52 @@ impl<'a> Session<'a> {
         ja1_leave_tests(&mut self.cw, &self.h)
     }
 
-    /// `ja1_leave_path` (soldier_update.md "Leaving the sector").
-    pub fn leave_path(&mut self) {
+    /// Mod `sweep`, the sectors that this day won and the squad walked out of (the maintainer 2026-12-26: every sector won that day,
+    /// at the end of the day): the map from the CD image `iso` with the sector's tmp file on it, the sweep, a new tmp file.
+    fn sweep_left(&mut self, iso: &str) {
+        if !ja1logic::sweep::sweep_on() {
+            return;
+        }
+        // SAFETY: as in leave_path.
+        let events = unsafe { (*(self.h.ctx as *const PlayHost)).replay_events.clone() };
+        for (from, dest) in ja1logic::sweep::left_today(&events, self.cw.cur_sector) {
+            let Some(Some(tmp)) = self.w.tmp_files.get(from as usize) else { continue };
+            let Ok(common) = crate::common(iso) else { return };
+            let (mut tiles, mut ground) = left_map(&common, from, tmp);
+            self.bind();
+            if ja1logic::sweep::sweep_left(&mut self.cw, &self.h, from, dest, &mut tiles, &mut ground) {
+                self.w.tmp_files[from as usize] = Some(crate::host::make_tmp_file(&tiles, &ground));
+            }
+        }
+    }
+
+    /// The sectors with a sure find that this day end brings, without the current one (its items are in the world).
+    pub(super) fn find_sectors(&self) -> Vec<usize> {
+        let here = self.cw.cur_sector as usize;
+        (0..self.w.tmp_files.len()).filter(|&s| s != here && ja1logic::sweep::find_due(&self.cw, s as u8).is_some()).collect()
+    }
+
+    /// Mod `sweep`, the sure finds of mod `more_guns` (Insert #17130 part 4): each other sector that the player holds gives
+    /// its hidden gun and boxes to the team store at the day end, from its tmp file, or with no file when nobody was there.
+    fn finds_left(&mut self) {
+        for s in self.find_sectors() {
+            let mut tiles = vec![0u8; 8 * 3136];
+            let mut ground = self.w.tmp_files[s].as_ref().map(|tmp| crate::host::read_tmp_file(tmp, &mut tiles));
+            self.bind();
+            let map = ground.as_mut().map(|g| (&mut tiles[..], &mut g[..]));
+            let ran = ja1logic::sweep::find_left(&mut self.cw, &self.h, s as u8, map);
+            if let (true, Some(g)) = (ran, ground) {
+                self.w.tmp_files[s] = Some(crate::host::make_tmp_file(&tiles, &g));
+            }
+        }
+    }
+
+    /// `ja1_leave_path` (soldier_update.md "Leaving the sector"). `iso` = the CD image (mod `sweep`).
+    pub fn leave_path(&mut self, iso: Option<&str>) {
+        if let Some(iso) = iso {
+            self.sweep_left(iso);
+        }
+        self.finds_left();
         // Mod `sweep` (Insert #16242 part 6): did this day win the sector? The day's events say so, and a Quick Save
         // keeps them. They start empty at the first sector entry of a day.
         // SAFETY: ctx is the PlayHost that `new` borrowed for the life of this session.
@@ -651,8 +723,7 @@ impl<'a> Session<'a> {
     pub fn detector_pass(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256],
                          t: i32) -> crate::cursor::ClickOut {
         self.bind();
-        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
-                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+        let mut hv = self.cursor(st, hs, gv_t3);
         hv.detector_pass(t)
     }
 
@@ -725,8 +796,7 @@ impl<'a> Session<'a> {
     pub fn cont(&mut self, st: &mut crate::cursor::CursorState, hs: &mut crate::cursor::HoverState, gv_t3: &[u8; 256])
         -> crate::cursor::ClickOut {
         self.bind();
-        let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
-                                                  confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+        let mut hv = self.cursor(st, hs, gv_t3);
         hv.cont()
     }
 
@@ -767,6 +837,7 @@ impl<'a> Session<'a> {
         }
         // SAFETY: as in move_order.
         self.bind();
+        crate::shotkeep::clear();
         ja1_end_turn(&mut self.cw, &self.h);
         true
     }
@@ -809,6 +880,7 @@ impl<'a> Session<'a> {
         }
         self.bind();
         // SAFETY: as in move_order.
+        crate::shotkeep::clear();
         ja1_new_turn(&mut self.cw, &self.h, 1);
         self.cw.turn_shown = 1;
     }
@@ -846,8 +918,7 @@ impl<'a> Session<'a> {
         let r = self.w.selected as usize * crate::soldier::REC;
         let (out_wait, status) = if let Some(wt) = wait {
             self.bind();
-            let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
-                                                      confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+            let mut hv = self.cursor(st, hs, gv_t3);
             let o = hv.aim_mode(wt, b);
             (o.wait, o.status)
         } else {
@@ -884,8 +955,7 @@ impl<'a> Session<'a> {
         // SAFETY: `ctx` is the session's PlayHost.
         let host = unsafe { &mut *(self.h.ctx as *mut PlayHost) };
         if std::mem::take(&mut host.weapon_due) {
-            let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
-                                                confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+            let mut hv = self.cursor(st, hs, gv_t3);
             hv.weapon();
         }
     }
@@ -906,8 +976,7 @@ impl<'a> Session<'a> {
         // SAFETY: `ctx` is the session's PlayHost.
         let host = unsafe { &mut *(self.h.ctx as *mut PlayHost) };
         if std::mem::take(&mut host.weapon_due) {
-            let mut hv = crate::cursor::Hover { w: &mut self.cw, h: &self.h, st, hs, gv_t3, shift: false, alt: false,
-                                                confirm_move: self.w.opt_confirm_move != 0, fast_fire: fast_fire_on(self.w), drag: 0, squad: 0 };
+            let mut hv = self.cursor(st, hs, gv_t3);
             hv.weapon();
         }
     }
@@ -936,6 +1005,7 @@ impl<'a> Session<'a> {
     pub fn escape_stop(&mut self) {
         // SAFETY: as in move_order.
         self.bind();
+        crate::shotkeep::drop_slot(self.cw.selected as i32);
         ja1_escape_stop(&mut self.cw, &self.h);
     }
 

@@ -106,16 +106,20 @@ pub(crate) fn lab_rat(w: *mut Ja1World, apply: bool) {
     if !apply {
         crate::perks::lab_line_set(None);
     }
+    let motel = crate::perks::motel_rank(|k, o| get8(sol, SOLDIERS_LEN, base(k as i64) + o as i64));
     for k in 0..8i64 {
         let b = base(k);
         if get8(sol, SOLDIERS_LEN, b + PROFILE_ID as i64) != crate::perks::LARRY {
             continue;
         }
-        // Insert #14891: the bonus share follows Larry's rank. The level step comes in the stat changes, after the
-        // start-of-morning take-off, so yesterday's dose comes off with the rank that gave it.
+        // Insert #14891: the bonus share follows Larry's rank; Insert #17197 part 3: Roach Motel raises it. The share
+        // that gave the dose is kept (lab_given), so the dose comes off as it came on.
         let rank = crate::perks::rank_of(crate::perks::LARRY, get8(sol, SOLDIERS_LEN, b + 0x192));
-        let Some((i, amount, bonus)) = crate::perks::lab_roll_rank(if apply { day } else { day.wrapping_sub(1) }, rank)
-        else {
+        let share = crate::perks::lab_share(rank, motel > 0);
+        if apply {
+            crate::perks::lab_given_set(day, share);
+        }
+        let Some((i, amount, bonus)) = crate::perks::lab_given(if apply { day } else { day.wrapping_sub(1) }, rank) else {
             return;
         };
         let (so, po) = crate::perks::LAB_STATS[i];
@@ -124,6 +128,7 @@ pub(crate) fn lab_rat(w: *mut Ja1World, apply: bool) {
         let d = crate::perks::lab_delta(p, amount, bonus);
         let v = if apply {
             if get8(sol, SOLDIERS_LEN, b + IN_CUR_SECTOR as i64) == 0 || r != p {
+                crate::perks::lab_given_set(day, 0);
                 continue;
             }
             if d != 0 {
@@ -192,6 +197,7 @@ mod lab_rat_tests {
         unsafe { (*wp).day = day + 1 };
         lab_rat(wp, false);
         let back = sol[at(so)];
+        crate::perks::family_set(&[]);
         crate::perks::merc_perks_set(false);
         assert_eq!(back, 57, "reset keeps the hit");
     }
@@ -227,6 +233,7 @@ mod lab_rat_tests {
             lab_rat(wp, false);
             got.push((dosed, sol[so]));
         }
+        crate::perks::family_set(&[]);
         crate::perks::merc_perks_set(false);
         assert_eq!(got, vec![((60, false), 60), ((60 + amount as u8, true), 60)]);
     }
@@ -272,6 +279,7 @@ mod lab_rat_tests {
             got.push((dosed, sol[so] as i32));
         }
         crate::perks::start_levels_set(&[]);
+        crate::perks::family_set(&[]);
         crate::perks::merc_perks_set(false);
         let malus = crate::perks::lab_delta(60, amount, false);
         assert_eq!(got, vec![(60 + malus, 60), (60 + amount, 60)], "day {day}: Rank I malus, Rank III bonus, both come off");

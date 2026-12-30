@@ -162,6 +162,10 @@ Result 1 = the soldier can get to the tile or next to it; mission_spot = the spo
    0x83, or n_i > tile). A candidate: pick = i, best = s16 +0xD4.
 3. If best ≥ 0x100: result 0. mission_spot = n_pick; result 1.
 
+Port fix P32 (`fixes = all`, #2 row 77): for slot ≥ 8, n_i is no candidate while a comrade stands on it (another soldier of
+slots 0x28..0x2F for an enemy, of 0..0x27 for a guard). 1.13b calls that tile free when the player does not see the
+comrade (tile_standable reads +0x9C), so an enemy with a knife walks at the comrade.
+
 ## Gun jam (`ja1_gun_jam`, op 68 gun_jam)
 
 1. If slot ≥ 8 or +0x1C9 ≠ 0: done. c = s8 +0x01. If c = 0: done.

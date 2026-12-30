@@ -677,6 +677,10 @@ mod tests {
 
     #[test]
     fn abort_lines_parse() {
+        // poke: a byte of a soldier record (0..47), or of the current sector's 9 state bytes (48)
+        assert_eq!(parse_script("poke 47 511 3\npoke 48 8 1\n").unwrap(), vec![Cmd::Poke(47, 511, 3), Cmd::Poke(48, 8, 1)]);
+        assert!(["poke 48 9 1", "poke 49 0 1", "poke 47 512 1", "poke -1 0 1"].iter().all(|t| parse_script(t).is_err()));
+        assert!(matches!(parse_script("hit 60 600 1\n").as_deref(), Ok([Cmd::Hit(60, 600, 1)])));
         assert_eq!(parse_script("abort 1\nabort 0\n").unwrap(), vec![Cmd::Abort(true), Cmd::Abort(false)]);
         assert_eq!(parse_script("trav N\ntrav w\n").unwrap(), vec![Cmd::Trav(10), Cmd::Trav(13)]);
         assert!(parse_script("trav X\n").is_err());
@@ -835,6 +839,27 @@ mod tests {
         assert_eq!(merc_text(&rec, 13), None);
         rec[0x17A] = 8;
         assert_eq!(merc_text(&rec, 1), None);
+    }
+
+    /// A reaction with a balloon keeps its last quote: the sector line of a native guide, or the DAY quote of a merc;
+    /// a reaction with no balloon keeps nothing.
+    #[test]
+    fn a_reaction_sets_the_last_quote() {
+        let mut h = PlayHost::new(1);
+        h.log = false;
+        let mut rec = vec![0u8; 512];
+        rec[0x179] = 40;
+        let mut r = crate::sighting::Reaction { how: 9, ..Default::default() };
+        h.say(&r);
+        assert_eq!(h.last_quote, [0; 6]);
+        r.balloon = Some(rec);
+        h.say(&r);
+        let mut want = [0u8; 6];
+        set_quote(&mut want, 40, 1, 9);
+        assert_eq!(h.last_quote, want);
+        r.nat = true;
+        h.say(&r);
+        assert_eq!(h.last_quote, [40, 8, 0, 0, 9, 0]);
     }
 
     /// MsgHearsNoise? 0x72BE0..0x72C3B: the text goes to StatusMessage? 0x27D24 (a box of 25 s).
@@ -1141,6 +1166,152 @@ mod tests {
         (st.over_map, st.tile, st.ap) = (1, 0x123, 5);
         Session::new(&mut w, &mut p.host).off_map(&mut st, &mut hs);
         assert_eq!((st.over_map, st.tile, st.ap), (0, 0xC41, 0));
+    }
+
+    /// Insert #17281 part 5: the option Confirm Move of the Control Panel reaches the cursor steps.
+    #[test]
+    fn the_cursor_steps_read_confirm_move() {
+        let (exe, jag, save) = crate::world::tests::files(&[]);
+        for (opt, want) in [(0u8, false), (1, true)] {
+            let mut w = World::from_files(&exe, &jag, &save).unwrap();
+            w.opt_confirm_move = opt;
+            let mut p = Play::new(1);
+            let (mut st, mut hs) = (crate::cursor::CursorState::default(), crate::cursor::HoverState::default());
+            let mut s = Session::new(&mut w, &mut p.host);
+            let hv = s.cursor(&mut st, &mut hs, &[0; 256]);
+            assert_eq!((hv.confirm_move, hv.shift, hv.alt, hv.drag, hv.squad), (want, false, false, 0, 0));
+        }
+    }
+
+    /// Insert #17281 part 5: Escape drops the kept fire order of the selected merc only (port fix P30).
+    #[test]
+    fn escape_drops_the_kept_order_of_the_selected_merc() {
+        let (exe, jag, save) = crate::world::tests::files(&[]);
+        let mut w = World::from_files(&exe, &jag, &save).unwrap();
+        w.selected = 1;
+        let mut p = Play::new(1);
+        (0..2).for_each(|k| crate::shotkeep::set(k, Some(order())));
+        Session::new(&mut w, &mut p.host).escape_stop();
+        assert_eq!((crate::shotkeep::get(0), crate::shotkeep::get(1)), (Some(order()), None));
+        crate::shotkeep::set(0, None);
+    }
+
+    fn order() -> crate::shotkeep::Order {
+        crate::shotkeep::Order { tile: 9, target: 0x40, aim: 0, item: 0xEE, mark: 0, from: 1, sector: 5, combat: 1, age: 0 }
+    }
+
+    /// Insert #17281 part 5: a pass looks at the kept fire orders (this one is not good any more and goes), a paused one
+    /// does not.
+    #[test]
+    fn a_paused_pass_keeps_the_fire_orders() {
+        let (exe, jag, save) = crate::world::tests::files(&[]);
+        for (paused, want) in [(true, Some(order())), (false, None)] {
+            let mut w = World::from_files(&exe, &jag, &save).unwrap();
+            (w.update.screen_drawn, w.update.view_hold) = (1, 0);
+            let mut p = Play::new(1);
+            p.pause.paused = paused;
+            crate::shotkeep::set(0, Some(order()));
+            p.pass(&mut w, &[], 1);
+            assert_eq!(crate::shotkeep::get(0), want, "paused {paused}");
+        }
+        crate::shotkeep::set(0, None);
+    }
+
+    /// Insert #17281 part 5: the squad's way out of the sector waits for the pick-up screen, then it runs once.
+    #[test]
+    fn the_way_out_waits_for_the_pick_up_screen() {
+        let (exe, jag, save) = crate::world::tests::files(&[]);
+        let mut w = World::from_files(&exe, &jag, &save).unwrap();
+        let mut p = Play::new(1);
+        (p.leave_held, p.host.pick_inv) = (true, Some(2));
+        p.leave_late(&mut w);
+        assert_eq!((p.leave_held, p.left), (true, false));
+        p.host.pick_inv = None;
+        p.leave_late(&mut w);
+        assert_eq!((p.leave_held, p.left), (false, true));
+        p.left = false;
+        p.leave_late(&mut w);
+        assert!(!p.left);
+    }
+
+    /// Insert #17281 part 5: the map of a left sector (0-based) is the CD's map of that sector, with its tmp file on it.
+    #[test]
+    fn a_left_sector_has_its_own_map() {
+        let iso = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom/JA1.gog");
+        if !std::path::Path::new(iso).exists() {
+            return;
+        }
+        let common = crate::common(iso).unwrap();
+        let map = |n: usize| {
+            let mut t = vec![0u8; 8 * 3136];
+            common.fill_map(n, &mut t);
+            t
+        };
+        let mut left = map(6);
+        left[8 * 100 + 2] ^= 1;
+        let tmp = crate::host::make_tmp_file(&left, &[7; 0x960]);
+        let (tiles, ground) = sup::left_map(&common, 5, &tmp);
+        assert!(tiles == left && map(5) != map(6));
+        assert_eq!(ground[..0x960], [7; 0x960]);
+    }
+
+    /// Insert #17281 part 5: the sure finds of the other held sectors come home at the day end, not that of the current one.
+    #[test]
+    fn the_finds_of_the_other_sectors() {
+        crate::sidesave::run_alone("play::tests::tests::the_finds_of_the_other_sectors", || {
+            use ja1logic::{fanfix, guns, sweep};
+            fanfix::extra_set([sweep::SWEEP, guns::MORE_GUNS, guns::GUN_ROLES, guns::BURST].iter().fold(0, |m, x| m | 1 << (x - 1)));
+            guns::campaign_set(7);
+            let (exe, jag, save) = crate::world::tests::files(&[]);
+            let mut w = World::from_files(&exe, &jag, &save).unwrap();
+            for s in 0..w.tmp_files.len() {
+                (w.sector_state[9 * s], w.sector_state[9 * s + 1]) = (1, 0);
+            }
+            let all: Vec<usize> = (0..w.tmp_files.len()).filter(|&s| guns::find_in(s).is_some()).collect();
+            assert!(all.len() > 1 && all.len() < w.tmp_files.len(), "{all:?}");
+            let mut p = Play::new(1);
+            for here in [all[0], (0..60).find(|s| !all.contains(s)).unwrap()] {
+                w.cur_sector = here as u8;
+                let want: Vec<usize> = all.iter().copied().filter(|&s| s != here).collect();
+                assert_eq!(Session::new(&mut w, &mut p.host).find_sectors(), want);
+            }
+        });
+    }
+
+    /// Insert #17281 part 5: the "BAD" cry sounds for a profile, not for None and not for a muted merc.
+    #[test]
+    fn the_enemy_spotted_cry() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom/");
+        let (exe, jag, save) = crate::world::tests::files(&[]);
+        let cries = |p: Option<u8>, mute: u8| {
+            let mut w = World::from_files(&exe, &jag, &save).unwrap();
+            (w.soldiers[0x179], w.soldiers[0x182], w.soldiers[0x16C]) = (16, 1, mute);
+            let mut h = PlayHost::new(1);
+            h.sound = crate::sound::Sound::with_files(&format!("{root}JA1.gog"), &format!("{root}JA.EXE"));
+            let mut s = Session::new(&mut w, &mut h);
+            s.bind();
+            let host = s.h.ctx as *mut PlayHost;
+            unsafe { (*host).spotted_cry(p) };
+            unsafe { (*host).sound.started.len() }
+        };
+        assert_eq!((cries(Some(16), 0), cries(None, 0), cries(Some(16), 1)), (1, 0, 0));
+    }
+
+    /// Insert #17281 part 5: the balloon of a reaction speaks at once; one behind another balloon of the pass waits.
+    #[test]
+    fn a_second_balloon_has_no_voice_yet() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom/");
+        let mut h = PlayHost::new(1);
+        h.log = false;
+        h.sound = crate::sound::Sound::with_files(&format!("{root}JA1.gog"), &format!("{root}JA.EXE"));
+        let mut rec = vec![0u8; 512];
+        rec[0x179] = 28;
+        let r = crate::sighting::Reaction { how: 3, balloon: Some(rec), ..Default::default() };
+        h.say(&r);
+        assert_eq!(h.sound.started, ["quote:28DAY3"]);
+        h.reactions.push(crate::sighting::Reaction { how: 3, balloon: r.balloon.clone(), ..Default::default() });
+        h.say(&r);
+        assert_eq!(h.sound.started, ["quote:28DAY3"]);
     }
 
     /// Ledger rows ja1front:17244/17246: the walter_say cursor reset (0x11418) and the op 139 marker clear (0x336B4)

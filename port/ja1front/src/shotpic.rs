@@ -38,6 +38,11 @@ pub fn trail(muzzle: (i32, i32), at: (i32, i32), burst: bool) -> Vec<Dot> {
     out
 }
 
+/// The muzzle `step` pixels away (a merc look with a lower gun). The line of the bullets stays, so `off` changes too.
+pub fn moved(m: Muzzle, step: (i32, i32)) -> Muzzle {
+    Muzzle { at: (m.at.0 + step.0, m.at.1 + step.1), off: (m.off.0 + step.0, m.off.1 + step.1), ..m }
+}
+
 /// The drawn place of bullet `j` of the shot (0 = the one in the soldier record). Pellets that hit all fly to one point; the
 /// picture fans them out by up to 3.5 degrees, inside the cone. Over the first JOIN pixels the picture comes from the gun tip
 /// down to the line of the bullets.
@@ -91,6 +96,15 @@ pub fn mix(pal: &[u8; 768], under: u8, d: &Dot) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lower gun moves the start of the trail; far from the gun the bullets fly on the same line.
+    #[test]
+    fn a_moved_muzzle_keeps_the_line() {
+        let m = Muzzle { at: (100, 50), off: (0, -8), burst: true };
+        let low = moved(m, (1, 2));
+        assert_eq!((low.at, low.off, low.burst), ((101, 52), (1, -6), true));
+        assert_eq!((fan(&low, (180, 58), 0), fan(&low, (100, 58), 0)), (fan(&m, (180, 58), 0), low.at));
+    }
 
     /// The trail lies between the bullet and the muzzle, never behind the muzzle, and gets weaker.
     #[test]

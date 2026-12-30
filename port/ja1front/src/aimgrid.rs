@@ -74,6 +74,12 @@ pub fn on_team(soldiers: &[u8], p: usize) -> bool {
     (0..8).any(|k| soldiers[k * SOLDIER + 0x182] != 0 && soldiers[k * SOLDIER + 0x179] as usize == p)
 }
 
+/// The nickname field of profile p with its zeros; empty for a profile past the table.
+pub fn nick_field(profiles: &[u8], p: i32) -> &[u8] {
+    let at = p as usize * PROFILE;
+    profiles.get(at..at + 10).unwrap_or(&[])
+}
+
 /// The nickname of profile p (bytes 0..10, zero ended).
 pub fn nick(profiles: &[u8], p: usize) -> &[u8] {
     let b = &profiles[p * PROFILE..p * PROFILE + 10];
@@ -501,6 +507,15 @@ pub fn draw_label(p: &mut crate::panel::Painter, b: usize, pressed: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Insert #17281 part 5: the ten bytes of a name with its zeros; past the table nothing.
+    #[test]
+    fn the_name_field_of_a_profile() {
+        let mut v = vec![b'x'; 3 * PROFILE];
+        v[2 * PROFILE..2 * PROFILE + 10].copy_from_slice(b"IVAN\0\0\0\0\0\0");
+        assert_eq!((nick_field(&v, 2), nick_field(&v, 0)), (&b"IVAN\0\0\0\0\0\0"[..], &[b'x'; 10][..]));
+        assert!(nick_field(&v, 3).is_empty());
+    }
 
     /// 60 profiles: wisdom 50 for 0..57 (58, 59 empty), salary 1000 - 10 p, health 60 + p % 7, nick "Mp".
     fn profiles() -> Vec<u8> {

@@ -140,6 +140,49 @@ pub fn ask_question(kind: i32) -> (&'static [u8], Option<&'static str>) {
 }
 
 /// The rating word of op 331 for the score −3..3 (strategic.md The day's verdict step 5).
+/// The silence (ms) in the window's audio queue before the day replay's first sound: a picture may be this late.
+const REPLAY_LEAD: u32 = 80;
+
+/// The window was held up in the replay: a wait ends later than the silence that the sound queue got first.
+fn held_up(late: std::time::Duration) -> bool {
+    late.as_millis() > REPLAY_LEAD as u128
+}
+
+/// The sound plays, but the replay's window has no queue for it.
+fn no_queue(live: bool, sink: Option<&dyn crate::eod::EodSink>) -> bool {
+    live && !sink.is_some_and(|k| k.has_audio())
+}
+
+/// JA1_REPLAY_DUMP=FILE (test hook, validate/replay_view.py): the whole timeline of the day replay. 768 palette bytes, then
+/// per step: b'F' + the 64000 bytes of a shown picture, b'W' + u32 ms, b'S' + u8 length + the sound's name.
+fn replay_dump(show: &[crate::play::ReplayEv], shown: &[bool], pal: &[u8; 768]) -> Vec<u8> {
+    use crate::play::ReplayEv;
+    let mut o = pal.to_vec();
+    for (e, &on) in show.iter().zip(shown) {
+        match e {
+            ReplayEv::Frame(f) if on => {
+                o.push(b'F');
+                o.extend_from_slice(f);
+            }
+            ReplayEv::Frame(_) => {}
+            ReplayEv::Wait(ms) => {
+                o.push(b'W');
+                o.extend_from_slice(&ms.to_le_bytes());
+            }
+            ReplayEv::Sound(n, _) => {
+                o.extend_from_slice(&[b'S', n.len() as u8]);
+                o.extend_from_slice(n.as_bytes());
+            }
+            ReplayEv::Fx(n, _) => {
+                let n = format!("fx{}", n);
+                o.extend_from_slice(&[b'S', n.len() as u8]);
+                o.extend_from_slice(n.as_bytes());
+            }
+        }
+    }
+    o
+}
+
 /// strategic.md "The day-end screen": OK button 15 (replay screen) or 16 (payroll screen): its place and hit area
 /// (x, y) .. (x + 25, y + 15).
 pub fn dayend_ok_at(b: u8) -> (i32, i32) {
@@ -389,6 +432,9 @@ impl Play {
         self.day.lines.push(format!("replay events {} steps {}", n, show.len()));
         if self.host.sunrise.as_ref().is_some_and(|s| s.sink.is_some()) && !show.is_empty() {
             crate::elog!("window replay {} steps", show.len());
+            if no_queue(self.host.sound.live, self.host.sunrise.as_ref().and_then(|s| s.sink.as_deref())) {
+                crate::elog!("window replay has no sound queue");
+            }
         }
         // strategic.md "The replay pictures": the screen fades in, one level per retrace.
         if let (Some((start, levels)), false) = (fade, show.is_empty()) {
@@ -405,6 +451,17 @@ impl Play {
         let (t0, waits, mut skipped) = (crate::dostime::Instant::now(), show.iter().map(|e| if let ReplayEv::Wait(ms) = e { *ms as u64 } else { 0 }).sum::<u64>(), false);
         let windowed = self.host.sunrise.as_ref().is_some_and(|s| s.sink.is_some());
         let shown = crate::play::replay_shown(&show);
+        if let (Ok(p), Some(pal)) = (std::env::var("JA1_REPLAY_DUMP"), pal.as_ref()) {
+            let _ = std::fs::write(p, replay_dump(&show, &shown, pal));
+        }
+        // The waits run from one start time, so the drawing time of a picture does not add to them: the sound of each
+        // wait goes to the window's queue at its start, and a late picture let the queue run dry (a broken sound).
+        // The queue gets REPLAY_LEAD ms of silence first (as the sunset, eod.rs).
+        let lead = || vec![0i16; (crate::sound::RATE * REPLAY_LEAD / 1000) as usize];
+        if let (true, Some(k)) = (self.host.sound.live, self.host.sunrise.as_mut().and_then(|s| s.sink.as_mut())) {
+            k.audio(&lead());
+        }
+        let mut due = crate::dostime::Instant::now();
         for (ev, on) in show.into_iter().zip(shown) {
             let line = match ev {
                 ReplayEv::Sound(name, vol) => self.host.sound.replay(name, vol).then(|| format!("replay sound {}", name)),
@@ -425,7 +482,15 @@ impl Play {
                     let pcm = self.replay_wait_sound(ms);
                     if let Some(k) = self.host.sunrise.as_mut().and_then(|s| s.sink.as_mut()) {
                         k.audio(&pcm);
-                        k.delay(ms);
+                        due += std::time::Duration::from_millis(ms as u64);
+                        let now = crate::dostime::Instant::now();
+                        if let Some(d) = due.checked_duration_since(now) {
+                            crate::dostime::pause(d);
+                        } else if held_up(now.duration_since(due)) {
+                            // go on from here
+                            due = now;
+                            k.audio(&lead());
+                        }
                         if k.poll_escape() {
                             self.host.sound.effects_stop();
                             crate::elog!("window replay skipped");
@@ -836,6 +901,7 @@ impl Play {
         if !restart {
             if let Some(o) = self.day.office.as_ref() {
                 back_to(w, o);
+                crate::events::loaded("continue");
                 crate::ctlpanel::put_sound_switches(w, keep);
                 self.day.trace_at("load OFFICE.SAV", w);
                 self.left = true;
@@ -847,6 +913,7 @@ impl Play {
         }
         let d = self.day.day_save.as_ref().ok_or("abort: no day start copy of the world")?;
         back_to(w, d);
+        crate::events::loaded("continue");
         crate::ctlpanel::put_sound_switches(w, keep);
         self.day.trace_at("load DAY.SAV", w);
         let (iso, exe) = self.files.clone().ok_or("abort: no CD image / JA.EXE for the sector entry")?;
@@ -1044,6 +1111,42 @@ impl Play {
         Ok(theme)
     }
 
+    /// #91 restore list: would the QUICK.SAV in `dir` load? The steps of `quick_restore` that can fail, on a copy of the
+    /// world: this world, the trait and gun states, the music and the files stay as they are.
+    pub fn check_quick(&self, w: &World, dir: &std::path::Path) -> Result<(), String> {
+        let (iso, exe) = self.files.clone().ok_or("no CD image / JA.EXE")?;
+        let path = dir.join("QUICK.SAV");
+        let q = std::fs::read(crate::iso::any_case(&path)).map_err(|e| format!("QUICK.SAV: {}", e))?;
+        crate::dgsave::after_load(&path, &q, q.get(2..).unwrap_or(&[]), &mut w.profiles.clone())?;
+        let jagged = crate::jagged_dat(&iso, &exe).map_err(|e| format!("{}: {}", iso, e))?;
+        let mut c = w.clone();
+        // `restore` sends the volume numbers of the file to the sound: they go back.
+        let v = crate::sound::volumes();
+        let r = crate::quicksave::restore(&mut c, &jagged, &q);
+        crate::sound::restore_volumes(v);
+        r?;
+        let cur = c.cur_sector as usize;
+        if cur >= crate::world::SECTOR_COUNT {
+            return Err(format!("QUICK.SAV: sector {} is not a tactical sector (0..59)", cur));
+        }
+        let mut anims = crate::play::AnimTimers::default();
+        anims.from_block(&c.tile_anim_block);
+        (c.tile_frames, c.props) = (anims.sprite_frames(), Default::default());
+        let ts = crate::common(&iso).map_err(|e| format!("TERRAIN.DAT (error {})", e))?.tileset(cur + 1);
+        let (c0, r0) = crate::enter::view_tile(&c);
+        crate::enter::render_world(&iso, &exe, &mut c, ts, c0, r0, crate::enter::COLS, crate::enter::ROWS)
+            .map_err(|e| format!("QUICK.SAV: draw (error {})", e))?;
+        Ok(())
+    }
+
+    /// #91 restore list: the kept set `k` becomes the day files, after `check_quick`. The caller then starts the game
+    /// from them as "Continue last day in progress?" does. Err = nothing changed (a set that does not load).
+    pub fn use_kept(&self, w: &World, k: &crate::quickkeep::Kept) -> Result<(), String> {
+        let dir = self.day.save_dir.as_ref().ok_or("no save folder")?;
+        self.check_quick(w, &k.folder)?;
+        crate::quickkeep::use_set_in_game(dir, k)
+    }
+
     /// soldier_update.md "Squad lost" (host op 188, after the pass that called it): the old sector is left and
     /// sector 59 loads in the same day, the squad's entry tile in view. The music (theme 6) changed at the op.
     pub fn squad_lost_move(&mut self, w: &mut World) -> Result<(), String> {
@@ -1117,6 +1220,8 @@ impl Play {
     /// 0x9344D, 0x229D28, 0x229D44), the lit face 0x284F0E, the slot hover 0x93448. Then the cursor at 0x2B041 /
     /// 0x2B177: no first merc gives cursor 0xA1 and mode 0; a sector with mercs then runs CursorModeSet (first merc, 1).
     pub fn sector_start(&mut self, w: &mut World) {
+        // strategic.md "The day replay": enter_world left the entry's event X (the squad enters its first sector) here.
+        self.host.replay_events.append(&mut w.replay_log);
         crate::strips::clear_lost_shade(); // LoadTacticalSector? 0x2B1D8 reloads the strip.
         self.sector_head();
         self.sector_cursor(w);
@@ -1294,6 +1399,108 @@ fn pal_sum(p: &[u8; 768]) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    /// Insert #17281 part 5: a wait may end as late as the lead of the sound queue; a dead queue is told only with sound.
+    #[test]
+    fn a_held_window_and_a_dead_queue() {
+        use std::time::Duration;
+        let lead = super::REPLAY_LEAD as u64;
+        assert_eq!([0, lead - 1, lead, lead + 1, 5000].map(|ms| super::held_up(Duration::from_millis(ms))), [false, false, false, true, true]);
+        struct Sink(bool);
+        impl crate::eod::EodSink for Sink {
+            fn show(&mut self, _: &[u8], _: &[u8; 768], _: bool) {}
+            fn delay(&mut self, _: u32) {}
+            fn poll(&mut self) -> bool {
+                false
+            }
+            fn has_audio(&self) -> bool {
+                self.0
+            }
+        }
+        for (live, sink, want) in [(true, None, true), (true, Some(Sink(false)), true), (true, Some(Sink(true)), false),
+                                   (false, None, false), (false, Some(Sink(false)), false), (false, Some(Sink(true)), false)] {
+            assert_eq!(super::no_queue(live, sink.as_ref().map(|k| k as &dyn crate::eod::EodSink)), want, "{live}");
+        }
+    }
+
+    /// The dump of the day replay: the palette, then the shown pictures, the waits and the sounds in order.
+    #[test]
+    fn replay_dump_bytes() {
+        use crate::play::ReplayEv as R;
+        let show = [R::Frame(vec![7; 4]), R::Wait(0x102), R::Frame(vec![9; 4]), R::Sound("GUN", 1), R::Fx(3, 1)];
+        let mut want = vec![5u8; 768];
+        want.extend_from_slice(b"F\x07\x07\x07\x07W\x02\x01\0\0S\x03GUNS\x03fx3");
+        assert_eq!(super::replay_dump(&show, &[true, true, false, true, true], &[5; 768]), want);
+    }
+
+    /// #91 restore list: the check of a save changes nothing (world, trait states, volumes, files), for a good set and
+    /// for each kind of bad one; a bad set is not used; a good set becomes the day files.
+    #[test]
+    fn check_quick_changes_nothing() {
+        crate::sidesave::run_alone("dayloop::tests::check_quick_changes_nothing", check_quick_case);
+    }
+
+    fn check_quick_case() {
+        use crate::quickkeep::{self, Reason};
+        use crate::world::World;
+        use ja1logic::perks as pk;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        pk::merc_perks_set(true);
+        let d = std::env::temp_dir().join(format!("ja1-check-quick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let q = d.join("QUICK.SAV");
+        let mut w = World::new_game(iso, exe, 0, 0).unwrap();
+        w.cur_sector = 0;
+        let mut p = crate::play::Play::new(1);
+        p.files = Some((iso.into(), exe.into()));
+        p.day.save_dir = Some(d.clone());
+        // the good set: day 5, trait state 7
+        w.day = 5;
+        pk::alone_set(&[7, 0, 7]);
+        p.quick_save(&mut w).unwrap();
+        quickkeep::keep(&d, "GOOD", "GOOD", Reason::Own, false, 1).unwrap();
+        let good = std::fs::read(&q).unwrap();
+        let mut sector = good.clone();
+        sector[0xA0B2 + 153] = 60;
+        let mut log = good.clone();
+        log[0xC3B2..0xC3B4].fill(0xFF);
+        for (k, (name, b)) in [("SECTOR", &sector[..]), ("LOG", &log[..]), ("SHORT", &good[..1000])].into_iter().enumerate() {
+            std::fs::write(&q, b).unwrap();
+            quickkeep::keep(&d, name, name, Reason::Own, false, 2 + k as u128).unwrap();
+        }
+        // the game that runs: day 6, trait state 3
+        w.day = 6;
+        pk::alone_set(&[3, 0, 3]);
+        std::fs::write(&q, &good[..]).unwrap();
+        p.quick_save(&mut w).unwrap();
+        let now = std::fs::read(&q).unwrap();
+        crate::sound::restore_volumes(crate::sound::Volumes { music: 33, sound: 44, ..crate::sound::volumes() });
+        let state = |w: &World| (w.day, w.save_bytes(), w.tiles.clone(), w.profiles.clone(), pk::alone_bytes(), format!("{:?}", crate::sound::volumes()));
+        let files = || {
+            let mut v: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| (e.file_name(), std::fs::read(e.path()).ok())).collect();
+            v.sort();
+            (v, quickkeep::list(&d).len())
+        };
+        let (s0, f0) = (state(&w), files());
+        let set = |n: &str| quickkeep::list(&d).into_iter().find(|k| k.name == n).unwrap();
+        p.check_quick(&w, &set("GOOD").folder).unwrap();
+        assert!(state(&w) == s0 && files() == f0, "the check of a good set");
+        for (name, text) in [("SECTOR", "sector 60"), ("LOG", "replay records"), ("SHORT", "1000 bytes")] {
+            let e = p.use_kept(&w, &set(name)).unwrap_err();
+            assert!(e.contains(text), "{name}: {e}");
+            assert!(state(&w) == s0 && files() == f0, "{name} changed the game");
+        }
+        p.use_kept(&w, &set("GOOD")).unwrap();
+        assert!(std::fs::read(&q).unwrap() == good && state(&w) == s0, "USE changes the files only");
+        assert!(quickkeep::list(&d).iter().any(|k| k.reason == Reason::Use && std::fs::read(k.folder.join("QUICK.SAV")).unwrap() == now));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// Insert #16326 part 5: Restart this day and Abort this day put the trait states and the DAY LOG back to the same
     /// copy as the world, with no save folder too; a continued day goes on with the state of QUICK.SAV, not of the DAY.SAV
     /// and OFFICE.SAV that are read for the two copies. No flash or bullet of the old game stays.

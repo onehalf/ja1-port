@@ -854,7 +854,7 @@ pub unsafe extern "C" fn ja1f_complain_quote(iso_path: *const c_char, exe_path: 
 #[no_mangle]
 pub extern "C" fn ja1f_raise_name_voice(p: i32, op: i32, a: i32, g: i32, q: i32) -> i32 {
     let (m, _, first) = play::say_args(op, &[0, a, g]);
-    let s = play::MercSay { k: 0, x0: 0, p, m, q, first, sub: false };
+    let s = play::MercSay { k: 0, x0: 0, p, m, q, first, sub: false, muted: false };
     play::name_voice(&s, q).map_or(-1, |(_, m)| m as i32)
 }
 

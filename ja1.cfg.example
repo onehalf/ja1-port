@@ -61,6 +61,9 @@ turn_warn = off
 # Rsv AP: KEEP: counts a merc only when his AP above the reserve pays a step or a shot. USE: counts his whole AP. (keep | spend)
 turn_warn_reserve = keep
 
+# Restore list: ON: Alt+R shows the quick save and the last kept saves in a list. Pick one to go back to it. OFF: only the quick save. (off | on)
+restore_list = off
+
 # Hand: The pick-up hand over an item in walk mode. NOW: as 1.13b. WAIT: half a second later. OFF: never. Ctrl still gives it. (1.13b | slow | off)
 item_hand = 1.13b
 
@@ -153,6 +156,9 @@ item_voice = on
 # Task chance: The success chance on the disarm and merge questions. An explosives merge shows the range of the new condition. (off | on)
 action_chance = off
 
+# Merc looks: ON: each A.I.M. merc has an own body, haircut, skin and hair color in the sector. OFF: one body for all, as 1.13b. (off | on)
+merc_looks = off
+
 # ---- tab RULES ----
 
 # Fixes: Bug fixes. 1.15m = the 1.15m fan patch (DarzaR). All = 1.15m + port fixes. (off | 1.15m | all)
@@ -185,7 +191,7 @@ rating = off
 # Cover: A crouched soldier on or next to brush or a tree on the sight line is seen 15% less far (40% with camo). (off | on)
 cover = off
 
-# Sweep: At the end of a day that won the sector, loose items that a merc saw and can walk to go to the team's shared items. (off | on)
+# Sweep: At the end of the day, in each sector won that day, loose items that a merc saw and can walk to go to the team's shared items. (off | on)
 sweep = off
 
 # Quest items: The sweep also takes quest items. Each goes into a free hand or vest pocket of a merc in the sector, not to the shared items. (off | on)
@@ -214,11 +220,14 @@ dg_mercs = off
 # DG voices: Mercs sometimes say their Deadly Games line. Needs Deadly Games (the setup converts it). (off | on)
 dg_voices = off
 
+# DG lines: Mercs say a Deadly Games line at a kill, a bleeding wound or a near miss, each once per day. Needs Deadly Games (the setup converts it). (off | on)
+dg_lines = off
+
 # DG faces: 8 mercs get their Deadly Games faces. Needs Deadly Games (the setup converts it). (off | on)
 dg_faces = off
 
 # More barks: Extra merc barks, regular and strained when hurt or winded. Needs the voice pack. (off | on)
 more_barks = off
 
-# Barks: Voice pack for More barks. S2 PRO / OMNI / VOX2: AI packs under BARKS/. ORIG: 1994 barks. (s2pro | omnivoice | voxcpm2 | orig)
-bark_pack = voxcpm2
+# Barks: Which barks play. ORIG: the 1994 barks. MIXED: 1994 and new barks. NEW: new barks only. (orig | mixed | new)
+bark_pack = mixed

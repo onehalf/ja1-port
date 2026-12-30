@@ -34,6 +34,8 @@
 //! File: `JA1FND`, version u16 LE (9; 1..8 are read too), FNV-1a u64 LE of the save bytes, then 128 FOUND bytes,
 //! then (version 2+) 8 alone counts, then (version 3+) 256 concussion bytes, then (version 4+) 8 Dug In bytes, then
 //! (version 5+) 2 Murderer bytes, then (version 6+) 133 Lazarus bytes, then (version 7+) 1 Prankster byte, then (version 8+) 98 In and Out bytes, then (version 9) 16 Follow My Lead bytes. Insert #15947 part 4: version 10 (written since 2026-12-05) holds the same parts as tagged chunks (CHUNKS); 1..9 are still read.
+//! Insert #17197 part 3: chunk 10 adds the family bytes (perks::family_bytes: the day and the bonus share of Larry's last
+//! dose, the end day of the grief); a file without it: no dose known, no grief.
 //! Mod off: no side file is written or read (except the FOUND bits with perk_display discover, part 2).
 use std::path::{Path, PathBuf};
 
@@ -75,7 +77,7 @@ pub const SIZE: usize = SIZE8 + FOLLOW;
 /// state's default (its setter with no bytes). (tag, bytes, read, set, size); set ORs for FOUND, sets for the rest,
 /// in this order.
 type Chunk = (u8, fn() -> Vec<u8>, fn(&[u8]), usize);
-const CHUNKS: [Chunk; 9] = [
+const CHUNKS: [Chunk; 11] = [
     (1, ja1logic::perks::found_bytes, ja1logic::perks::found_merge, COUNT),
     (5, murder_vec, ja1logic::perks::murder_set, MURDER),
     (6, ja1logic::perks::lazarus_bytes, ja1logic::perks::lazarus_set, LAZ),
@@ -85,6 +87,8 @@ const CHUNKS: [Chunk; 9] = [
     (4, dug_vec, ja1logic::perks::dug_set, DUG),
     (2, alone_vec, ja1logic::perks::alone_set, ALONE),
     (3, ja1logic::perks::concussion_bytes, ja1logic::perks::concussion_set, CONC),
+    (10, ja1logic::perks::family_bytes, ja1logic::perks::family_set, ja1logic::perks::FAMILY_BYTES),
+    (11, ja1logic::perks::papa_bytes, ja1logic::perks::papa_set, 1),
 ];
 
 fn alone_vec() -> Vec<u8> {
@@ -263,6 +267,7 @@ pub fn after_write(path: &Path, save: &[u8]) {
 /// and its concussions (none, stale, version 1 or 2: none) and the Murderer state (none, stale, version 1..4: none).
 /// With `merc_perks` off (perk_display discover) only the FOUND bits are read; the mod states stay as mod off.
 pub fn after_load(path: &Path, save: &[u8]) {
+    ja1logic::perks::kids_fired_clear(); // Insert #17197 part 2: Roach Motel, no shot of the game before the load
     if !side_on() {
         return;
     }
@@ -435,6 +440,9 @@ mod tests {
         pk::lazarus_set(&laz_state);
         let laz_saved = pk::lazarus_bytes();
         pk::prank_set(&[pk::IVAN]);
+        let family = [0x2C, 1, 85, 0x2F, 1]; // a dose of day 300 at 85 %, grief until day 303
+        pk::family_set(&family);
+        pk::papa_set(&[1]); // Insert #17197 part 4: chunk 11, Leon said his line
         after_write(&q, &save);
         let file = std::fs::read(side_path(&q)).unwrap();
         // the same state as a version-9 file (positional): the old-version cases below cut it short
@@ -450,7 +458,11 @@ mod tests {
         pk::murder_set(&[]);
         pk::lazarus_set(&[]);
         pk::prank_set(&[]);
+        pk::family_set(&[]);
+        pk::papa_set(&[]);
         after_load(&q, &save);
+        assert_eq!(pk::papa_bytes(), [1]);
+        let family_back = (pk::family_bytes(), pk::grief_hit(pk::LEON, 302), pk::grief_hit(pk::LEON, 303));
         let prank_back = pk::prank_mark();
         let murder_back = pk::murder_bytes();
         let laz_back = (pk::lazarus_bytes() == laz_saved, pk::lazarus_dying(5));
@@ -458,6 +470,8 @@ mod tests {
                     pk::concussion_days(40, 5), pk::dug_bytes());
         // a stale side file (other save bytes) = defaults; the FOUND bits stay as they are
         after_load(&q, b"another quick save");
+        let family_stale = pk::family_bytes();
+        assert_eq!(pk::papa_bytes(), [0], "a stale side file");
         let stale = (pk::found(pk::TURTLE) & pk::FOUND_MOD, pk::alone_bytes(), pk::concussed(40, 5), pk::dug_bytes());
         // no side file (an old save) = defaults
         after_load(&q, &save);
@@ -470,7 +484,9 @@ mod tests {
         // a version-6 side file (before Prankster): Lazarus kept, no mark
         pk::prank_set(&[pk::IVAN]);
         std::fs::write(side_path(&q), { let mut v = file9[..SIZE6].to_vec(); v[6] = 6; v }).unwrap();
+        pk::family_set(&family);
         after_load(&q, &save);
+        let family_old = pk::family_bytes();
         let v6 = (pk::lazarus_bytes() == laz_saved, pk::prank_mark());
         // a version-5 side file (before Lazarus): Murderer kept, Lazarus = none
         pk::lazarus_set(&laz_state);
@@ -500,6 +516,8 @@ mod tests {
         pk::alone_set(&[]);
         let _ = std::fs::remove_dir_all(&d);
         assert!(!off_file, "mod off writes no side file");
+        assert_eq!(family_back, (family.to_vec(), pk::GRIEF_HIT, 0), "the family state comes back");
+        assert_eq!((family_stale, family_old), (vec![0; 5], vec![0; 5]), "a stale or an older side file: none");
         assert_eq!((prank_back, prank_none, v6), (Some(pk::IVAN), None, (true, None)), "Prankster mark");
         assert_eq!((laz_back, laz_none, v5), ((true, 2), 0, ([3, pk::IVAN], 0)));
         assert_eq!(file.len(), HEAD + CHUNKS.iter().map(|c| 3 + c.3).sum::<usize>(), "version 10: every chunk at its size");
@@ -569,7 +587,7 @@ mod tests {
         let c9 = side_chunks(b"save", &v9).unwrap();
         assert_eq!(c9.iter().map(|c| c.0).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
         assert_eq!((c9[0].1[12], &c9[1].1[..3], &c9[4].1[..], &c9[6].1[..]), (1, &[1u8, 0, 2][..], &[4u8, 18][..], &[7u8][..]));
-        assert_eq!(CHUNKS.iter().map(|c| c.3).sum::<usize>(), SIZE - HEAD, "the chunks hold what version 9 held");
+        assert_eq!(CHUNKS.iter().filter(|c| c.0 < 10).map(|c| c.3).sum::<usize>(), SIZE - HEAD, "the chunks hold what version 9 held");
     }
 
     /// The side file sits beside the save with the extension FND.

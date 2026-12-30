@@ -610,13 +610,18 @@ const DAY_BLOCKS: [(usize, usize, usize); 8] = [
     (0x0A459, 21619, 30),
 ];
 /// #93 QUICK SAVES rows (Insert #14904 item 4): what `./t savefile` prints of a save (tools/savefile.py summary).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SaveSum {
     pub day: u16,
     /// g_balance (0x229FC4).
     pub funds: i32,
     /// g_curSector (0x22A039) + 1, None for 0xFF.
     pub sector: Option<u8>,
+    /// The day clock (block 5 bytes 342 and 341).
+    pub hour: u8,
+    pub minute: u8,
+    /// Byte 1 of the sector's row in the sector table: the enemies there, as the live plate reads it.
+    pub enemies: u8,
     /// The nicknames (+0x16E, 9 bytes) of the merc slots 0..7 with hpMax (+0x184) set.
     pub team: Vec<String>,
 }
@@ -648,6 +653,9 @@ pub fn summary(b: &[u8], quick: bool) -> Option<SaveSum> {
         day: u16::from_le_bytes([d[0], d[1]]), // bytes 0..1, as games.rs summary and tools/savefile.py
         funds: i32::from_le_bytes(d[20720..20724].try_into().unwrap()),
         sector: (cur != 0xFF).then_some(cur.wrapping_add(1)),
+        hour: d[20684 + 342],
+        minute: d[20684 + 341],
+        enemies: if (cur as usize) < crate::world::SECTOR_COUNT { d[9524 + 9 * cur as usize + 1] } else { 0 },
         team,
     })
 }
@@ -784,6 +792,7 @@ pub fn after_restore(theme: i16) -> (u8, i16, Option<i16>) {
 /// Quick Restore 0x2C898 steps 4 and 5 on the world (the other fields keep their values). Returns the saved playing theme
 /// (block 67) for step 7. `jagged` = JAGGED.DAT (the sector reset).
 pub fn restore(w: &mut World, jagged: &[u8], q: &[u8]) -> Result<i16, String> {
+    crate::shotkeep::clear();
     if q.len() < FIXED {
         return Err(format!("QUICK.SAV: {} bytes, the fixed part needs {}", q.len(), FIXED));
     }
@@ -820,9 +829,9 @@ mod tests {
     /// with changed bytes (day 9, funds -1234, sector index 40, slot 7 hpMax 0); the row cell format.
     #[test]
     fn summary_matches_savefile_py() {
-        assert_eq!(row_cell(&SaveSum { day: 2, funds: 14875, sector: Some(39), team: vec![] }), "D2 S39 14,875");
-        assert_eq!(row_cell(&SaveSum { day: 12, funds: -500, sector: None, team: vec![] }), "D12 - -500");
-        assert_eq!(row_cell(&SaveSum { day: 1, funds: 1234567, sector: Some(1), team: vec![] }), "D1 S1 1,234,567");
+        assert_eq!(row_cell(&SaveSum { day: 2, funds: 14875, sector: Some(39), ..Default::default() }), "D2 S39 14,875");
+        assert_eq!(row_cell(&SaveSum { day: 12, funds: -500, sector: None, ..Default::default() }), "D12 - -500");
+        assert_eq!(row_cell(&SaveSum { day: 1, funds: 1234567, sector: Some(1), ..Default::default() }), "D1 S1 1,234,567");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build");
         let all = "Grunty, Hector, Tex, It, Vinny, Hurl, Beth, Larry";
         let cases: [(&str, bool, (u16, i32, u8, &str)); 5] = [
@@ -848,6 +857,17 @@ mod tests {
         let s = summary(&m, true).unwrap();
         assert_eq!((s.day, s.funds, s.sector, s.team.join(", ")), (9, -1234, Some(41), "Grunty, Hector, Tex, It, Vinny, Hurl, Beth".into()));
         assert_eq!(row_cell(&s), "D9 S41 -1,234");
+        // #91: the clock and the enemies of the save's sector (index 40), as World::load_save and the live plate read them
+        (m[0xA0B2 + 342], m[0xA0B2 + 341], m[0x751A + 9 * 40 + 1]) = (15, 55, 4);
+        let s = summary(&m, true).unwrap();
+        assert_eq!((s.hour, s.minute, s.enemies), (15, 55, 4));
+        m[0xA0B2 + 153] = 0xFF;
+        let s = summary(&m, true).unwrap();
+        assert_eq!((s.sector, s.enemies), (None, 0));
+        // sector index 60 is no row of the table: the byte after the table is not a number of enemies
+        (m[0xA0B2 + 153], m[0x751A + 9 * 60 + 1]) = (60, 9);
+        let s = summary(&m, true).unwrap();
+        assert_eq!((s.sector, s.enemies), (Some(61), 0));
         assert_eq!(summary(&m[..1000], true), None, "a short QUICK.SAV");
     }
 

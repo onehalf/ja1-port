@@ -90,17 +90,30 @@ impl Replay {
         }
         match c {
             b'J' => {
+                // Port fix P29: the enemies of t show their flag before the squad marches in, not after it.
+                let p29 = crate::fanfix::port_on(29);
+                if p29 && self.r(t, 1) != 0 {
+                    self.anim(&[0, ti, 2, 1]);
+                }
                 if s0 {
                     self.anim(&[1, fi, ti, 1]);
                 }
-                if !self.owned(f) {
+                // ReplayMarchAnim 0x64D20 moves the mercs byte itself (at step c, or at Escape; done byte 0x963BD), so the
+                // two flag shows below already see the squad in t.
+                // It does nothing when f = t (no event has that): the move is then the last step.
+                if f != t {
+                    self.put(t, 2, self.r(f, 2));
+                    self.put(f, 2, 0);
+                }
+                if if p29 { self.r(f, 1) != 0 } else { !self.owned(f) } {
                     self.anim(&[0, fi, 2, 0]);
                 }
-                if !self.owned(t) {
+                if !p29 && !self.owned(t) {
                     self.anim(&[0, ti, 2, 1]);
                 }
-                self.put(t, 2, self.r(f, 2));
-                self.put(f, 2, 0);
+                if f == t {
+                    self.put(f, 2, 0);
+                }
             }
             b'K' | b'L' => {
                 if c == b'L' && s0 {
@@ -157,7 +170,15 @@ impl Replay {
                 }
                 self.draw(3, fi);
             }
-            b'T' => self.dec(f, 1),
+            b'T' => {
+                let last = self.r(f, 1) == 1;
+                self.dec(f, 1);
+                // Port fix P29: the squad beats the attackers of a sector it owns. No event tells it (O comes only for a new
+                // sector), so the original leaves the red flag beside the squad's: it burns here.
+                if last && crate::fanfix::port_on(29) && self.owned(f) && self.r(f, 2) != 0 {
+                    self.anim(&[3, fi, 2, 0]);
+                }
+            }
             b'W' => {
                 self.put(f, 1, self.r(f, 1).wrapping_add(self.carry()));
                 self.set_carry(0);
@@ -172,7 +193,7 @@ impl Replay {
                     self.anim(&[0, fi, 1, 0]);
                 }
                 self.put(f, 2, 0);
-                if !self.owned(f) {
+                if if crate::fanfix::port_on(29) { self.r(f, 1) != 0 } else { !self.owned(f) } {
                     self.anim(&[0, fi, 2, 0]);
                 }
             }
@@ -249,5 +270,86 @@ pub extern "C" fn ja1_day_replay(w: *mut Ja1World, h: *const Ja1Host) {
     let real = unsafe { (*w).sector_state };
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| day_replay(w, h))).is_err() {
         unsafe { (*w).sector_state = real };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::c_void;
+
+    struct Day {
+        events: Vec<[u8; 3]>,
+        anims: Vec<[i32; 4]>,
+    }
+
+    unsafe extern "C" fn random(_: *mut c_void, _: i32) -> i32 {
+        0
+    }
+
+    unsafe extern "C" fn call(ctx: *mut c_void, o: i32, a: *const i32, n: i32, _: *mut u8, _: i32) -> u32 {
+        let d = &mut *(ctx as *mut Day);
+        let a = if n > 0 { std::slice::from_raw_parts(a, n as usize) } else { &[] };
+        match o {
+            op::REPLAY_COUNT => d.events.len() as u32,
+            op::REPLAY_RECORD => {
+                let e = d.events[a[0] as usize];
+                e[0] as u32 | (e[1] as u32) << 8 | (e[2] as u32) << 16
+            }
+            op::REPLAY_ANIM => {
+                if a[0] != 2 {
+                    d.anims.push([a[0], a[1], a[2], a.get(3).copied().unwrap_or(0)]);
+                }
+                0
+            }
+            _ => 0,
+        }
+    }
+
+    /// The animations (k, a1, a2, a3) of a day with fixes `mask`; `r` = (sector, owned, enemies, mercs).
+    fn day(mask: u64, r: &[(usize, u8, u8, u8)], events: &[(u8, u8, u8)]) -> Vec<[i32; 4]> {
+        let _lock = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = crate::fanfix::port_mask();
+        crate::fanfix::port_set(mask);
+        let mut t = vec![0u8; REPLAY_LEN];
+        for &(s, own, en, me) in r {
+            t[9 * s..9 * s + 3].copy_from_slice(&[own, en, me]);
+        }
+        let mut d = Day { events: events.iter().map(|e| [e.0, e.1, e.2]).collect(), anims: vec![] };
+        let mut w: Box<Ja1World> = Box::new(unsafe { std::mem::zeroed() });
+        w.sector_replay = t.as_mut_ptr();
+        w.sector_state = t.as_mut_ptr();
+        w.opt_replays = 1;
+        let h = Ja1Host { ctx: &mut d as *mut Day as *mut c_void, random: Some(random), call: Some(call), host_ops: 0 };
+        ja1_day_replay(&mut *w, &h);
+        crate::fanfix::port_set(old);
+        d.anims
+    }
+
+    const P29: u64 = 1 << 28;
+
+    /// An attack: the march, then the enemy flag rises (1.13b); with P29 the enemy flag first, then the march.
+    #[test]
+    fn flags_of_a_march() {
+        let r = [(59, 1, 0, 2), (58, 0, 4, 0)];
+        assert_eq!(day(0, &r, &[(59, 58, b'J')]), [[1, 59, 58, 1], [0, 58, 2, 1]]);
+        assert_eq!(day(P29, &r, &[(59, 58, b'J')]), [[0, 58, 2, 1], [1, 59, 58, 1]]);
+        // A sector with no enemy that the squad does not own: no flag with P29, at the arrival, the way out and the day end.
+        let r = [(59, 1, 0, 2)];
+        let ev = [(59, 58, b'J'), (58, 57, b'J'), (57, 57, b'Y')];
+        assert_eq!(day(0, &r, &ev).iter().filter(|a| a[0] == 0 && a[2] == 2).count(), 4);
+        assert_eq!(day(P29, &r, &ev), [[1, 59, 58, 1], [1, 58, 57, 1], [0, 57, 1, 0]]);
+        // The squad leaves living enemies behind: their flag goes down.
+        assert_eq!(day(P29, &[(58, 0, 4, 2)], &[(58, 59, b'J')]), [[1, 58, 59, 1], [0, 58, 2, 0]]);
+    }
+
+    /// The last attacker dies in the squad's own sector: his flag burns with P29 (1.13b leaves it), once.
+    #[test]
+    fn beaten_attackers_flag_burns() {
+        let ev = [(48, 48, b'T'), (48, 48, b'T'), (48, 48, b'T')];
+        assert!(day(0, &[(48, 1, 2, 3)], &ev).is_empty());
+        assert_eq!(day(P29, &[(48, 1, 2, 3)], &ev), [[3, 48, 2, 0]]);
+        assert!(day(P29, &[(48, 0, 2, 3)], &ev).is_empty(), "not owned: event O burns it");
+        assert!(day(P29, &[(48, 1, 2, 0)], &ev).is_empty(), "no squad: event P burns it");
     }
 }

@@ -70,10 +70,13 @@ pub(super) unsafe fn pay_op(host: &mut PlayHost, op: i32, args: *const i32, narg
         }
         277 => {
             let (k, x0, p) = (arg(0), arg(1), host.pay_quote);
-            let sub = !host.world.is_null() && crate::ctlpanel::sub_byte((*host.world).opt_step_text);
+            let w = host.world;
+            let muted = !w.is_null() && !(*w).soldiers.is_null()
+                && crate::mute::profile(std::slice::from_raw_parts((*w).soldiers, 8 * 512), p as u8);
+            let sub = muted || (!w.is_null() && crate::ctlpanel::sub_byte((*w).opt_step_text));
             host.pay_said.push((k, x0, p));
             if let Some(f) = host.pay_say.as_mut() {
-                f(k, x0, p, sub);
+                f(k, x0, p, sub, muted);
             } else if let Some(f) = host.pay_end_shot.as_mut() {
                 f(&host.pay_view, Some((k, x0, p, sub)));
             }
@@ -153,6 +156,12 @@ pub(super) unsafe fn scene_show(host: *mut PlayHost) {
 
 
 pub(super) unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const i32, nargs: i32, out: *mut u8, out_size: i32) -> u32 {
+    let r = cb_op(ctx, op, args, nargs, out, out_size);
+    (*(ctx as *mut PlayHost)).msg_log();
+    r
+}
+
+unsafe fn cb_op(ctx: *mut c_void, op: i32, args: *const i32, nargs: i32, out: *mut u8, out_size: i32) -> u32 {
     {
         let host = &mut *(ctx as *mut PlayHost);
         host.ev.host_op(host.world, op, args, nargs);
@@ -220,7 +229,8 @@ pub(super) unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const 
             let murder = q == 6 && !(*w).profiles.is_null() && (0..64).contains(&m) && crate::balloon::murder_warning(
                 rec[0x179] as i32, m, &crate::balloon::profile_nick(std::slice::from_raw_parts((*w).profiles.add(m as usize * 0x5A), 10), 0)).is_some();
             let say = MercSay { k: a[0], x0: rec[0x17A] as i32 * 0x25 + 0xB, p: rec[0x179] as i32, m, q, first,
-                                sub: crate::ctlpanel::sub_byte((*w).opt_step_text) || murder };
+                                sub: crate::ctlpanel::sub_byte((*w).opt_step_text) || murder || crate::mute::on(rec),
+                                muted: crate::mute::on(rec) };
             if matches!(op, 289 | 296) && !(*w).text_buf.is_null() && !(*w).profiles.is_null() && ((0..64).contains(&m) || op == 296) {
                 // 0x448A8 encodes its stack name: empty for the reasons 1..4.
                 let nick: &[u8] = if m < 0 { &[] } else { std::slice::from_raw_parts((*w).profiles.add(m as usize * 0x5A), 10) };
@@ -438,14 +448,33 @@ pub(super) unsafe extern "C" fn cb_call(ctx: *mut c_void, op: i32, args: *const 
             let all = std::slice::from_raw_parts_mut((*w).soldiers, 48 * 512);
             let (k, c) = (a.first().copied().unwrap_or(0), a.get(1).copied().unwrap_or(0));
             if let Some((fx, rate, vol)) = crate::sound::effect_slot(all, k, c) {
-                crate::elog!("merc sound {} {} effect {} rate {}", k, c, fx, rate);
+                let chan = host.sound.free_chan();
                 if (0..8).contains(&k) && crate::barks::on() {
                     let r = &all[k as usize * 512..k as usize * 512 + 512];
-                    let (p, h, e) = (r[0x179], r[0x183] as i8 as i32, r[0x18A] as i8 as i32);
-                    host.sound.bark_sfx(p, c, fx, crate::barks::strained(h, e), rate, vol);
+                    // The slowed 1994 voice follows the mod's own rule too (barks::strained).
+                    let (h, e) = crate::barks::condition(r);
+                    let rate = crate::barks::rate(h, e);
+                    crate::elog!("merc sound {} {} effect {} rate {}", k, c, fx, rate);
+                    host.sound.bark_sfx(r[0x179], c, fx, crate::barks::strained(h, e), rate, vol);
                 } else {
+                    crate::elog!("merc sound {} {} effect {} rate {}", k, c, fx, rate);
                     host.sound.op(60, &[fx, rate, vol, 1], &[]);
                 }
+                if (0..8).contains(&k) {
+                    host.sound.merc_bark(chan); // (mod dg_lines: a line waits for the bark)
+                }
+            }
+        }
+        // Mod dg_lines (ja1logic dglines.rs): (slot, line); line 0 = the merc was hit, his waiting line goes.
+        if op == ja1logic::ai::op::DG_LINE && a.len() >= 2 && (0..8).contains(&a[0]) && !w.is_null() && !(*w).soldiers.is_null() {
+            let (k, q) = (a[0] as usize, a[1]);
+            let r = std::slice::from_raw_parts((*w).soldiers.add(k * 512), 512);
+            if q == ja1logic::dglines::CANCEL {
+                host.sound.dg_line_cancel(Some(k));
+            } else if !crate::mute::on(r) && !host.reactions.iter().any(|o| o.balloon.is_some())
+                && crate::dgvoice::line_wanted((*w).day as i32, r[0x179], q)
+            {
+                host.sound.dg_line(k, r[0x179], q, (*w).day as i32);
             }
         }
         if op == 210 && a.len() >= 5 && !w.is_null() {

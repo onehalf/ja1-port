@@ -460,8 +460,8 @@ pub fn vol_head() -> (usize, usize, usize) {
 /// vol_head for a layout `places` (unit tests give other layouts).
 fn vol_head_of(places: &[Place]) -> (usize, usize, usize) {
     let sheets = places.iter().map(|p| p.sheet + 1).max().unwrap_or(1);
-    for gap in [1, 0] {
-        for sheet in 0..sheets {
+    for sheet in 0..sheets {
+        for gap in [1, 0] {
             for col in [1, 0] {
                 let used = places.iter().filter(|p| p.sheet == sheet && p.col == col).map(|p| p.line + 1).max().unwrap_or(0);
                 let line = if used == 0 { 0 } else { used + gap };
@@ -1692,7 +1692,7 @@ mod tests {
         // Agy audit 2026-12-04: with the test default (Enemy row off, UI revamp off) Last seen and the 4 UI revamp
         // rows are hidden.
         let all = ["qol_keys", "middle_click", "turn_warn", "turn_warn_reserve",
-                          "enemy_marks", "spotted_eye", "marks_place", "marks_shown", "hidden_spotter", "aim_chance", "item_ping",
+                          "enemy_marks", "spotted_eye", "marks_place", "marks_shown", "hidden_spotter", "aim_chance", "item_ping", "merc_looks",
                           "stat_tips", "stat_progress", "item_stats", "short_text", "item_voice",
                           "sector_intel", "edge_scroll", "middle_button", "view_scroll"];
         let shown: Vec<&str> = all.into_iter().filter(|k| !setup_parent_off(OPTS.iter().find(|o| o.key == *k).unwrap())).collect();
@@ -1709,9 +1709,8 @@ mod tests {
         assert_eq!(rows, (0..keys.len()).collect::<Vec<_>>());
         // sheet 1: left = CONTROLS, an empty line, INFO; right = VIEW, then VOLUME (fixed on sheet 1); sheet 2 = UI REVAMP
         // (only with UI revamp on; Agy audit 2026-12-04: with it off, MODS is one sheet)
-        let last_seen = keys.contains(&"enemy_marks") as usize;
         assert_eq!(mods_sheets(), 1 + revamp as usize);
-        assert_eq!(vol_head(), (0, 1, 8 + last_seen));
+        assert_eq!(vol_head(), (0, 1, 9));
         for k in 0..keys.len() {
             let (sh, (x0, y0, x1, y1)) = mod_rect(k);
             assert!(y1 < Y + H - 24 && x1 < X + W - 2 && x0 > X && y0 > Y + 15, "row {k} outside the card");
@@ -1746,7 +1745,7 @@ mod tests {
     fn mods_sheet_two_with_ui_revamp_on() {
         use crate::config::Cat;
         let mut keys: Vec<&str> = vec!["qol_keys", "middle_click", "turn_warn", "turn_warn_reserve",
-                                       "enemy_marks", "spotted_eye", "marks_place", "marks_shown", "hidden_spotter", "aim_chance", "item_ping",
+                                       "enemy_marks", "spotted_eye", "marks_place", "marks_shown", "hidden_spotter", "aim_chance", "item_ping", "merc_looks",
                                        "stat_tips", "stat_progress", "item_stats", "short_text", "item_voice",
                                        "sector_intel", "edge_scroll", "middle_button", "view_scroll"];
         // the same group order as mod_keys
@@ -1784,15 +1783,15 @@ mod tests {
     fn mods_shows_bark_pack_when_more_barks_on() {
         use crate::config::Cat;
         let mut keys: Vec<&str> = vec!["qol_keys", "middle_click", "turn_warn", "turn_warn_reserve",
-                                       "spotted_eye", "marks_place", "marks_shown", "hidden_spotter", "aim_chance", "item_ping",
+                                       "spotted_eye", "marks_place", "marks_shown", "hidden_spotter", "aim_chance", "item_ping", "merc_looks",
                                        "stat_tips", "stat_progress", "item_stats", "short_text", "item_voice",
                                        "bark_pack"];
         keys.sort_by_key(|k| group_of(crate::config::OPTS.iter().find(|o| o.key == *k).unwrap()).rank());
         let pl = places_of(&keys);
         let at = |w: Line| pl.iter().find(|p| p.what == w).map(|p| (p.sheet, p.col, p.line)).unwrap();
         let bk = keys.iter().position(|&x| x == "bark_pack").unwrap();
-        assert_eq!(at(Line::Head(Group::Tab(Cat::Campaign))), (0, 1, 8));
-        assert_eq!(at(Line::Row(bk)), (0, 1, 9));
+        assert_eq!(at(Line::Head(Group::Tab(Cat::Campaign))), (0, 1, 9));
+        assert_eq!(at(Line::Row(bk)), (0, 1, 10));
         assert!(!child_mark_in(&keys, &pl, bk, Some("more_barks")));
         let o = crate::config::OPTS.iter().find(|o| o.key == "bark_pack").unwrap();
         let l = well_lines(o.help);
@@ -2076,9 +2075,8 @@ mod tests {
         // Insert #15806 part 3: a fixed place on sheet 1: the right column, an empty line under VIEW.
         assert_eq!((sheet, col), (0, 1), "the right column of sheet 1");
         assert!(line + 1 + VOL_ROWS <= MOD_ROWS);
-        // Agy audit 2026-12-04: Last seen (enemy_marks) is hidden with Enemy row off (the test default): one line less.
-        let last_seen = mod_keys().contains(&"enemy_marks") as usize;
-        assert_eq!(line, 8 + last_seen);
+        // Insert #16906: with Merc looks, VIEW takes the empty line when Last seen shows too (Enemy row on)
+        assert_eq!(line, 9);
         assert!(!mods_places().iter().any(|p| p.sheet == sheet && p.col == col && p.line >= line), "under the rows");
         let (old, master) = (crate::sound::volumes(), crate::sound::digital_master());
         crate::sound::set_volumes(crate::sound::Volumes { music: 99, sound: 70 });

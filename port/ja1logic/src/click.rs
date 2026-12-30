@@ -607,6 +607,13 @@ impl Ai {
         if self.anim_col(a, 0) == 0 { -1 } else { 1 }
     }
 
+    /// Port fix P32 (#2 row 77, #146 C): a comrade of the enemy (or guard) stands on tile n. `tile_standable` calls the
+    /// tile of a soldier that the player does not see free, so a stab was ordered from a comrade's tile.
+    fn comrade_on(&self, n: i32) -> bool {
+        let o = (self.tb(n, 5) & 0x7F) as usize;
+        self.s >= 8 && o < 0x30 && o != self.s && (o >= 0x28) == (self.s >= 0x28) && crate::fanfix::port_on(32)
+    }
+
     // ---- Reach tile (op 14) ----
     pub(super) fn reach_tile(&self, tile: i32, flag: u8) -> i32 {
         let slot = self.slot();
@@ -627,7 +634,7 @@ impl Ai {
         let mut pick = 0;
         for (i, d) in [1, 3, 5, 7].into_iter().enumerate() {
             let n = step(tile, self.dir_step(d));
-            if self.tile_standable(n) <= 0 {
+            if self.tile_standable(n) <= 0 || self.comrade_on(n) {
                 continue;
             }
             if self.call(op::FIND_PATH, &[slot, n, 1]) == 0 {
@@ -695,6 +702,12 @@ impl Ai {
             }
             log(false);
         }
+        // (fight log only: the later bullets of a burst are in the queue, and burst_stop counts them)
+        let held = || {
+            if crate::guns::queued(self.s) == 0 {
+                crate::trace::roll(crate::trace::Roll::Held { by: slot as u8, n: 0xFF, id: crate::trace::attack::held(self.s) });
+            }
+        };
         // 4.
         self.call(op::FOCUS, &[slot, 1]);
         self.call(op::CRY, &[self.rd8(0x179) as i32, -1, 0, 1, 1]);
@@ -702,11 +715,13 @@ impl Ai {
         // 5.
         if c > 0 {
             crate::trace::roll(crate::trace::Roll::Jam { by: slot as u8, gun: self.hand_row(self.s), cond: self.s8(2) });
+            held();
             self.wr8(1, (-c) as u8);
             self.call(op::ITEM_PANEL, &[slot, 0, 1]);
             self.u_forget_attack(true);
             self.call(op::MERC_MESSAGE, &[slot, 0x10, 0x40, 0, 1]);
         } else {
+            held();
             self.u_forget_attack(true);
         }
     }

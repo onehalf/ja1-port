@@ -8,6 +8,7 @@ use crate::app::gfx::{
     POINTER_BOX, POINTER_ON, POINTER_WANT,
 };
 use crate::app::keys::{button_bits, dos_key_of};
+use crate::app::play_state::PlayEnd;
 use crate::frame::{self, Frame};
 use crate::{die, exit, fail, play_window, Draw, COLS, H, ROWS, SCALE, SH, SW, W};
 use ja1front::palette;
@@ -460,6 +461,108 @@ pub(crate) fn question_loop_under(cv: &mut Frame, tx: &mut sdl2::render::Texture
     }
 }
 
+/// #91 mod restore_list: the list (restorelist.rs) over `base` until an answer; the picked row, None = no. The pointer
+/// shows as in the question box and moves to OK when it is outside the list.
+#[cfg(feature = "gui")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn restore_choose(cv: &mut Frame, tx: &mut sdl2::render::Texture, ev: &mut sdl2::EventPump, iso: &str, exe: &str,
+                  base: &[u8], pal: &[u8; 768], rows: &[ja1front::restorelist::Row]) -> Option<usize> {
+    use ja1front::restorelist::{self as rl, Act};
+    use sdl2::event::Event;
+    use sdl2::mouse::MouseButton;
+    if rows.is_empty() {
+        return None;
+    }
+    let rect = rl::frame(rows.len());
+    let ms = frame::mouse_now();
+    let at = screen_pixel(cv, ms.x(), ms.y());
+    ja1front::pointer::mouse_save(at);
+    if !((rect.0..rect.0 + rect.2).contains(&at.0) && (rect.1..rect.1 + rect.3).contains(&at.1)) {
+        let ok = rl::BUTTONS[1];
+        warp_frame(&cv.window().subsystem().sdl().mouse(), cv, ok.0 + 19, ok.1 + 8);
+    }
+    pointer_top(false);
+    pointer_left(false);
+    struct Restore(bool, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            POINTER_BOX.with(|v| v.set(self.1));
+            pointer_visible(self.0);
+        }
+    }
+    let _restore = Restore(POINTER_WANT.with(|v| v.get()), POINTER_BOX.with(|v| v.get()));
+    POINTER_BOX.with(|v| v.set(false));
+    pointer_visible(true);
+    let ccard = CanvasCard::centred("question", rect, Outside::Off);
+    let show = |cv: &mut Frame, tx: &mut sdl2::render::Texture, l: &rl::List| {
+        let mut img = rl::draw(iso, exe, base, rows, l.sel, l.down).unwrap_or_else(|c| fail("restore list", c));
+        if let Some(c) = ccard {
+            let px = cut_rect(&mut img, base, rect);
+            frame::add_wide_card(Some(ja1front::uirevamp::SurfaceId::Question), c.at, px);
+        }
+        blit_on(if ccard.is_some() { Show::Canvas } else { Show::Window }, tx, &img, pal, SW, SH);
+        cv.draw(tx);
+        cv.present();
+    };
+    let mut l = rl::List::new(rows.len());
+    ja1front::elog!("restore list rows {}", rows.len());
+    show(cv, tx, &l);
+    loop {
+        let evs: Vec<Event> = ev.poll_iter().collect();
+        for e in evs {
+            let act = match e {
+                Event::KeyDown { keycode: Some(Keycode::Up), .. } => l.step(-1),
+                Event::KeyDown { keycode: Some(Keycode::Down), .. } => l.step(1),
+                Event::KeyDown { keycode: Some(k), .. } => question_key(k, l.down.is_some()).map_or(Act::None, |yes| l.answer(yes)),
+                Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => {
+                    let (sx, sy) = card_pixel(cv, ccard, x, y);
+                    let a = l.press(sx, sy);
+                    if l.down.is_some() && a == Act::Show {
+                        ja1front::sound::screen_button_loaded(0);
+                    }
+                    a
+                }
+                Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } => {
+                    let a = l.release();
+                    if a != Act::None {
+                        ja1front::sound::screen_button_loaded(1);
+                    }
+                    a
+                }
+                Event::MouseButtonDown { mouse_btn: MouseButton::Right, .. } if l.down.is_none() => l.answer(false),
+                Event::Quit { .. } => Act::Done(None),
+                _ => Act::None,
+            };
+            match act {
+                Act::None => {}
+                Act::Show => {
+                    ja1front::elog!("restore list row {}", l.sel);
+                    show(cv, tx, &l);
+                }
+                Act::Done(pick) => {
+                    ja1front::elog!("restore list answer {:?}", pick);
+                    frame::remove_wide_card(ja1front::uirevamp::SurfaceId::Question);
+                    return pick;
+                }
+            }
+        }
+        ja1front::dostime::pause(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Waits for a key or a mouse button.
+#[cfg(feature = "gui")]
+pub(crate) fn wait_press(ev: &mut sdl2::EventPump) {
+    use sdl2::event::Event;
+    loop {
+        let evs: Vec<Event> = ev.poll_iter().collect();
+        if evs.iter().any(|e| matches!(e, Event::KeyDown { .. } | Event::MouseButtonDown { .. } | Event::Quit { .. })) {
+            return;
+        }
+        ja1front::dostime::pause(std::time::Duration::from_millis(10));
+    }
+}
+
 /// The salary box (op 297, 0x2573C): a left press on a tested button shows its pressed face (sound 0), the release
 /// shows it up again (sound 1) and presses it; the box has no keys. Returns the offer (NO = 0).
 #[cfg(feature = "gui")]
@@ -653,7 +756,7 @@ pub(crate) fn continue_prompt(iso: &str, exe: &str, dir: Option<&std::path::Path
 #[cfg(feature = "gui")]
 pub(crate) fn menu_window(iso: &str, exe: &str, dir: Option<std::path::PathBuf>) -> ! {
     let seed = ja1front::world::start_seed();
-    menu_loop(iso, exe, dir, gfx("ja1front: main menu", iso, exe), None, seed)
+    menu_loop(iso, exe, dir, gfx("ja1front: main menu", iso, exe), None, seed, false)
 }
 
 /// The menu loop of `menu_window`; with `world` (a game ended in the window: ending.md "Game end" step 4) the menu
@@ -692,11 +795,13 @@ pub(crate) fn panel_warps(clamped: (i32, i32), at: (i32, i32), window_flags: u32
 }
 
 #[cfg(feature = "gui")]
-pub(crate) fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g: Gfx, world: Option<ja1front::world::World>, seed: u32) -> ! {
+pub(crate) fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g: Gfx, world: Option<ja1front::world::World>, seed: u32, resume: bool) -> ! {
     use std::time::Duration;
     let mut g = g;
     let mut m = ja1front::menu::Menu::new(iso, exe, dir.clone()).unwrap_or_else(|c| fail("menu", c));
-    if world.is_some() {
+    if resume {
+        // #91 restore list: no title part and no menu before the game.
+    } else if world.is_some() {
         m.reopen();
     } else if std::env::var("JA1_TITLE").map_or(true, |v| v != "0") {
         // The program start: the title part, then the main menu (JA1_TITLE=0 skips it: the window tests).
@@ -723,22 +828,25 @@ pub(crate) fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g
     // world_load.md section 12 "Continue last day in progress?": at the program start with QUICK.SAV the day goes on
     // from it (the menu does not show first).
     let mut seed = seed;
-    let mut quick_start = world.is_none() && dir.as_ref().is_some_and(|d| ja1front::iso::any_case(&d.join("QUICK.SAV")).exists()) && continue_prompt(iso, exe, dir.as_ref(), &mut g);
+    let mut quick_start = resume || world.is_none() && dir.as_ref().is_some_and(|d| ja1front::iso::any_case(&d.join("QUICK.SAV")).exists()) && continue_prompt(iso, exe, dir.as_ref(), &mut g);
     loop {
         if quick_start {
-            quick_start = false;
             ja1front::record::start(exe, "quick continue");
             let w = ja1front::world::World::new_game(iso, exe, 0, 0).unwrap_or_else(|e| die(format!("world: {}", e)));
             let mut e = ja1front::enter::Entered { loaded: Box::new(w.clone()), world: w, tileset: 0, seed, draws: 0 };
             let mut screen = ja1front::screen::Screen::new(iso, exe, &mut e.world).unwrap_or_else(|c| fail("faces", c));
             let pal = palette(iso, 0).unwrap_or_else(|c| fail("palette", c));
-            let (to_menu, g2) = play_window(iso, exe, "ja1front", &mut e, &mut screen, &pal, 0, 0, dir.clone(), g, false, true);
+            let (end, g2) = play_window(iso, exe, "ja1front", &mut e, &mut screen, &pal, 0, 0, dir.clone(), g, false, true);
             g = g2;
-            if !to_menu {
+            if end == PlayEnd::Closed {
                 exit(0);
             }
             world = Some(e.world);
             seed = ja1front::world::start_seed();
+            if end == PlayEnd::Resume {
+                quick_start = true;
+                continue;
+            }
             m.reopen();
         }
         let o = {
@@ -827,14 +935,17 @@ pub(crate) fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g
         let mut e = ja1front::enter::Entered { loaded: Box::new(w.clone()), world: w, tileset: 0, seed, draws: 0 };
         let mut screen = ja1front::screen::Screen::new(iso, exe, &mut e.world).unwrap_or_else(|c| fail("faces", c));
         let pal = palette(iso, 0).unwrap_or_else(|c| fail("palette", c));
-        let (to_menu, g2) = play_window(iso, exe, "ja1front", &mut e, &mut screen, &pal, 0, 0, dir.clone(), g, true, false);
+        let (end, g2) = play_window(iso, exe, "ja1front", &mut e, &mut screen, &pal, 0, 0, dir.clone(), g, true, false);
         g = g2;
-        if !to_menu {
+        if end == PlayEnd::Closed {
             exit(0);
         }
         world = Some(e.world);
         seed = ja1front::world::start_seed();
-        m.reopen();
+        quick_start = end == PlayEnd::Resume;
+        if !quick_start {
+            m.reopen();
+        }
     }
 }
 

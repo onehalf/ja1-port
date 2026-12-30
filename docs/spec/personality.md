@@ -74,12 +74,19 @@ one constant in port/ja1logic/src/perks.rs.
   Insert #14657 (2026-11-28): the bonus needs 2 turn ends alone in a row (ALONE_TURNS). perks.rs keeps a count per
   merc slot (0..2): at each New turn before step 12 (the AP refill that reads Max AP) a nervous merc alone now gets
   + 1, else 0; at every AP spend of any merc each nervous merc not alone now goes to 0 (a friend who walks past resets
-  it). Bonus = alone now AND count 2 (perks::alone_bonus; perks::alone_now = the distance test). Real time: the same
+  it). Bonus = alone now AND count 2 (perks::alone_active; perks::alone_now = the distance test). Real time: the same
   rule on the turn clock's New turn (every 20 s, 100 x faster under Time compression), so 2 turns = about 40 s. The
   DAY 4 line and alone_warned stay retail (instant); the ALONE mark keeps "no friend within 5 squares now". Save:
   the side file `<save>.FND` version 2 (perksave.rs) holds the 8 counts; an old save or no side file loads 0; a new
   game clears them. Proof: ai.rs test nervous_alone_count, perksave side_round_trip, smoke merc_perks_alone (AP 16 /
   18 after 1 / 2 key D vs 16; step fatigue 5 after 1 turn, 10 vs 7 after 2 Time compression turns; QUICK.FND restart).
+  Insert #17212 (2026-12-27) replaces the instant Rank II, the line and the mark of the lines above: perks::alone_active
+  (sector not safe, alone now, count >= 2 at Rank I or 1 = STEADY_TURNS from Rank II) is the one test for Max AP, tire,
+  DAY 4 (update.rs ActiveFrame step 3) and the ALONE mark (panel.rs own_marks). Safe = perks::alone_safe:
+  sector_state byte 0 bit 0 set and byte 1 = 0; New turn and an AP spend there set the counts to 0. The New turn that
+  starts a fight counts as a turn end (it refills AP). alone_warned: mod on = cleared at the day start
+  (sector.rs enter_sector), not at each hour (clock.rs step 3). A trap-sense DAY 4 does not touch the flag. Proof: units
+  nervous_alone_safe_sector_and_line, alone_line_once_a_day, own_marks_each_test; smoke merc_perks_alone, _speck.
 - Bastion (Turtle, profile +0x179 = 48, slice 3, built 2026-11-28): Max AP after the floor of 8 (and after the alone
   bonus) + 1 if a body armour 0x2D..0x30, helmet 0x23..0x26 or vest pocket 0x31 is worn (any condition) + armour x 8 /
   95 (strength.rs armour, 0..95). Floor case: 8 / 9 / 17 (bare / helmet at condition 0 / full kit). Proof: ai.rs test
@@ -261,11 +268,14 @@ one constant in port/ja1logic/src/perks.rs.
   Lone Wolf term: merc slot, attitude 3, rank >= 2 first, then relentless_locked + perk_target tile == shot tile; Rank I
   makes no lock test and no TILE_DIST call); unit relentless_hit_by_rank. A smoke cannot read it: the `aim chance`
   line prints once per run and the lock needs an earlier shot.
-  Speck (personality 4, profile 35 only): STEADY_RANK 2 = Ai::perk_steady (perk_alone without the ALONE_TURNS count;
-  turns.rs spend AP skips alone_tire), HANDS_RANK 3 = perks::steady_hands: duties.rs repair p x HANDS_REPAIR after the
-  tool kit factor, doors.rs door_fx lock pick and usetile.rs use_special keep their Random call but skip the wear.
+  Speck (personality 4, profile 35 only): STEADY_RANK 2 = perks::steady_alone (count STEADY_TURNS 1, repair p x HANDS_REPAIR, Insert #17216;
+  turns.rs spend AP skips alone_tire), HANDS_RANK 3 = perks::steady_hands (duties.rs repairs after
+  the tool kit factor): doors.rs door_fx lock pick and usetile.rs use_special keep their Random call but skip the wear.
   rank_label renames "Nervous Alone" (Steady Alone / Steady Hands, no number). Units steady_alone_by_rank,
-  steady_hands_kit_wear (door and safe), steady_hands_repair.
+  steady_hands_kit_wear (door and safe), steady_hands_repair. Insert #17220 (Rank III, alone or not): attack.rs hands_shot
+  (merc slot, weapon item 1..0x10 of class not 4) = + HANDS_HIT 10 in chance_to_hit before the clamp, and one_shot_ap -
+  HANDS_AP 1 (at least 1) when guns::pose gives 8..=0xE; burst_ap stays. Unit pellets.rs steady_hands_shots, smoke
+  merc_perks_speck.
 
 ## OverEnth = relentless (the strategy guide's name)
 

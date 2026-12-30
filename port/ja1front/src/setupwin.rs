@@ -35,6 +35,7 @@ pub fn run(iso: &str, exe: &str) -> ! {
             }
         }
     }
+    s.note_start(ja1front::gamecfg::start_file());
     if let Ok(png) = std::env::var("JA1_SETUP_PNG") {
         // Test picture: JA1_SETUP_TAB=RULES shows that tab (=RULES:2 its sheet 2); JA1_SETUP_HOVER=i lights row i,
         // =plate the plate, =tab:K tab K.
@@ -135,6 +136,7 @@ pub fn run(iso: &str, exe: &str) -> ! {
         super::write_png_wh(&png, &s.buf, &pal, 320, 200).unwrap_or_else(|m| super::die(format!("{}: {}", png, m)));
         std::process::exit(0);
     }
+    ja1front::gamecfg::keep_copy(&path);
     // The setup window uses the desktop pointer; the game process gets the environment as it was.
     let mouse_env = std::env::var_os("JA1_MOUSE");
     std::env::set_var("JA1_MOUSE", "desktop");
@@ -150,12 +152,19 @@ pub fn run(iso: &str, exe: &str) -> ! {
         None => cmd.env_remove("JA1_MOUSE"),
     };
     ja1front::elog!("setup start {:?}", s.start_args());
+    ja1front::logout::flush(); // the lines so far come before those of the game
     // Insert #15893 part 2: a signal ends the setup with 128 + N and a log line (crashlog::child_end).
     let code = cmd.status().map(|st| ja1front::crashlog::child_end(&st)).unwrap_or_else(|e| super::die(format!("setup: game: {}", e)));
     std::process::exit(code)
 }
 
 fn save(s: &mut Setup, path: &std::path::Path) {
+    // #139: the game's own file first; ja1.cfg then holds the same values for folders without one.
+    if let Err(e) = s.save_game() {
+        ja1front::elog!("setup: {}: {}", ja1front::gamecfg::FILE, e);
+        s.note = Some(format!("Cannot save the settings of {}.", s.game));
+        s.draw();
+    }
     let old = std::fs::read_to_string(path).unwrap_or_default();   // (the kept volume lines stay, Insert #14709 part 2)
     let mut text = config::keep_volumes(&old, config::write(&s.v));
     // #93: the picked game (no line while MAIN is picked and the file had none: an old file stays as it was).
@@ -163,7 +172,10 @@ fn save(s: &mut Setup, path: &std::path::Path) {
         text = config::with_game(&text, &s.game);
     }
     match std::fs::write(path, text) {
-        Ok(()) => ja1front::elog!("setup saved {}", path.display()),
+        Ok(()) => {
+            ja1front::elog!("setup saved {}", path.display());
+            ja1front::gamecfg::keep_copy(path);
+        }
         Err(e) => {
             ja1front::elog!("setup: {}: {}", path.display(), e);
             s.note = Some(format!("Cannot save {}.", path.display()));

@@ -1,6 +1,6 @@
 # Keys and mouse
 
-This page is for players. It lists every key and click of the game, screen by screen, for version 1.3 of the
+This page is for players. It lists every key and click of the game, screen by screen, for version 1.4 of the
 port. The keys are those of the original game 1.13b, plus the keys that the port's mods add.
 
 - A key or click with "(mod: Name)" exists only in the port. It works only while the setup row "Name" is on. A mod
@@ -31,7 +31,7 @@ On this page: [Tactical](#tactical) · [Tactical (fight)](#tactical-fight) · [I
 | Hold right button + left click | The selected merc turns toward the mouse tile. A fight turn costs 1 AP. |
 | Hold right button, move the mouse down, release | Look mode. The game shows the automap of the whole sector. |
 | Right click on a sign, or with the hand cursor | Zooms the ground item or shows the sign text. Any key or click ends it. |
-| Right click on a merc portrait | Opens the switch view of that merc: max aim, rsv pts (stop at low AP) and mute. Left click a switch to flip it. Right click closes the view. |
+| Right click on a merc portrait | Opens the switch view of that merc: max aim, rsv pts (stop at low AP) and mute (no voice; his quotes show as text). Left click a switch to flip it. Right click closes the view. |
 | Hold left button on a merc bar area | Shows the stat numbers of that merc while you hold the button. |
 | Left drag from the map toward an edge | Leaves the sector over that edge if the squad can. An arrow shows while you hold the button. A "?" cursor means you cannot leave there. |
 | Hold left button + right click | ALL-move. The whole squad walks to the mouse tile. Not available in a fight. |
@@ -68,6 +68,7 @@ On this page: [Tactical](#tactical) · [Tactical (fight)](#tactical-fight) · [I
 | Left click in the automap | Walks the selected merc there, or selects a merc. Right click jumps to that place in the normal view. |
 | Alt+S | Quick Save, then Y to confirm. Not in a fight. |
 | Alt+R | Quick Restore, then Y to confirm. Needs a quick save file. |
+| Alt+R (mod: Restore list) | Shows a list of the quick save and the kept saves. Up, Down or a click picks a row. OK, Y or Enter restores it. NO, N, Esc or a right click closes the list. |
 | Alt+X | Asks "Exit to DOS?". Yes asks "Save day in progress?" (yes saves the quick save), then the game ends with a farewell line. |
 
 ### Tactical: keys of the mods
@@ -77,7 +78,7 @@ On this page: [Tactical](#tactical) · [Tactical (fight)](#tactical-fight) · [I
 | Mouse wheel (mod: Quick keys) | On the help card (H): one notch moves the MODS row mark; Shift + wheel shows the next or the previous page (MODS: sheet). |
 | Middle click on a merc portrait (mod: Quick keys) | Chooses that merc and centers the view on them, also when they are on the screen (H card row "Face" = Center: centers the view only, the selected merc stays). |
 | B (mod: Face marks) | Moves the merc marks: portrait corners, then a row beside the portrait, then only in the card. The choice stays after a restart. With a burst gun in the hand (mod: Guns & ammo), B sets bursts instead. |
-| B (mod: Guns & ammo, burst gun in the hand) | Sets the gun of the selected merc (Uzi, Thompson, MP5 or Steyr AUG) to bursts of 3 shots, or back to single shots. A burst costs 3 AP more than a shot, 2 AP more with the Thompson. Three cartridges on the gun box mean burst; they are dark when fewer than 3 rounds are left, and then the gun fires one. Also works while you aim. |
+| B (mod: Guns & ammo, burst gun in the hand) | Sets the gun of the selected merc (Uzi, Thompson, MP5, Steyr AUG or FN FAL) to bursts of 3 shots, or back to single shots. A burst costs 3 AP more than a shot, 2 AP more with the Thompson, and 4 AP more with the FN FAL. Three cartridges on the gun box mean burst; they are dark when fewer than 3 rounds are left, and then the gun fires one. Also works while you aim. |
 | Left click on the three cartridges of a burst gun (mod: Guns & ammo) | The same as key B: the lower right corner of the gun box at the bottom left. A click on the rest of the box picks the gun up, as in 1.13b. |
 | R (mod: Item ping) | A ring pulses on every item on the ground in the view that your mercs saw, for 2 seconds; longer while R is down. |
 | Shift+Enter (mod: Enemy row) | The view moves to the next gray bust of the enemy row (where your mercs last saw that enemy) and its bust gets a gold frame for 2 s; the next press takes the next gray bust. No gray bust = nothing. Enter with the row on also puts the gold frame on the bust of the enemy it goes to. In 1.13b Shift+Enter is Enter. |

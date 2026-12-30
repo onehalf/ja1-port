@@ -111,7 +111,10 @@ pub(super) fn day_clock(w: *mut Ja1World, h: *const Ja1Host, n: i32) -> i32 {
         if x.day_hours >= 12 {
             return 1;
         }
-        x.alone_warned = 0;
+        // Mod merc_perks (Insert #17212): the alone line comes once a day (sector.rs enter_sector clears the flag).
+        if !crate::perks::merc_perks_on() {
+            x.alone_warned = 0;
+        }
         let d = (6 - x.day_hours as i32).abs();
         x.weather_tire = (6 - d) * if x.hard_day != 0 { 25 } else { 15 };
     }

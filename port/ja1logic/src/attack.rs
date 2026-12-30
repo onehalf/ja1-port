@@ -89,7 +89,8 @@ impl Ai {
         self.hand_gun(r).map_or_else(|| self.range(self.rd8_of(r, f::ITEMS)), |g| g.range as i32)
     }
     fn gun_damage(&self, r: usize) -> i32 {
-        self.hand_gun(r).map_or_else(|| self.b5(self.rd8_of(r, f::ITEMS)), |g| g.damage as i32)
+        let table = self.hand_gun(r).map_or_else(|| self.b5(self.rd8_of(r, f::ITEMS)) as u8, |g| g.damage);
+        crate::guns::fired_damage(r, self.hand_row(r), table) as i32
     }
     /// b5(t) = byte 5 of weapons entry t.
     fn b5(&self, t: u8) -> i32 {
@@ -302,8 +303,8 @@ impl Ai {
         v += self.lone_hit(self.s);
         // Mod merc_perks (Insert #15515 part 1): Needle's Lazarus Rank III (+ 15) and Evil Eye (- 15 for an enemy).
         v += crate::perks::needle_hit(self.s, self.rd8(0x179), self.rd8(LEVEL), Some((o, self.rd8_of(o, 0x179))));
-        // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry (+ 10 for the brother behind in kills).
-        v += self.sibling_hit(self.s);
+        // Mod merc_perks (Insert #17197): Sibling Rivalry (+ 5 to + 15) and Roach Motel (+ 10), at most + 20.
+        v += self.kid_hit(self.s);
         // Body Slam Part A (Insert #14664): a fist blow gets SLAM_HIT more, still 1..99 (Insert #14891: by rank).
         if fist {
             let r = crate::perks::rank_of(self.rd8(0x179), self.rd8(0x192));
@@ -565,7 +566,8 @@ impl Ai {
         let o = (self.tb(t, 5) & 0x7F) as usize;
         v += crate::perks::needle_hit(me, self.rd8(0x179), self.rd8(LEVEL),
                                       (o < 0x30).then(|| (o, self.rd8_of(o, 0x179))));
-        v += self.sibling_hit(me);
+        // Mod merc_perks (Insert #17197): the same for a throw.
+        v += self.kid_hit(me);
         // 7.
         (v.clamp(1, 99), far)
     }
@@ -807,7 +809,21 @@ impl Ai {
         if self.dug_in_shot() {
             b = crate::perks::dug_ap(b);
         }
+        // Mod merc_perks (Insert #17220): Speck's Steady Hands: a long gun shot costs 1 less (at least 1).
+        if self.hands_shot() && matches!(crate::guns::pose(y, self.rd8(8)), 8..=0x0E) {
+            b = (b - crate::perks::HANDS_AP).max(1);
+        }
         b
+    }
+
+    /// Mod merc_perks (Insert #17220): does Speck at Rank III (a merc slot, Steady Hands) hold a gun, a weapon item
+    /// 1..0x10 of class not 4 (as `dug_in_shot`)? Mod off: false.
+    pub(super) fn hands_shot(&self) -> bool {
+        let y = self.hand_item();
+        self.s < 8
+            && (1..=0x10).contains(&y)
+            && self.weapon_byte(y, 0) != 4
+            && crate::perks::steady_hands(self.rd8(0x179), self.rd8(0x19C), self.rd8(LEVEL))
     }
 
     /// Mod merc_perks (Insert #14879 + #14891): is a shot of this soldier with his hand item a Dug In shot? Turtle (a

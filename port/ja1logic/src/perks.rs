@@ -23,15 +23,27 @@ pub const ALONE_DIST: i32 = 5;
 pub const ALONE_AP: i32 = 5;
 /// Nervous alone: the fatigue of each AP spend while alone x 3 / 2 (c14451).
 pub const ALONE_TIRE: (i32, i32) = (3, 2);
-/// Nervous alone (Insert #14657): the bonus comes only after this many turn ends alone in a row.
+/// Nervous alone (Insert #14657): the bonus comes only after this many turn ends alone in a row (Rank I).
 pub const ALONE_TURNS: u8 = 2;
-/// Speck's ranks (Insert #14891): from this rank his Nervous Alone is Steady Alone: + ALONE_AP as soon as he is alone
-/// (no ALONE_TURNS count) and no ALONE_TIRE.
+/// Speck's ranks (Insert #14891): from this rank his Nervous Alone is Steady Alone: + ALONE_AP after STEADY_TURNS turn
+/// end alone (Insert #17212), no ALONE_TIRE, and repair duty points x HANDS_REPAIR (after the tool kit factor; Insert
+/// #17216, before it from Rank III).
 pub const STEADY_RANK: u8 = 2;
-/// Speck's Rank III (Insert #14891): Steady Hands = Steady Alone + repair duty points x HANDS_REPAIR (after the tool
-/// kit factor) + a failed lock pick never wears the kit (door pick and mission safe; the Random call stays).
+pub const STEADY_TURNS: u8 = 1;
+/// Speck's Rank III (Insert #14891): Steady Hands = Steady Alone + a failed lock pick never wears the kit (door pick
+/// and mission safe; the Random call stays).
 pub const HANDS_RANK: u8 = 3;
 pub const HANDS_REPAIR: (i32, i32) = (3, 2);
+/// Steady Hands (Insert #17220): to hit with every gun, and the AP a shot of a long gun (guns::pose 8..=0xE) costs less
+/// (at least 1; a burst: once, on the shot part).
+pub const HANDS_HIT: i32 = 10;
+pub const HANDS_AP: i32 = 1;
+
+/// Is a merc with profile `profile`, personality `personality` and level `level` nervous at Rank II or III (Steady
+/// Alone / Steady Hands)? Mod off: false (rank 1).
+pub fn steady_alone(profile: u8, personality: u8, level: u8) -> bool {
+    personality == 4 && rank_of(profile, level) >= STEADY_RANK
+}
 
 /// Is a merc with profile `profile`, personality `personality` and level `level` Steady Hands (nervous, Rank III)?
 /// Mod off: false (rank 1).
@@ -151,25 +163,25 @@ fn nervous(soldiers: &[u8], slot: usize) -> bool {
 }
 
 /// The turn end of the mercs' side (New turn, before the AP refill that reads Max AP): a nervous merc alone now
-/// counts + 1 (at most ALONE_TURNS), any other merc goes to 0. Mod off: no change.
-pub fn alone_turn_end(soldiers: &[u8]) {
+/// counts + 1 (at most ALONE_TURNS), any other merc goes to 0. `safe` (alone_safe): all go to 0. Mod off: no change.
+pub fn alone_turn_end(soldiers: &[u8], safe: bool) {
     if !merc_perks_on() {
         return;
     }
     for (slot, c) in ALONE_COUNT.iter().enumerate() {
-        let n = if alone_now(soldiers, slot) { (c.load(Ordering::Relaxed) + 1).min(ALONE_TURNS) } else { 0 };
+        let n = if !safe && alone_now(soldiers, slot) { (c.load(Ordering::Relaxed) + 1).min(ALONE_TURNS) } else { 0 };
         c.store(n, Ordering::Relaxed);
     }
 }
 
 /// An AP spend of any merc: each nervous merc that is not alone now goes to 0 at once (a friend who walks past him
-/// mid-turn resets the count). Mod off: no change.
-pub fn alone_spend(soldiers: &[u8]) {
+/// mid-turn resets the count), and so does each one in a `safe` sector. Mod off: no change.
+pub fn alone_spend(soldiers: &[u8], safe: bool) {
     if !merc_perks_on() {
         return;
     }
     for (slot, c) in ALONE_COUNT.iter().enumerate() {
-        if nervous(soldiers, slot) && !alone_now(soldiers, slot) {
+        if nervous(soldiers, slot) && (safe || !alone_now(soldiers, slot)) {
             c.store(0, Ordering::Relaxed);
         }
     }
@@ -492,8 +504,9 @@ pub fn concussion_set(b: &[u8]) {
 /// Concussed: the step roll of the Forgetful rule (WalkStep step 7) for a merc with personality `pers`, profile
 /// `profile` on day `day`: Some(n) = roll random(n) == 0, None = no roll. Mod off or no concussion = retail
 /// (personality 2: 1 in 15). Concussed: 1 in 15, or 1 in CONC_FORGET_1IN for a Forgetful merc.
-pub fn forget_roll(pers: u8, profile: u8, day: i32) -> Option<i32> {
-    match (pers == 2, concussed(profile, day)) {
+/// `motel` = the rank of Roach Motel (motel_rank): while it is active, Larry is not Forgetful.
+pub fn forget_roll(pers: u8, profile: u8, day: i32, motel: u8) -> Option<i32> {
+    match (pers == 2 && !(profile == LARRY && motel > 0), concussed(profile, day)) {
         (true, true) => Some(CONC_FORGET_1IN),
         (true, false) | (false, true) => Some(FORGET_1IN),
         (false, false) => None,
@@ -523,8 +536,8 @@ mod concussion_tests {
         concuss(5, 40, 6);
         assert_eq!(concussion_days(40, 7), Some(1), "re-hit: end = day 8");
         assert_eq!(concussion_days(40, 8), None, "no stack");
-        assert_eq!(forget_roll(2, 40, 6), Some(CONC_FORGET_1IN));
-        assert_eq!((forget_roll(0, 40, 6), forget_roll(2, 41, 6), forget_roll(0, 41, 6)), (Some(15), Some(15), None));
+        assert_eq!(forget_roll(2, 40, 6, 0), Some(CONC_FORGET_1IN));
+        assert_eq!((forget_roll(0, 40, 6, 0), forget_roll(2, 41, 6, 0), forget_roll(0, 41, 6, 0)), (Some(15), Some(15), None));
         let b = concussion_bytes();
         assert_eq!(b.len(), 256);
         concussion_clear(40);
@@ -533,7 +546,7 @@ mod concussion_tests {
         assert!(concussed(40, 6) && !concussion_new_take(5), "a load sets the end days, no message");
         merc_perks_set(false);
         assert!(!concussed(40, 6), "mod off");
-        assert_eq!(forget_roll(0, 40, 6), None);
+        assert_eq!(forget_roll(0, 40, 6, 0), None);
         merc_perks_set(true);
         concussion_set(&[]);
         assert!(!concussed(40, 6), "old side file: none");
@@ -555,7 +568,7 @@ mod concussion_card_tests {
         merc_perks_set(true);
         concussion_set(&[]);
         concuss(0, 40, 9);
-        let (days, roll, retail) = (concussion_days(40, 9), forget_roll(0, 40, 9), forget_roll(2, 41, 9));
+        let (days, roll, retail) = (concussion_days(40, 9), forget_roll(0, 40, 9, 0), forget_roll(2, 41, 9, 0));
         concussion_set(&[]);
         merc_perks_set(false);
         let card = trait_card("Concussed");
@@ -824,6 +837,8 @@ pub fn joke_trait(profile: u8) -> Option<&'static str> {
 
 /// Roachburn Blood (Insert #15515 part 2, design #109/#76 c15365): Gary, A.I.M. profile 1.
 pub const GARY: u8 = 1;
+/// Megan "Sparky" Roachburn, A.I.M. profile 53 (rom/EDT/NEWPROF.EDT).
+pub const SPARKY: u8 = 53;
 /// Roachburn Blood: his level points count num/den (stat 9 practice and the level share of each stat practice).
 pub const ROACH_POINTS: (i32, i32) = (2, 1);
 /// Roachburn Blood: (stat, points) added at each new level: health, agility, dexterity, marksmanship (stat numbers
@@ -1594,70 +1609,232 @@ pub fn mentor_clear() {
     TRAP_SENSE_SECTOR.store(0xFF, Ordering::Relaxed);
 }
 
-/// Sibling Rivalry (Insert #15515 part 2, design #76 c15365 + c15367): the brother with fewer kills this contract
-/// (+0x1D9) gets this much more chance to hit while the other brother is on the team.
-pub const SIBLING_HIT: i32 = 10;
-/// Sibling Rivalry: the quote of a brother who passes the other in kills (DAY 2, a threat
-/// to the one who hurt him).
+/// Sibling Rivalry (Insert #17197 part 1, design #76 c17196; first Insert #15515 part 2): the three Roachburn kids.
+pub const KIDS: [u8; 3] = [GARY, LARRY, SPARKY];
+/// Sibling Rivalry: (kills behind the leader, chance to hit), the last row that is reached counts.
+pub const SIBLING_STEPS: [(u8, i32); 3] = [(1, 5), (3, 10), (6, 15)];
+/// Sibling Rivalry: the quote of a kid whose kill makes him the only leader (DAY 2).
 pub const SIBLING_QUOTE: i32 = 2;
 
-/// Sibling Rivalry: the other brother of profile `profile` (Gary <-> Larry); None with the mod off or another merc.
-pub fn sibling_of(profile: u8) -> Option<u8> {
-    if !merc_perks_on() {
-        return None;
-    }
-    match profile {
-        GARY => Some(LARRY),
-        LARRY => Some(GARY),
-        _ => None,
-    }
+/// Is merc `profile` one of the Roachburn kids (Gary, Larry, Sparky)? Mod off: false.
+pub fn is_kid(profile: u8) -> bool {
+    merc_perks_on() && KIDS.contains(&profile)
 }
 
-/// Sibling Rivalry: does the 1.13b hate rule of merc `profile` against `hated` skip (the Gary-Larry pair: A.I.M.
+/// Sibling Rivalry: does the 1.13b hate rule of merc `profile` against `hated` skip (two different kids: A.I.M.
 /// refusal 8, the morning ultimatum, the night leave)? Mod off: false.
 pub fn sibling_pair(profile: u8, hated: u8) -> bool {
-    let skip = sibling_of(profile) == Some(hated);
+    let skip = profile != hated && is_kid(profile) && is_kid(hated);
     if skip {
         find(GARY, FOUND_MOD);
     }
     skip
 }
 
-/// Sibling Rivalry: the chance to hit change of a brother with `mine` kills when the other brother (on the team) has
-/// `theirs`; None = no brother on the team. Fewer kills: SIBLING_HIT; a tie or more: 0.
-pub fn sibling_hit(mine: u8, theirs: Option<u8>) -> i32 {
-    match theirs {
-        Some(t) if mine < t => {
+/// Sibling Rivalry: the chance to hit change of a kid with `mine` kills when the best other kid on the team has
+/// `best`; None = no other kid. The step of SIBLING_STEPS by the gap; a tie or more kills: 0.
+pub fn sibling_hit(mine: u8, best: Option<u8>) -> i32 {
+    let gap = best.map_or(0, |t| t.saturating_sub(mine));
+    match SIBLING_STEPS.iter().rev().find(|s| gap >= s.0) {
+        Some(s) => {
             find(GARY, FOUND_MOD);
-            SIBLING_HIT
+            s.1
         }
-        _ => 0,
+        None => 0,
     }
 }
 
-/// Sibling Rivalry: does a kill that takes a brother from `before` to `after` kills pass the other brother's
-/// `theirs`? Pick: from a tie counts (he was not ahead, now he is).
-pub fn sibling_passes(before: u8, after: u8, theirs: u8) -> bool {
-    before <= theirs && after > theirs
+/// Sibling Rivalry: does a kill that takes a kid from `before` to `after` kills make him the only leader over the best
+/// other kid with `best`? Pick: from a tie counts (he was not ahead, now he is).
+pub fn sibling_passes(before: u8, after: u8, best: u8) -> bool {
+    before <= best && after > best
 }
 
-/// Sibling Rivalry display (Insert #15515 part 2 rest): is Gary on the team now? The front-end sets it from the team
-/// records before it draws a trait name (Larry shows Sibling Rivalry only while Gary is on the team; Gary always).
-static GARY_ON_TEAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Roach Motel (Insert #17197 part 2, design #76 c17196): Larry's extra max AP by rank.
+pub const MOTEL_AP: [i32; 3] = [2, 3, 3];
+/// Roach Motel: the chance to hit after a sibling fired this turn (Gary at every rank, Larry and Sparky from
+/// MOTEL_ALL_RANK).
+pub const MOTEL_HIT: i32 = 10;
+pub const MOTEL_ALL_RANK: u8 = 3;
+/// Roach Motel: Sparky's repair duty points x n / 4 by rank (x 1.5, 1.75, 2).
+pub const MOTEL_REPAIR: [i32; 3] = [6, 7, 8];
+pub const MOTEL_REPAIR_DEN: i32 = 4;
+/// Roach Motel + Sibling Rivalry together give a kid at most this much to hit.
+pub const KIDS_HIT_CAP: i32 = 20;
+/// Roach Motel (part 3): the bonus share (%) of Larry's Lab Rat doses by his own rank while it is active (a bad dose is
+/// half as likely: 40 / 30 / 20 % -> 20 / 15 / 10 %).
+pub const MOTEL_LAB: [i32; 3] = [80, 85, 90];
+/// Roach Motel (part 3): a kid dies while it is active: the other kids and Leon get this to hit, outside KIDS_HIT_CAP,
+/// on GRIEF_DAYS days (the day of the death counts, as Concussed).
+pub const GRIEF_HIT: i32 = -10;
+pub const GRIEF_DAYS: i32 = 2;
+/// Col. Leon Roachburn, the father of the kids (mod dg_mercs).
+pub const LEON: u8 = 73;
+/// Roach Motel: the day on which the grief ends (0 = none).
+static GRIEF_END: AtomicI32 = AtomicI32::new(0);
 
-/// Sibling Rivalry display: set from the profile bytes (+0x179) of the team records that are in use (+0x182 != 0).
+/// Roach Motel: is anybody in grief on day `day`? Mod off: no.
+fn grief(day: i32) -> bool {
+    merc_perks_on() && day < GRIEF_END.load(Ordering::Relaxed)
+}
+
+/// Roach Motel: a merc of profile `profile` dies on day `day`. If he is a kid and the three kids were together (on the
+/// team, none of them dead before: +0x188), or the family is in grief already, the grief starts (again). `rd` as in
+/// motel_rank. Not by health: one blast can take two kids to 0 before the first of them dies.
+pub fn kid_dies(profile: u8, day: i32, rd: impl Fn(usize, usize) -> u8) {
+    if !merc_perks_on() || !is_kid(profile) {
+        return;
+    }
+    let here = |p: u8| p == profile || (0..8).any(|k| rd(k, 0x182) != 0 && rd(k, 0x179) == p && rd(k, 0x188) == 0);
+    if grief(day) || KIDS.iter().all(|&p| here(p)) {
+        GRIEF_END.store(day.saturating_add(GRIEF_DAYS), Ordering::Relaxed);
+    }
+}
+
+/// Roach Motel: the grief part of the chance to hit of merc `profile` on day `day` (the kids and Leon).
+pub fn grief_hit(profile: u8, day: i32) -> i32 {
+    if (is_kid(profile) || profile == LEON) && grief(day) { GRIEF_HIT } else { 0 }
+}
+
+/// The family state in the side file of a save (ja1front perksave.rs): the day of the last dose, u16 LE, its bonus
+/// share, the end day of the grief, u16 LE.
+pub const FAMILY_BYTES: usize = 5;
+pub fn family_bytes() -> Vec<u8> {
+    let day = |d: &AtomicI32| (d.load(Ordering::Relaxed).clamp(0, 0xFFFF) as u16).to_le_bytes();
+    let (a, b) = (day(&LAB_DAY), day(&GRIEF_END));
+    vec![a[0], a[1], LAB_SHARE.load(Ordering::Relaxed), b[0], b[1]]
+}
+
+/// Sets the family state from family_bytes; other bytes (none, an older side file): no dose known, no grief.
+pub fn family_set(b: &[u8]) {
+    let b: [u8; FAMILY_BYTES] = b.try_into().unwrap_or_default();
+    lab_given_set(u16::from_le_bytes([b[0], b[1]]) as i32, b[2] as i32);
+    GRIEF_END.store(u16::from_le_bytes([b[3], b[4]]) as i32, Ordering::Relaxed);
+}
+// Roach Motel: the kids (bit k = KIDS[k]) who made a gun attack since the last refill of the mercs' AP. Port state, by
+// profile and not by slot, so a team move needs nothing. Not saved: a load starts with none. Per thread (as the drum
+// queue of barrels.rs): a sector test on another thread does not clear it.
+thread_local! {
+    static KIDS_FIRED: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Roach Motel: its rank now, 0 = not active. Active while all three kids are on the team (+0x182) and alive (+0x183);
+/// the rank = the lowest rank of the three. `rd(slot, offset)` reads the team records 0..7. Mod off: 0, no read.
+/// Every rule of the trait asks this function.
+pub fn motel_rank(rd: impl Fn(usize, usize) -> u8) -> u8 {
+    if !merc_perks_on() {
+        return 0;
+    }
+    KIDS.iter().map(|&p| {
+        (0..8).find(|&k| rd(k, 0x182) != 0 && rd(k, 0x179) == p && rd(k, 0x183) as i8 > 0)
+            .map_or(0, |k| rank_of(p, rd(k, 0x192)))
+    }).min().unwrap_or(0)
+}
+
+/// Roach Motel: extra max AP of merc `profile` at trait rank `motel` (Larry only).
+pub fn motel_ap(profile: u8, motel: u8) -> i32 {
+    if profile == LARRY && motel > 0 { motel_found(by_rank(&MOTEL_AP, motel)) } else { 0 }
+}
+
+/// Roach Motel: the chance to hit of kid `profile` at trait rank `motel` when a sibling in his sector fired this turn.
+pub fn motel_hit(profile: u8, motel: u8, fired: bool) -> i32 {
+    if fired && motel > 0 && (profile == GARY || motel >= MOTEL_ALL_RANK) { motel_found(MOTEL_HIT) } else { 0 }
+}
+
+/// Roach Motel: the repair duty points `p` of merc `profile` at trait rank `motel` (Sparky only).
+pub fn motel_repair(profile: u8, motel: u8, p: i32) -> i32 {
+    if profile == SPARKY && motel > 0 { motel_found(p * by_rank(&MOTEL_REPAIR, motel) / MOTEL_REPAIR_DEN) } else { p }
+}
+
+/// Roach Motel: a rule of it acts (perk_display discover). The mark is Sparky's FOUND_MOD bit for all three kids: she
+/// has no mod trait of her own.
+fn motel_found(v: i32) -> i32 {
+    find(SPARKY, FOUND_MOD);
+    v
+}
+
+/// Papa Roach (Insert #17197 part 4, design #76 c17196): Leon's chance to hit for each living kid in his sector.
+pub const PAPA_HIT: i32 = 4;
+/// Papa Roach: Leon's extra max AP with all three kids there.
+pub const PAPA_AP: i32 = 2;
+/// Papa Roach: has Leon said his line about the kids (PST 6) in this game? Side file chunk 11.
+static PAPA_SAID: AtomicU8 = AtomicU8::new(0);
+
+/// Papa Roach: Leon's (chance to hit, extra max AP) with `kids` living kids in his sector. No ranks.
+pub fn papa_roach(kids: usize) -> (i32, i32) {
+    if kids > 0 {
+        find(LEON, FOUND_MOD);
+    }
+    (kids as i32 * PAPA_HIT, if kids >= KIDS.len() { PAPA_AP } else { 0 })
+}
+
+/// Papa Roach: does Leon say his line this morning? Once per game, when he and the three kids are on the team, alive.
+/// `rd` as in motel_rank. Some(his slot) = he says it now (and never again). Mod off: None.
+pub fn papa_says(rd: impl Fn(usize, usize) -> u8) -> Option<usize> {
+    if motel_rank(&rd) == 0 || PAPA_SAID.load(Ordering::Relaxed) != 0 {
+        return None;
+    }
+    let k = (0..8).find(|&k| rd(k, 0x182) != 0 && rd(k, 0x179) == LEON && rd(k, 0x183) as i8 > 0)?;
+    PAPA_SAID.store(1, Ordering::Relaxed);
+    Some(k)
+}
+
+/// Papa Roach: the state in the side file of a save, and back (none, an older side file: not said).
+pub fn papa_bytes() -> Vec<u8> {
+    vec![PAPA_SAID.load(Ordering::Relaxed)]
+}
+pub fn papa_set(b: &[u8]) {
+    PAPA_SAID.store(b.first().map_or(0, |&v| (v != 0) as u8), Ordering::Relaxed);
+}
+
+/// Roach Motel: merc `profile` makes a gun attack (Fire gun, after this shot's own chance). No kid: nothing.
+pub fn kid_fired(profile: u8) {
+    if let Some(k) = KIDS.iter().position(|&p| p == profile).filter(|_| merc_perks_on()) {
+        KIDS_FIRED.with(|c| c.set(c.get() | 1 << k));
+    }
+}
+
+/// Roach Motel: did kid `profile` make a gun attack this turn?
+pub fn kid_has_fired(profile: u8) -> bool {
+    KIDS.iter().position(|&p| p == profile).is_some_and(|k| KIDS_FIRED.with(|c| c.get()) >> k & 1 != 0)
+}
+
+/// Roach Motel: the mercs' turn starts, a sector is set up, or a save is loaded: nobody fired yet.
+pub fn kids_fired_clear() {
+    KIDS_FIRED.with(|c| c.set(0));
+}
+
+/// Sibling Rivalry display (Insert #15515 part 2 rest): which kids are on the team now (bit k = KIDS[k])? The front-end
+/// sets it from the team records before it draws a trait name.
+static KIDS_ON_TEAM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Sibling Rivalry display: set from the profile bytes (+0x179) of the living mercs on the team.
 pub fn sibling_team_set(team: impl IntoIterator<Item = u8>) {
-    let on = team.into_iter().any(|p| p == GARY);
-    GARY_ON_TEAM.store(on, Ordering::Relaxed);
+    let bits = team.into_iter().filter_map(|p| KIDS.iter().position(|&q| q == p)).fold(0u8, |m, k| m | 1 << k);
+    KIDS_ON_TEAM.store(bits, Ordering::Relaxed);
 }
 
-/// Sibling Rivalry display: does merc `profile` show the trait name now? Mod off: no.
+/// Roach Motel display: its rank now (motel_rank), 0 = not active. The front-end sets it beside sibling_team_set.
+static MOTEL_SHOWN: AtomicU8 = AtomicU8::new(0);
+pub fn motel_shown_set(rank: u8) {
+    MOTEL_SHOWN.store(rank, Ordering::Relaxed);
+}
+
+/// Roach Motel display: the rank that kid `profile` shows, 0 = he does not show it. Mod off: 0.
+pub fn motel_shown(profile: u8) -> u8 {
+    if is_kid(profile) { MOTEL_SHOWN.load(Ordering::Relaxed) } else { 0 }
+}
+
+/// The rank that trait `name` of a merc at his own rank `rank` shows: Roach Motel has the rank of the three kids.
+pub fn shown_rank(name: &str, rank: u8) -> u8 {
+    if name == "Roach Motel" { MOTEL_SHOWN.load(Ordering::Relaxed).max(1) } else { rank }
+}
+
+/// Sibling Rivalry display: does merc `profile` show the trait name now? Gary always; Larry and Sparky while another
+/// kid is on the team. Mod off: no.
 pub fn sibling_shown(profile: u8) -> bool {
-    match sibling_of(profile) {
-        Some(LARRY) => true,
-        Some(GARY) => GARY_ON_TEAM.load(Ordering::Relaxed),
-        _ => false,
-    }
+    let Some(k) = KIDS.iter().position(|&q| q == profile) else { return false };
+    merc_perks_on() && (profile == GARY || KIDS_ON_TEAM.load(Ordering::Relaxed) & !(1 << k) != 0)
 }
 
 #[cfg(test)]
@@ -1680,19 +1857,28 @@ mod roach_tests {
         assert_eq!(roach_train(LARRY, 8), 0);
         assert_eq!((roach_salary(GARY), roach_salary(LARRY)), (1.75, 1.5));
         // Sibling Rivalry
-        assert_eq!((sibling_of(GARY), sibling_of(LARRY), sibling_of(REUBAN)), (Some(LARRY), Some(GARY), None));
-        assert!(sibling_pair(GARY, LARRY) && sibling_pair(LARRY, GARY));
+        for (a, b) in [(GARY, LARRY), (GARY, SPARKY), (LARRY, SPARKY)] {
+            assert!(sibling_pair(a, b) && sibling_pair(b, a) && !sibling_pair(a, a));
+        }
         assert!(!sibling_pair(GARY, REUBAN) && !sibling_pair(REUBAN, LARRY) && !sibling_pair(LARRY, REUBAN));
-        assert_eq!((sibling_hit(2, Some(3)), sibling_hit(3, Some(3)), sibling_hit(4, Some(3)), sibling_hit(0, None)),
-                   (10, 0, 0, 0));
+        assert!(!sibling_pair(45, SPARKY) && !sibling_pair(SPARKY, 45) && !sibling_pair(SPARKY, 99));
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, 200].map(|gap| sibling_hit(4, Some(4 + gap))), [0, 5, 5, 10, 10, 10, 15, 15]);
+        assert_eq!((sibling_hit(4, Some(3)), sibling_hit(0, None)), (0, 0));
         assert!(sibling_passes(3, 4, 3) && sibling_passes(2, 4, 3) && !sibling_passes(4, 5, 3) && !sibling_passes(2, 3, 3));
-        // Gary always shows Sibling Rivalry; Larry only while Gary is on the team; nobody else.
+        // Gary always shows Sibling Rivalry; Larry and Sparky only while another kid is on the team; nobody else.
         assert_eq!(trait_names(GARY, 0), vec!["Roachburn Blood", "Sibling Rivalry"]);
         sibling_team_set([LARRY, REUBAN]);
         assert!(!trait_names(LARRY, 0).contains(&"Sibling Rivalry") && sibling_shown(GARY) && !sibling_shown(REUBAN));
         sibling_team_set([REUBAN, GARY]);
         assert!(trait_names(LARRY, 0).contains(&"Sibling Rivalry") && !trait_names(REUBAN, 0).contains(&"Sibling Rivalry"));
-        // discover: found once the pair rule fired (Gary's mod bit), for both brothers
+        sibling_team_set([SPARKY]);
+        assert!(sibling_shown(LARRY) && !sibling_shown(SPARKY));
+        sibling_team_set([SPARKY, LARRY]);
+        assert!(sibling_shown(LARRY) && trait_names(SPARKY, 5) == vec!["Sibling Rivalry", "Cannot Swim"]);
+        merc_perks_set(false);
+        assert!(!KIDS.iter().any(|&p| is_kid(p) || sibling_shown(p) || sibling_pair(p, GARY)));
+        merc_perks_set(true);
+        // discover: found once a rule fired (Gary's mod bit), for all the kids
         let pd = perk_display();
         perk_display_set(1);
         found_clear();
@@ -1702,7 +1888,10 @@ mod roach_tests {
         found_clear();
         perk_display_set(pd);
         sibling_team_set([]);
-        assert!(trait_card("Sibling Rivalry").contains("+10 to hit"));
+        let card = trait_card("Sibling Rivalry");
+        for (gap, hit) in SIBLING_STEPS {
+            assert!(card.contains(&format!("+{hit}")) && card.contains(&gap.to_string()), "{card}");
+        }
         let card = trait_card("Roachburn Blood");
         // Insert #15929: plain words; the numbers stay in docs/mods/new_traits.md.
         for n in ["twice as fast", "marksmanship, agility, dexterity, health", "Pay rises fast"] {
@@ -1710,7 +1899,7 @@ mod roach_tests {
         }
         merc_perks_set(false);
         assert_eq!((roach_points(0, GARY, 3), roach_train(GARY, 8), roach_salary(GARY)), (3, 0, 1.5));
-        assert!(sibling_of(GARY).is_none() && !sibling_pair(GARY, LARRY));
+        assert!(!is_kid(GARY) && !sibling_pair(GARY, LARRY));
         assert_eq!(trait_names(GARY, 0), Vec::<&str>::new());
         sibling_team_set([GARY]);
         assert!(!sibling_shown(LARRY) && !sibling_shown(GARY));
@@ -2188,6 +2377,46 @@ mod prank_tests {
 mod needle_tests {
     use super::*;
 
+    /// Insert #17212: a safe sector is owned with no living enemy, by the row of the asked sector (9 bytes each).
+    #[test]
+    fn a_safe_sector_by_its_own_row() {
+        let mut st = vec![0u8; 60 * 9];
+        for (cur, own, foes, want) in [(0, 1, 0, true), (5, 3, 0, true), (59, 1, 0, true), (5, 1, 1, false), (5, 2, 0, false)] {
+            st.fill(0);
+            (st[9 * cur], st[9 * cur + 1]) = (own, foes);
+            let got: Vec<usize> = (0..61).filter(|&c| alone_safe(&st, c)).collect();
+            assert_eq!(got, if want { vec![cur] } else { vec![] }, "sector {cur}, bytes {own} {foes}");
+        }
+    }
+
+    /// Insert #17212: the rank comes from the record of the asked slot: Speck in slot 2 at Rank II needs 1 turn end alone, at
+    /// Rank I 2, whatever slot 0 holds.
+    #[test]
+    fn alone_rank_of_his_own_record() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut edt = vec![0u8; 0x5A * 70];
+        edt[35 * 0x5A + 0x44] = 2;
+        start_levels_set(&edt);
+        merc_perks_set(true);
+        let mut got = vec![];
+        for (first, his) in [(0, 3), (3, 2)] {
+            let mut so = vec![0u8; 48 * 0x200];
+            for (k, level) in [(0, first), (2, his)] {
+                (so[k * 0x200 + 0x179], so[k * 0x200 + 0x19C], so[k * 0x200 + 0x192]) = (35, 4, level);
+            }
+            so[2 * 0x200 + 0x17A] = 2;
+            (so[2 * 0x200 + 0x182], so[2 * 0x200 + 0x183], so[2 * 0x200 + 0x138]) = (1, 50, 1);
+            for turns in 0..3 {
+                alone_set(&[0, 0, turns]);
+                got.push(alone_active(&so, 2, false));
+            }
+        }
+        alone_set(&[]);
+        merc_perks_set(false);
+        start_levels_set(&[]);
+        assert_eq!(got, [false, true, true, false, false, true]);
+    }
+
     /// Insert #15515 part 1: Lazarus + 15 only at Rank III and only for Needle on the team; Evil Eye - 15 only for an
     /// enemy shooter at Needle and only with joke_traits; mod off = 0.
     #[test]
@@ -2507,10 +2736,21 @@ pub fn alone_now(soldiers: &[u8], slot: usize) -> bool {
         && crate::ai::nearest_merc_mod(soldiers, slot) > ALONE_DIST
 }
 
-/// Nervous alone (Insert #14657): the bonus (Max AP + ALONE_AP, tire x ALONE_TIRE) = alone now AND ALONE_TURNS turn
-/// ends alone in a row.
-pub fn alone_bonus(soldiers: &[u8], slot: usize) -> bool {
-    alone_now(soldiers, slot) && alone_turns(slot) >= ALONE_TURNS
+/// Nervous alone (Insert #17212): is sector `cur` safe? = the row of sector_state (9 bytes per sector) is owned (byte 0
+/// bit 0) and has no living enemy (byte 1). The trait is off there.
+pub fn alone_safe(sector_state: &[u8], cur: usize) -> bool {
+    sector_state.get(cur * 9..cur * 9 + 2).is_some_and(|r| r[0] & 1 != 0 && r[1] == 0)
+}
+
+/// Nervous alone (Insert #14657, #17212): the trait is active = the sector is not `safe`, alone now AND enough turn ends
+/// alone in a row (ALONE_TURNS, STEADY_TURNS from Rank II). The ONE test for Max AP + ALONE_AP, the tire x ALONE_TIRE,
+/// the DAY 4 line and the ALONE mark.
+pub fn alone_active(soldiers: &[u8], slot: usize, safe: bool) -> bool {
+    if safe || !alone_now(soldiers, slot) {
+        return false;
+    }
+    let b = |o: usize| soldiers[slot * 0x200 + o];
+    alone_turns(slot) >= if steady_alone(b(0x179), b(0x19C), b(0x192)) { STEADY_TURNS } else { ALONE_TURNS }
 }
 
 /// Nervous alone: the tire amount `t` (scaled, Spend AP step 3) while alone.
@@ -3103,9 +3343,40 @@ pub fn lab_roll(day: i32) -> Option<(usize, i32, bool)> {
     lab_roll_rank(day, 1)
 }
 
-/// Lab Rat: the dose of day `day` for Larry at rank `rank` (the bonus share LAB_BONUS_RANK; the day, stat and amount
-/// do not depend on the rank, and a higher rank turns only some maluses into bonuses).
+/// Lab Rat: the dose of day `day` for Larry at rank `rank` without Roach Motel (the bonus share LAB_BONUS_RANK).
 pub fn lab_roll_rank(day: i32, rank: u8) -> Option<(usize, i32, bool)> {
+    lab_roll_share(day, lab_share(rank, false))
+}
+
+/// Lab Rat: the bonus share (%) of a dose that Larry gets at his rank `rank`; `motel` = Roach Motel is active.
+pub fn lab_share(rank: u8, motel: bool) -> i32 {
+    by_rank(if motel { &MOTEL_LAB } else { &LAB_BONUS_RANK }, rank)
+}
+
+/// Lab Rat: the last morning's dose (Insert #17197 part 3): the day of that morning (0 = none known) and the bonus share
+/// that gave the dose (0 = no dose that day). Roach Motel, the rank and the team can change before the next morning takes
+/// the dose off, so the share is kept, also in the side file of a save.
+static LAB_DAY: AtomicI32 = AtomicI32::new(0);
+static LAB_SHARE: AtomicU8 = AtomicU8::new(0);
+
+/// Lab Rat: the morning of day `day` gave Larry a dose at bonus share `share` (0 = he got none).
+pub fn lab_given_set(day: i32, share: i32) {
+    LAB_DAY.store(day, Ordering::Relaxed);
+    LAB_SHARE.store(share.clamp(0, 100) as u8, Ordering::Relaxed);
+}
+
+/// Lab Rat: the dose that the morning of day `day` gave, as lab_roll. A day without a note (a save from before Insert
+/// #17197 part 3): the dose of rank `rank`.
+pub fn lab_given(day: i32, rank: u8) -> Option<(usize, i32, bool)> {
+    if LAB_DAY.load(Ordering::Relaxed) != day {
+        return lab_roll_rank(day, rank);
+    }
+    Some(LAB_SHARE.load(Ordering::Relaxed) as i32).filter(|&s| s > 0).and_then(|s| lab_roll_share(day, s))
+}
+
+/// Lab Rat: the dose of day `day` at bonus share `share` %: the day, stat and amount do not depend on the share, and a
+/// higher share turns only some maluses into bonuses.
+fn lab_roll_share(day: i32, share: i32) -> Option<(usize, i32, bool)> {
     // splitmix64 of the day number and Larry's profile id
     let mut z = (day as u32 as u64) ^ ((LARRY as u64) << 32);
     z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -3117,7 +3388,7 @@ pub fn lab_roll_rank(day: i32, rank: u8) -> Option<(usize, i32, bool)> {
     }
     let stat = ((z >> 8) % LAB_STATS.len() as u64) as usize;
     let amount = LAB_MIN + ((z >> 16) % LAB_SPAN) as i32;
-    Some((stat, amount, ((z >> 24) % 100) < by_rank(&LAB_BONUS_RANK, rank) as u64))
+    Some((stat, amount, ((z >> 24) % 100) < share as u64))
 }
 
 /// Lab Rat: the change of a stat with base `base` for a dose (amount, bonus): a bonus up to 100, a malus down to
@@ -3182,11 +3453,11 @@ mod lab_rat_tests {
     }
 }
 
-/// Larry's dose that his record holds now (#76 display, Insert #14330): Some((index into LAB_STATS, points)) when
-/// `day` has a dose and soldier record `rec` differs from Larry's profile record `prof` on that stat by exactly the
+/// Larry's dose that his record holds now (#76 display, Insert #14330): Some((index into LAB_STATS, points)) when the
+/// morning before day `day` gave a dose (the morning runs before the sunrise, so its day is `day` - 1) and soldier record `rec` differs from Larry's profile record `prof` on that stat by exactly the
 /// dose (lab_delta of the base); None otherwise (no dose today, a capped dose of 0, or no dose applied).
 pub fn lab_dose_now(day: i32, rec: &[u8], prof: &[u8]) -> Option<(usize, i32)> {
-    let (i, amount, bonus) = lab_roll_rank(day, rank_rec(rec))?;
+    let (i, amount, bonus) = lab_given(day.wrapping_sub(1), rank_rec(rec))?;
     let (so, po) = LAB_STATS[i];
     let (r, p) = (*rec.get(so)? as i32, *prof.get(po)? as i32);
     let d = lab_delta(p, amount, bonus);
@@ -3265,6 +3536,8 @@ pub fn mod_trait(profile: u8) -> Option<(&'static str, bool)> {
         VICKI => ("Competent", false),
         // Insert #15515 part 11: he keeps Informer.
         EARS => ("Big Ears", false),
+        // Insert #17197 part 4: he keeps Informer. A merc of the mod dg_mercs.
+        LEON => ("Papa Roach", false),
         _ => return None,
     })
 }
@@ -3274,11 +3547,16 @@ pub fn mod_trait(profile: u8) -> Option<(&'static str, bool)> {
 pub fn trait_names(profile: u8, personality: u8) -> Vec<&'static str> {
     let m = if merc_perks_on() { mod_trait(profile) } else { None };
     let mut v: Vec<&'static str> = m.iter().map(|t| t.0).collect();
-    if sibling_shown(profile) {
+    // Insert #17197 part 4: Roach Motel takes the place of Sibling Rivalry (its card names both), and Larry is not
+    // Forgetful while it is active.
+    let motel = motel_shown(profile) > 0;
+    if motel {
+        v.push("Roach Motel");
+    } else if sibling_shown(profile) {
         v.push("Sibling Rivalry");
     }
     v.extend(joke_trait(profile));
-    let r = retail_name(personality);
+    let r = if motel && profile == LARRY && personality == 2 { "" } else { retail_name(personality) };
     if !r.is_empty() && !m.map(|t| t.1).unwrap_or(false) {
         v.push(r);
     }
@@ -3312,8 +3590,10 @@ pub fn trait_shown(profile: u8, personality: u8) -> Vec<&'static str> {
     let j = joke_trait(profile);
     let mut v: Vec<&'static str> = names
         .into_iter()
-        // Sibling Rivalry: found when the pair rule fired once (Gary's FOUND_MOD bit, for both brothers).
-        .filter(|&t| if t == "Sibling Rivalry" { found(GARY) & FOUND_MOD != 0 } else {
+        // Sibling Rivalry: found when a rule of it fired once (Gary's FOUND_MOD bit, for all the kids).
+        // Roach Motel: the same with Sparky's bit (motel_found).
+        .filter(|&t| if t == "Sibling Rivalry" { found(GARY) & FOUND_MOD != 0 }
+            else if t == "Roach Motel" { found(SPARKY) & FOUND_MOD != 0 } else {
             f & if Some(t) == m || Some(t) == j { FOUND_MOD } else { FOUND_RETAIL } != 0 })
         .collect();
     let all = trait_names(profile, personality).len();
@@ -3325,10 +3605,10 @@ pub fn trait_shown(profile: u8, personality: u8) -> Vec<&'static str> {
 
 /// The traits whose rules step up by rank and show a rank number (Insert #14891; Blast Proof by Insert #14893). Speck's
 /// trait shows its rank by a new name (rank_label); Native has none.
-pub const RANKED_TRAITS: [&str; 20] = ["Knife Surgeon", "Bastion", "Quick Draw", "Pacifist", "Pitcher", "Lab Rat",
+pub const RANKED_TRAITS: [&str; 21] = ["Knife Surgeon", "Bastion", "Quick Draw", "Pacifist", "Pitcher", "Lab Rat",
                                        "Body Slam", "Lone Wolf", "Relentless", "Blast Proof", "Murderer", "Lazarus",
                                        "Fix the Unfixable", "Smart Charges", "In and Out", "Triage",
-                                       "Eager Student", "Brown Noser", "Competent", "Big Ears"];
+                                       "Eager Student", "Brown Noser", "Competent", "Big Ears", "Roach Motel"];
 
 /// The shown name of trait `name` at rank `rank` (Insert #14891 part 3): "Quick Draw II" / "Quick Draw III" for a
 /// ranked trait at Rank II / III, else the plain name (Rank I, an unranked trait, "?").
@@ -3361,13 +3641,14 @@ pub enum TraitKind {
 /// Every trait name a merc can show (mod names, the retail guide names, the two guide short forms, the rank names of
 /// Speck's trait, the Concussed state). trait_kind_label reads labels against this list; the unit test
 /// trait_kind_every_name checks that each one has a kind.
-pub const TRAIT_NAMES_ALL: [&str; 46] = [
+pub const TRAIT_NAMES_ALL: [&str; 48] = [
     "Knife Surgeon", "Bastion", "Quick Draw", "Pacifist", "Blast Proof", "Pitcher", "Lab Rat", "Body Slam", "Lone Wolf",
     "Murderer", "Informer", "Forgetful", "Relentless", "Nervous Alone", "Cannot Swim", "Poor Shot", "Native",
     "Quits After a Kill", "Snitch", "Forgets", "Over-Enthusiastic", "Nervous", "Non Swim", "Bad Shot",
     "Wimpy Conscience", "OverEnth", "WimpCon", "Steady Alone", "Steady Hands", "Lazarus", "Evil Eye",
     "Roachburn Blood", "Sibling Rivalry", "Roachburn", "Rivalry", "Old Hand", "Fix the Unfixable", "Unfixable", "Smart Charges",
     "Prankster", "In and Out", "Triage", "Eager Student", "Brown Noser", "Competent", "Big Ears",
+    "Roach Motel", "Papa Roach",
 ];
 
 /// Insert #15420: the kind of trait `name` at rank `rank` (each name by itself, no default: None = a name with no
@@ -3377,7 +3658,8 @@ pub fn trait_kind(name: &str, rank: u8) -> Option<TraitKind> {
     use TraitKind::*;
     Some(match name {
         "Knife Surgeon" | "Bastion" | "Quick Draw" | "Blast Proof" | "Pitcher" | "Body Slam" | "Native" | "Informer"
-        | "Snitch" | "Steady Alone" | "Steady Hands" | "Lazarus" | "Sibling Rivalry" | "Rivalry" => Good,
+        | "Snitch" | "Steady Alone" | "Steady Hands" | "Lazarus" | "Sibling Rivalry" | "Rivalry"
+        | "Roach Motel" | "Papa Roach" => Good,
         "Nervous Alone" if rank >= STEADY_RANK => Good,
         "Lab Rat" | "Roachburn Blood" | "Roachburn" | "Old Hand" | "Fix the Unfixable" | "Unfixable" | "Smart Charges" | "In and Out" | "Triage" | "Eager Student" | "Brown Noser" | "Competent" | "Big Ears" | "Lone Wolf" | "Pacifist" | "Relentless" | "Over-Enthusiastic" | "OverEnth" | "Nervous Alone" => Mixed,
         "Forgetful" | "Forgets" | "Cannot Swim" | "Non Swim" | "Poor Shot" | "Bad Shot" | "Quits After a Kill"
@@ -3462,7 +3744,8 @@ pub fn trait_card_rank(name: &str, rank: u8) -> String {
         "Lone Wolf" => format!("No merc within {LONE_DIST} squares: +{} to hit, quiet steps. A merc within {CROWD_DIST} \
                                 squares: -{CROWD_HIT} to hit.", by_rank(&LONE_HIT_RANK, rank)),
         "Lab Rat" => format!("1 morning in {}, one stat moves {} to {} points for the day: up {} times in 10.",
-                             LAB_ODDS, LAB_MIN, LAB_MIN + LAB_SPAN as i32 - 1, by_rank(&LAB_BONUS_RANK, rank) / 10),
+                             LAB_ODDS, LAB_MIN, LAB_MIN + LAB_SPAN as i32 - 1,
+                             lab_share(rank, motel_shown(LARRY) > 0) as f64 / 10.0),
         "Relentless" => format!("Stays on his last target while it lives. Shots at it cost {} AP less{}.",
                                 RELENTLESS_SHOT_CUT, match by_rank(&RELENTLESS_HIT_RANK, rank) {
                                     0 => String::new(),
@@ -3535,23 +3818,34 @@ pub fn trait_card_rank(name: &str, rank: u8) -> String {
                             -(TRIAGE_COVER + if rank >= TRIAGE_EXTRA_RANK { TRIAGE_EXTRA } else { 0 }),
                             if rank >= TRIAGE_FAST_RANK { format!(" First aid starts for {TRIAGE_START_AP} AP, stops \
                                                                   bleeding.") } else { String::new() }),
-        "Sibling Rivalry" => format!("+{SIBLING_HIT} to hit while behind his brother in kills. The two never quarrel."),
+        "Sibling Rivalry" => {
+            let [(a, x), (b, y), (c, z)] = SIBLING_STEPS;
+            format!("+{x}, +{y} or +{z} to hit when {a}, {b} or {c} kills behind a sibling. No quarrels.")
+        }
+        // Insert #17197 part 4: what each kid gets, the rivalry that goes on, the downside.
+        "Roach Motel" => format!("Larry +{} AP, Sparky repairs x{}, {} +{MOTEL_HIT} to hit after a sibling shot. \
+                                  Rivalry too. If one dies: {GRIEF_HIT} to hit.", by_rank(&MOTEL_AP, rank),
+                                 by_rank(&MOTEL_REPAIR, rank) as f64 / MOTEL_REPAIR_DEN as f64,
+                                 if rank >= MOTEL_ALL_RANK { "all" } else { "Gary" }),
+        "Papa Roach" => format!("+{PAPA_HIT} to hit for each of his kids near him (Gary, Larry, Sparky). All three: \
+                                 +{PAPA_AP} AP."),
         "Roachburn Blood" => "Gains levels twice as fast. Each level adds marksmanship, agility, dexterity, \
                               health. Pay rises fast.".into(),
         "Over-Enthusiastic" => "Stays on his last target while it lives.".into(),
-        "Nervous Alone" if rank >= HANDS_RANK => format!("No merc within {} squares: +{} AP a turn. Repairs {} times \
-                                                         as fast. Failed picks never wear his kit.", ALONE_DIST,
+        "Nervous Alone" if rank >= HANDS_RANK => format!("Guns +{HANDS_HIT} to hit, long guns -{HANDS_AP} AP. Turn ends alone: \
+                                                         +{} AP, not in a safe sector. Repairs x{}. Picks never wear his kit.",
                                                         ALONE_AP, HANDS_REPAIR.0 as f64 / HANDS_REPAIR.1 as f64),
-        "Nervous Alone" if rank >= STEADY_RANK => format!("Alone (no merc within {} squares): +{} AP a turn.",
-                                                          ALONE_DIST, ALONE_AP),
-        "Nervous Alone" => format!("Alone {} turns (no merc within {} squares): +{} AP a turn, but he tires faster.",
-                                   ALONE_TURNS, ALONE_DIST, ALONE_AP),
+        "Nervous Alone" if rank >= STEADY_RANK => format!("Turn ends with no merc within {} squares: +{} AP. Off in a safe \
+                                                          sector. Repairs {} times as fast.", ALONE_DIST, ALONE_AP,
+                                                         HANDS_REPAIR.0 as f64 / HANDS_REPAIR.1 as f64),
+        "Nervous Alone" => format!("Alone {} turns (no merc within {} squares): +{} AP a turn, but he tires faster. \
+                                    Off in a safe sector.", ALONE_TURNS, ALONE_DIST, ALONE_AP),
         "Nervous" => format!("Gets nervous with no merc within {} squares.", ALONE_DIST),
         // Insert #14868: "Native" is the same name in both lists; the text follows merc_perks.
         "Native" if merc_perks_on() => format!("Knows Metavira: rough ground costs him less AP and tires him less. Heat \
                                                 tires him 1/5 as much."),
         "Native" => "Heat tires him 1/5 as much, and he works for free.".into(),
-        "Informer" | "Snitch" => "Tells you when other mercs think about their A.I.M. rate.".into(),
+        "Informer" | "Snitch" => "Reports the team's complaints.".into(),
         "Forgetful" | "Forgets" => "Can stop in the middle of a walk; in combat the stop costs AP.".into(),
         // Insert #14780: a state of any merc (not a trait of a profile); the tip shows it while it holds. Insert
         // #14784: the short card; the full rule is in NEW_TRAITS.md.
@@ -3721,7 +4015,7 @@ mod lone_wolf_tests {
             t[0x200 + off] = v;
             t[0x19C] = 4; // Wolf is nervous too here: one record for both rules
             alone_set(&[]);
-            alone_turn_end(&t);
+            alone_turn_end(&t, false);
             got.push((lone_wolf_hit(&t, 0), lone_wolf_quiet(&t, 0), alone_now(&t, 0), alone_turns(0)));
         }
         let mut me = team(near, WOLF);
@@ -3769,6 +4063,7 @@ mod trait_name_tests {
     #[test]
     fn trait_lines() {
         let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        family_set(&[]); // no dose note of another test: the rank gives the dose
         // Insert #14622: mod off = guide names, no mod trait; mod on = mod names + mod traits
         merc_perks_set(false);
         let names_off = (trait_names(TURTLE, 5), trait_names(BIFF, 8), trait_names(35, 4), trait_names(TEX, 0));
@@ -3808,15 +4103,15 @@ mod trait_name_tests {
         let mut rec = vec![0u8; 0x200];
         prof[0x42] = 54;
         rec[0x18C] = 54;
-        let base = lab_dose_now(3, &rec, &prof);
+        let base = lab_dose_now(4, &rec, &prof);
         rec[0x18C] = 66;
-        assert_eq!((base, lab_dose_now(3, &rec, &prof), lab_dose_now(4, &rec, &prof)), (None, Some((1, 12)), None));
+        assert_eq!((base, lab_dose_now(4, &rec, &prof), lab_dose_now(3, &rec, &prof)), (None, Some((1, 12)), None));
         // a malus day: the record below the base by the dose = a negative dose (red on the card)
         let (day, (i, a, _)) = (1..200).find_map(|d| lab_roll(d).filter(|r| !r.2).map(|r| (d, r))).unwrap();
         let (so, po) = LAB_STATS[i];
         prof[po] = 80;
         rec[so] = (80 + lab_delta(80, a, false)) as u8;
-        assert_eq!(lab_dose_now(day, &rec, &prof), Some((i, lab_delta(80, a, false))));
+        assert_eq!(lab_dose_now(day + 1, &rec, &prof), Some((i, lab_delta(80, a, false))));
         assert!(lab_delta(80, a, false) < 0);
         // every merc trait has a card, mod on and off; the retail card never names the mod
         for on in [false, true] {
@@ -4245,7 +4540,11 @@ mod rank_card_tests {
         let speck = [1, 2, 3].map(|r| trait_card_rank("Nervous Alone", r));
         assert!(speck[0].contains("Alone 2 turns") && speck[0].contains("tires faster"));
         assert!(!speck[1].contains("tires") && speck[1].contains(&format!("+{ALONE_AP} AP")));
-        assert!(speck[2].contains("Repairs 1.5 times as fast") && speck[2].contains("never wear his kit"));
-        assert_eq!((HANDS_REPAIR, STEADY_RANK, HANDS_RANK), ((3, 2), 2, 3));
+        assert!(speck[..2].iter().all(|t| t.contains("Off in a safe sector")) && speck[2].contains("not in a safe sector"));
+        assert!(speck[1].contains("Repairs 1.5 times as fast") && !speck[1].contains("kit"));
+        assert!(speck[2].contains("Repairs x1.5") && speck[2].contains("never wear his kit"));
+        assert!(speck[2].contains("Guns +10 to hit, long guns -1 AP") && !speck[1].contains("Guns"));
+        assert_eq!((HANDS_HIT, HANDS_AP), (10, 1));
+        assert_eq!((HANDS_REPAIR, STEADY_RANK, STEADY_TURNS, HANDS_RANK), ((3, 2), 2, 1, 3));
     }
 }

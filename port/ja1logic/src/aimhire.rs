@@ -198,7 +198,7 @@ impl Aim {
         if r == 0 && self.pb(p, P_MAX_BAD_DAYS) <= self.acc(A_BAD_DAYS) {
             r = 4;
         }
-        // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, the Gary-Larry pair skips refusal 8.
+        // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, two Roachburn kids skip refusal 8.
         if r == 0 && self.on_team(self.pb(p, P_B3C) as i32) && !crate::perks::sibling_pair(p as u8, self.pb(p, P_B3C)) {
             r = 8;
         }

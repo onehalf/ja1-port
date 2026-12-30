@@ -208,6 +208,23 @@ fn day_with_no_replay_records_keeps_the_screen() {
     assert_eq!(shot, &start);
 }
 
+/// LoadTacticalSector? 0x2AD20: g_replayCount = 0 at 0x2AF85, then RecordReplayEvent (cur, cur, X) at 0x2B0AA (the dump tac60
+/// holds 1 record). The first event of the day is the squad's own flag.
+#[test]
+fn the_day_starts_with_the_entry_event() {
+    let Some((iso, exe)) = rom() else { return };
+    let save = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/DAY_day3.SAV");
+    if !save.exists() {
+        eprintln!("build/DAY_day3.SAV missing: skipped");
+        return;
+    }
+    let mut e = ja1front::enter::enter(&iso, &exe, &save.to_string_lossy(), 1).unwrap();
+    let mut play = ja1front::play::Play::new(e.seed);
+    play.sector_start(&mut e.world);
+    let c = e.world.cur_sector;
+    assert_eq!(play.host.replay_events, [[c, c, b'X']]);
+}
+
 #[test]
 fn abort_and_restart_the_day() {
     // docs/spec/world_load.md section 8 "Abort or restart the day" and the script line `abort R`.
@@ -236,7 +253,7 @@ fn abort_and_restart_the_day() {
     assert_eq!(play.passes, passes + 1, "the abort pass counts");
     assert!(!play.left);
     assert_eq!(soldier_tile(w, 1), entry_tile);
-    assert_eq!(play.day.lines.last().unwrap(), &format!("abort 1 day {} sector {} events 0 -> 0", e.loaded.day, e.loaded.cur_sector));
+    assert_eq!(play.day.lines.last().unwrap(), &format!("abort 1 day {} sector {} events 0 -> 1", e.loaded.day, e.loaded.cur_sector));
     // No office copy yet: abort works as a restart.
     run_script(w, &mut play, &parse_script("abort 0").unwrap(), &mut inv).unwrap();
     assert!(!play.left);
@@ -247,7 +264,7 @@ fn abort_and_restart_the_day() {
     run_script(w, &mut play, &parse_script("abort 0").unwrap(), &mut inv).unwrap();
     assert!(play.left);
     assert_eq!(w.day, 40);
-    assert_eq!(play.day.lines.last().unwrap(), &format!("abort 0 day 40 sector {} events 0 -> 0", e.loaded.cur_sector));
+    assert_eq!(play.day.lines.last().unwrap(), &format!("abort 0 day 40 sector {} events 1 -> 1", e.loaded.cur_sector));
     run_script(w, &mut play, &parse_script("wait 5\nday").unwrap(), &mut inv).unwrap();
     assert_eq!(play.day.lines.last().unwrap(), "day morning - day 41");
 }
@@ -673,7 +690,7 @@ fn knife_frames_blade_mask() {
         for fr in 0x72..=0x76usize {
             let o = b.offsets[f * 182 + fr];
             let bm = &b.bank[o..o + 32 * 28];
-            let m = ja1front::soldier::blade_mask(bm);
+            let m = ja1front::soldier::blade_mask(bm, 32);
             assert!((0..32 * 28).filter(|&k| m[k]).all(|k| matches!(bm[k], 0xE3 | 0xE4 | 0xE6..=0xE8)));
             counts.push((0..32 * 28).filter(|&k| m[k]).count());
             if (f, fr) == (1, 0x73) {
@@ -683,4 +700,174 @@ fn knife_frames_blade_mask() {
     }
     // facing 0..7 x frames 0x72..0x76
     assert_eq!(counts, [0, 5, 5, 5, 5, 0, 0, 0, 2, 2, 0, 5, 5, 5, 5, 2, 2, 2, 2, 2, 3, 5, 5, 5, 5, 0, 0, 0, 4, 4, 0, 0, 0, 0, 5, 0, 5, 3, 3, 2]);
+}
+
+/// Merc looks (Insert #16906): the bank of every pair of shape and haircut that a merc has. The values are the sha256 of
+/// the frame bytes in bank order from the Python reference (local-ai-stack system/ja1bodies at 9b29d8b: mod.shape_bank,
+/// then looks.CUTS). Do not write a Rust result here: when a hash differs, find the frame.
+#[test]
+fn look_banks_match_the_reference() {
+    use ja1front::looks::{Cut, Shape};
+    let Some((iso, _)) = rom() else { return };
+    let want = [
+        (Shape::Average, Cut::Bald, "150a0b76e26fbd6a000df9bdc7997113bafd5a910f0f857beb629e40d043b6e6"),
+        (Shape::Average, Cut::Balding, "27c131c32fe44628328cab02ee8c4b2832c60f0cae03a2c253bf6a4c0deb05cc"),
+        (Shape::Average, Cut::Long, "fd270c0c73088dd8d056172fa435db79db3986bc6c19784bb8f045e97efb67eb"),
+        (Shape::Average, Cut::Short, "b9378026cc696bb55a77d7c4e7441652eafcebaaf09d1cb2f3fdd12f91286fb6"),
+        (Shape::Short, Cut::Balding, "50bdbc7e03a116aaa5f742fea2fd08ff6647870311aa318a119f47f0587f961d"),
+        (Shape::Short, Cut::Short, "ab363bcbe6ec3665112f68e7ca684b0d2fab9eb5f8b5003cc3337a7eefb6e0b1"),
+        (Shape::ShortFat, Cut::Balding, "fb833a768281a26115bfdb711287f643325eb74f5c07c2c895bfd8e11c6ad1c1"),
+        (Shape::ShortFat, Cut::Short, "003e81dd825a297e195fa1a305940d28ab0f5b948b0633cf8685bd1ec4b0945b"),
+        (Shape::ShortSlim, Cut::Long, "37b4292af98ec6e3f8a30846aefa0ffea9f5bbabe7d9319a8b4f3bdb69c48efd"),
+        (Shape::Strong, Cut::Short, "25a2204cfda4dc4f0f6b5e31a218196c3154fa3fdeb828eb737b9ef631a29c35"),
+        (Shape::Strong, Cut::Long, "c7d623ca06f52cbe0da7d2472910cc6ded7a41e44bb09c7be2e8d5ac6ebb3c09"),
+        (Shape::TallSlim, Cut::Bald, "73008c57b2a732772c11303239461cea561fa6ccaed97b8d4610261c563387fc"),
+        (Shape::TallSlim, Cut::Balding, "f24e8d153cfac5969d5b1d6ab822e2b06c9b8e3e72710ce797aa31ec7b6462b7"),
+        (Shape::TallSlim, Cut::Short, "5a4ca59d03aecaa47686b238387cfcdb599e45fe514462a72e64f1a63e6b448a"),
+        (Shape::TallWoman, Cut::Long, "21ded5470bbb1b282fe141f23c521c108fbb083a81fb84729afa905a2614c126"),
+        (Shape::TallWoman, Cut::Ponytail, "61ce043e44efe4f9066b36086ebf8564e5f61f1978136e6aea66c484812ac6a5"),
+    ];
+    // one thread per bank: one after the other is slow in a debug build
+    let differs = |shape, cut, hash: &str| {
+        let start = std::time::Instant::now();
+        let b = ja1front::look_bank(&iso, shape, cut).unwrap();
+        println!("{:?} {:?}: {:.1} ms", shape, cut, start.elapsed().as_secs_f64() * 1000.0);
+        // the frame bytes in bank order; SH.DAT itself can end inside its last bitmaps, which count as clear
+        let mut bytes = vec![];
+        for (i, &at) in b.offsets.iter().take(1456).enumerate() {
+            let (w, h) = if i % 182 < 0x43 { (20, 20) } else { (32, 28) };
+            let n = (w + 2 * b.edge) * (h + 2 * b.edge);
+            bytes.extend((at..at + n).map(|p| b.bank.get(p).copied().unwrap_or(0x18)));
+        }
+        let got: String = ja1front::record::sha256(&bytes).iter().map(|x| format!("{:02x}", x)).collect();
+        got != hash
+    };
+    let wrong: Vec<_> = std::thread::scope(|s| {
+        let runs = want.map(|(shape, cut, hash)| (shape, cut, s.spawn(move || differs(shape, cut, hash))));
+        runs.into_iter().filter_map(|(shape, cut, run)| run.join().unwrap().then_some((shape, cut))).collect()
+    });
+    assert!(wrong.is_empty(), "banks that differ from the reference: {:?}", wrong);
+}
+
+/// The hats of Fidel and Ivan (Insert #16932): the sha256 over all frames in bank order, 5 bytes per hat pixel (frame number
+/// high, low, row, column, palette index), from the Python reference (local-ai-stack system/ja1bodies at 9b29d8b:
+/// hats.py). Do not write a Rust result here.
+#[test]
+fn look_hats_match_the_reference() {
+    use ja1front::looks::{hat_of, LOOKS};
+    let Some((iso, _)) = rom() else { return };
+    for (profile, selected, outside, hash) in [
+        (24, false, 1, "81e628fb07e78096b55c95e4c6a98c6244debb10c10eb0eac4535aead76fd26f"),
+        (24, true, 1, "1c0ebe7a47a949893039981d14ca65405a20a13fe639f1d2a36324fd360778a9"),
+        (18, false, 73, "4ac96baaff15067cdce99189d066ec2c466201ae9f51ed8a18ac590209d48f6b"),
+        (18, true, 73, "7d732d6eb6405c54be73bc9863df0c4b84f2a2b0a9b23c3dcf8890d483f47bb7"),
+    ] {
+        let start = std::time::Instant::now();
+        let l = ja1front::look_top(&iso, &LOOKS[profile], hat_of(profile as u8), selected).unwrap();
+        println!("{} {}: {:.1} ms", profile, selected, start.elapsed().as_secs_f64() * 1000.0);
+        let mut bytes = vec![];
+        let mut past = 0;
+        for (i, f) in l.iter().enumerate() {
+            let (w, h) = if i % 182 < 0x43 { (20, 20) } else { (32, 28) };
+            past += f.iter().any(|p| !(0..h).contains(&p.y) || !(0..w).contains(&p.x)) as i32;
+            bytes.extend(f.iter().flat_map(|p| [(i >> 8) as u8, i as u8, p.y as u8, p.x as u8, p.v]));
+        }
+        let got: String = ja1front::record::sha256(&bytes).iter().map(|x| format!("{:02x}", x)).collect();
+        assert_eq!((l.len(), past, got.as_str()), (1456, outside, hash), "profile {} selected {}", profile, selected);
+    }
+}
+
+/// The soft long hair (#138): the number of pixels and the sha256 as `look_hats_match_the_reference`, from softhair.py. Larry and
+/// Static have the look of Boss. Do not write a Rust result here.
+#[test]
+fn look_hair_matches_the_reference() {
+    use ja1front::looks::{Cut, LOOKS};
+    let Some((iso, _)) = rom() else { return };
+    for (profile, selected, pixels, hash) in [
+        (3, false, 16112, "6335d6cd7dd06d5d7f244fecb2c7b5dd05041f07e63eca1031cace01974d3911"),
+        (3, true, 16112, "ee22ecefd4ee63c91be141984426757fd6701d10ece0797aac3cfc06d9629465"),
+        (8, false, 15992, "c2d43fb568f5efc2e198b791aa71e21d63defd00953d907bf3110ec88eef8e6f"),
+        (8, true, 15992, "9321a5d905eabd3160264e4e81535a8469d0fedeb8a7b9d625fd14410f6eda37"),
+        (29, false, 15970, "fb7e5f95906681f510f89004025e65f4a9bf1b02bbde6fa9471c75e7f3cfd0ab"),
+        (29, true, 15970, "37d52f4686a2ac818dfb4ef129f734ea43a7c220c09592b98e2df7b2da7da3d3"),
+        (53, false, 15992, "d44e3ff0902996d7ee228a852ba4f82e59ed7520bf9c077c044a13b136859d8c"),
+        (53, true, 15992, "30e9cc4e89fb8449dffd251842bc0fac2440a8be32bcafcfc1fc8e13cf69bf8a"),
+        (55, false, 16154, "8251a8be6135e2fbbf40d94ae54be66ceb576d2f0e28ed708a86e8024770a40e"),
+        (55, true, 16154, "91c75b4455c881b160fb1c1e962f48b0ded7c40300b92cc3140c6fdd60256710"),
+    ] {
+        assert_eq!(LOOKS[profile].cut, Cut::Long);
+        let start = std::time::Instant::now();
+        let l = ja1front::look_top(&iso, &LOOKS[profile], None, selected).unwrap();
+        println!("{} {}: {:.1} ms", profile, selected, start.elapsed().as_secs_f64() * 1000.0);
+        let bytes: Vec<u8> = l.iter().enumerate().flat_map(|(i, f)| f.iter().flat_map(move |p| [(i >> 8) as u8, i as u8, p.y as u8, p.x as u8, p.v])).collect();
+        let got: String = ja1front::record::sha256(&bytes).iter().map(|x| format!("{:02x}", x)).collect();
+        assert_eq!((bytes.len() / 5, got.as_str()), (pixels, hash), "profile {} selected {}", profile, selected);
+    }
+}
+
+/// The colour map of every skin and hair colour (Insert #16906 part 2): the sha256 of the 256 bytes of the Python
+/// reference (local-ai-stack system/ja1bodies at 549ca81: looks.colour_map).
+#[test]
+fn look_colours_match_the_reference() {
+    use ja1front::looks::{Hair, Skin};
+    let Some((iso, _)) = rom() else { return };
+    let want = [
+        (Skin::Light, Hair::Black, "dcd9e36e541dcce8acfe145dccd8f008f68bc5bbc4ae876a661e7ec518e5a051"),
+        (Skin::Light, Hair::Brown, "d117d04c5852ad1dac37be6784a71fb4cde76fa44443c5ef78db9bb7fb77ffb0"),
+        (Skin::Light, Hair::Blond, "be1089dcc1e2d9f54d50e84657c069a813aa15a26e0d0d6f348b6d0fedd73c23"),
+        (Skin::Light, Hair::Red, "c5d2479035af9f2c359772b94407aadd64a7852bb805ba2bb1211e0429cacd17"),
+        (Skin::Light, Hair::White, "f556d27d70150b135805f4173e89965742254fff03166586416ac99fca97ced8"),
+        (Skin::Light, Hair::Grey, "aa3d8b15072ab08755f9d82166d8fc0513c005ea1ceb32f9eac717a570f34d70"),
+        (Skin::Light, Hair::DarkBrown, "a70d602d6ae003444422e16b52bf13cd655b1ab5f4abad537f0148738b31789e"),
+        (Skin::Tan, Hair::Black, "32eb18106ee69ea5bf4408e206774d7637b78a6f231dcb9b91d19753b7e59f82"),
+        (Skin::Tan, Hair::Brown, "deb74333c7a1a4d5295837b2b2a13418dd9f554d28e668f9943667aae5b7489a"),
+        (Skin::Tan, Hair::Blond, "c4f8f761c52073ff7f36c07163a45c0ba8b4e445c25668b487519494faef78fd"),
+        (Skin::Tan, Hair::Red, "c8bf7faa18468b4b6b373cf1fa25eeafe2021613912c8a22c20a9889ced5710e"),
+        (Skin::Tan, Hair::White, "b76cafe7636950767ccd1dd5537b59c5133a3d6d6c963715132d3bf87e0504e3"),
+        (Skin::Tan, Hair::Grey, "8168d97929172e82517657f9ae8f3e75088b3753d8736a3ba88592dcfdcf5f9e"),
+        (Skin::Tan, Hair::DarkBrown, "a54711fd609805d4da345341aa905ec784707f3246330f3f7dad13e72e62ee4f"),
+        (Skin::Brown, Hair::Black, "9563f54dc7eece0303640c9f484fca6824423140552a8a7276667eab16d9a4bf"),
+        (Skin::Brown, Hair::Brown, "ae6434c143f1d924a0d9bace57c58c48e518db4dbf55d7400e81340f961e53ee"),
+        (Skin::Brown, Hair::Blond, "a807497920167b910ead45d4e6cf2faa16fd6d1f60ea22954158e771756e2afb"),
+        (Skin::Brown, Hair::Red, "69a32119dff47b1cfa2618f57dcad1397f3e7bba8cecfbe668fc6fccd898e22a"),
+        (Skin::Brown, Hair::White, "c5786502d3e2a9509e81e988e0b69a67bb06da37a2a6586d88a8d915a562e068"),
+        (Skin::Brown, Hair::Grey, "39379b73ce75e2f0b9b8825ab921cab0ad327daca3b981e3078ff0ed506db6e2"),
+        (Skin::Brown, Hair::DarkBrown, "f8c59649e12e88ce5672f9807736e46846dc696ddaa6c78fbb7470e3dd23699d"),
+        (Skin::Dark, Hair::Black, "0df12792c2444d128a9c91c50e1db7022b8b61348e15273a06c2480d73bc0324"),
+        (Skin::Dark, Hair::Brown, "0d040f7b94971cf9f6a47ba5d59c8efb10fda0102c4ceaa1747cb253cfcb9fed"),
+        (Skin::Dark, Hair::Blond, "bb1482b9a4fa3e8c14dd8ed5862ff4eccedf608350c4d1f51ba87ead709a1040"),
+        (Skin::Dark, Hair::Red, "d70d386a46eb34a445289449eaff0d827cb726e8bdcfca3ae66336d9809aa590"),
+        (Skin::Dark, Hair::White, "7d47380b3eb1b140bba3220760bb329e34a2db6aca3e6325cd126983bb8fc2be"),
+        (Skin::Dark, Hair::Grey, "7bb72f7acce17db279d473309ada3eb41ea3c2604bc27d8ae4108f7823fd64fb"),
+        (Skin::Dark, Hair::DarkBrown, "b7a9270299766b7c07f64bcda53147f1f0053f222bda88dd0df015ef66c43bf5"),
+    ];
+    let c = ja1front::look_colours(&iso).unwrap();
+    for (skin, hair, hash) in want {
+        let got: String = ja1front::record::sha256(c.map(skin, hair)).iter().map(|x| format!("{:02x}", x)).collect();
+        assert_eq!(got, hash, "{:?} {:?}", skin, hair);
+    }
+}
+
+/// The look table against the profiles of the game: the shape from the body number (byte +0x49; the pictures
+/// BODY<n>.PCC show the body), the colour table = byte +0x48.
+#[test]
+fn looks_follow_the_profiles() {
+    use ja1front::looks::{Shape, LOOKS};
+    let Some((iso, _)) = rom() else { return };
+    let prof = ja1front::iso::Iso::open(&iso).unwrap().read("EDT/NEWPROF.EDT");
+    let prof = prof.or_else(|_| std::fs::read(PathBuf::from(&iso).with_file_name("EDT").join("NEWPROF.EDT"))).unwrap();
+    for (i, l) in LOOKS.iter().enumerate() {
+        let p = &prof[i * 90..(i + 1) * 90];
+        let shape = match p[0x49] {
+            0 => Shape::ShortFat,
+            2 | 8 => Shape::Strong,
+            3 | 7 => Shape::Average,
+            5 => Shape::Short,
+            4 => Shape::ShortSlim,
+            6 => Shape::TallWoman,
+            9 => Shape::TallSlim,
+            n => panic!("merc {} has body {}", i, n),
+        };
+        assert_eq!((l.shape, l.colour), (shape, p[0x48]), "merc {}", i);
+    }
 }

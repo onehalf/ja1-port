@@ -701,6 +701,9 @@ impl Inv {
         if crate::guns::gun_kit_on() {
             if crate::guns::is_kit(xt, self.gb(x, 8)) {
                 let Some((n, c)) = crate::guns::kit_on_gun(ht, self.gb(hl, 1), self.gb(hl, 2), self.wd().combat != 0) else { return 0 };
+                crate::trace::roll(crate::trace::Roll::GunKit {
+                    by: s as u8, item: crate::guns::shown(ht, self.gb(hl, 8)), cond: (self.gb(hl, 2) as i8 as i32, c as i8 as i32), jam: (self.gb(hl, 1) as i8) < 0,
+                });
                 self.pb(hl, 1, n);
                 self.pb(hl, 2, c);
                 return 2;

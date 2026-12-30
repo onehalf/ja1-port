@@ -214,7 +214,7 @@ pub(crate) const UZI_TEXT: &str = "An Israeli-made submachine gun with a fifteen
 /// #123 mod `more_guns` (Insert #16297 part 3): the card texts of the other guns of ja1logic guns::GUNS, by gun id. Both
 /// rows of the Python share one text.
 pub(crate) const GUN_TEXTS: [(u8, &str); 9] = [
-    (12, "A Belgian battle rifle with a pistol grip and a twenty-cartridge clip. It takes M14 ammo. It shoots faster than an M14 and takes less time to raise, but it hits a little less hard and has a shorter range."),
+    (12, "A Belgian battle rifle with a pistol grip and a twenty-cartridge clip. It takes M14 ammo. It hits harder than an M14 and shoots faster, but it has a shorter range. Key B sets it to bursts of three."),
     (1, "An old single-shot rifle that is loaded by hand after each shot, so its shots are slow. It takes .38 ammo, and one box is good for six shots. It is accurate, and it hits hard for a .38."),
     (2, "A lever-action rifle with a brass frame and a six-cartridge magazine. It takes .38 ammo. It shoots farther than any revolver, it is easy to aim, and it takes little time to raise."),
     (3, "A big Colt revolver with a long barrel. It is easy to aim, and it never jams. It takes .38 ammo for six shots, or .357 ammo for ten harder shots."),
@@ -222,13 +222,13 @@ pub(crate) const GUN_TEXTS: [(u8, &str); 9] = [
     (6, "A German submachine gun with a fifteen-cartridge clip, used by police. It takes 9mm ammo. It is easy to aim, it stays steady in a burst, and it is good up to middle range. Key B sets it to bursts of three."),
     (7, "An Ithaca 37 with most of its barrel and stock cut off. It takes 12 gauge ammo. One shot fires four pellets that spread out wide. It is fast to raise, but it is only good at very short range."),
     (8, "A bolt-action rifle with a twenty-cartridge clip. It takes M14 ammo. It is accurate and hits very hard at long range, but it is slow to raise and slow to shoot."),
-    (9, "An Austrian rifle with the clip behind the grip. It takes M16 ammo, twenty cartridges. It is as fast as an M16, but one shot is weaker and has a shorter range. Key B sets it to bursts of three, which are strong at close range."),
+    (9, "An Austrian rifle with the clip behind the grip. It takes M16 ammo, twenty cartridges. It is as fast as an M16, shoots as far, and one shot hits harder. Key B sets it to bursts of three, which are strong at close range."),
 ];
 
 /// #123 mod `attachments` (Insert #16340 part 2): the card texts of the Modified guns (guns::MODS), by gun id. The
 /// Sawed-off takes no steel.
 pub(crate) const MOD_TEXTS: [(u8, &str); 10] = [
-    (12, "An FN FAL with a hand-made barrel extension and a twenty-cartridge clip. It takes M14 ammo. It hits harder and shoots farther than the plain rifle, and it still shoots faster than an M14."),
+    (12, "An FN FAL with a hand-made steel piece at the muzzle and a twenty-cartridge clip. It takes M14 ammo. It has no recoil, so all shots of a burst are as accurate as the first. Key B sets it to bursts of three."),
     (5, "An Uzi with a hand-made steel piece at the muzzle and a fifteen-cartridge clip. It takes 9mm ammo. It has no recoil, so all shots of a burst are as accurate as the first. Key B sets it to bursts of three."),
     (1, "A Sharps with a hand-made barrel extension. It takes .38 ammo, and one box is good for six shots. It hits harder and shoots farther than the plain rifle, but its shots are still slow."),
     (2, "A Winchester 66 with a hand-made barrel extension and a six-cartridge magazine. It takes .38 ammo. It hits harder and shoots farther than the plain rifle, and it takes little time to raise."),
@@ -1163,6 +1163,28 @@ mod gun_row_tests {
     fn quote(q: &[u8], t: usize) -> (String, String) {
         let dec = |b: &[u8]| -> String { b.iter().take_while(|&&c| c != 0).map(|&c| if c == 0x20 { ' ' } else { (c - 1) as char }).collect() };
         (dec(&q[t * 270..t * 270 + 30]), dec(&q[t * 270 + 30..t * 270 + 270]))
+    }
+
+    /// `add_guns` writes one row per gun of ours and no more, and leaves tables of another size as they are.
+    #[test]
+    fn the_gun_rows_need_tables_of_the_right_size() {
+        let Some((iso, exe)) = game() else { return };
+        let (first, n) = (guns::UZI_TYPE as usize, guns::rows().count());
+        let mut d = inv_data_for(&iso, &exe, false).unwrap().as_ref().clone();
+        d.item_types.truncate(12 * first);
+        d.quotes.truncate(270 * first);
+        d.item_names.truncate(15 * first);
+        d.weapons.resize(6 * (first + n), 0);
+        let grown = |types: usize, weapons: usize| {
+            let mut x = d.clone();
+            x.item_types.truncate(types);
+            x.weapons.truncate(weapons);
+            add_guns(&mut x);
+            [x.item_types.len() / 12, x.quotes.len() / 270, x.item_names.len() / 15]
+        };
+        assert_eq!(grown(12 * first, 6 * (first + n)), [first + n; 3], "just enough room");
+        assert_eq!(grown(12 * first, 6 * (first + n) - 1), [first; 3], "weapon table one byte short");
+        assert_eq!(grown(12 * (first - 1), 6 * (first + n)), [first - 1, first, first], "another item table");
     }
 
     /// `gun_roles` changes the short names of the five retail guns and of no other item; off = the names of 1.13b.

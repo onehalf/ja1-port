@@ -105,6 +105,8 @@ pub fn enter_world(iso_path: &str, exe_path: &str, w: &mut World, seed: u32) -> 
     w.inv.face_left = 1;
     enter_sector(w, &mut host, entry_tile);
     let (seed, draws) = (host.rng.seed, host.rng.draws);
+    // strategic.md "The day replay": the day's list starts with the entry's own event.
+    w.replay_log = std::mem::take(&mut host.replay);
     // SPEC GAP: section 7 "view" in the test command is read as section 4 step 3 (draw the view once at the
     // world's view_x / view_y); the library's own view step runs inside ja1_enter_sector.
     // Step 3: draw the view once (writes drawAnchorX / drawAnchorY of the drawn soldiers).
@@ -279,7 +281,9 @@ pub fn render_world_cursor(iso_path: &str, exe_path: &str, w: &mut World, tilese
     let words = script_words(w);
     let mut remap = c.remap.clone();
     remap[28] = t.table28;
-    let env = SoldierEnv { bank: &bank, remap: &remap, seen: &seen, show_all: w.update.follow_all != 0, viewer, selected: w.selected, shade: 28 };
+    let art = |l: &crate::soldier::LookWanted| crate::look_art(iso_path, l);
+    let looks: Option<&dyn Fn(&crate::soldier::LookWanted) -> _> = if crate::merc_looks_on() { Some(&art) } else { None };
+    let env = SoldierEnv { bank: &bank, remap: &remap, seen: &seen, show_all: w.update.follow_all != 0, viewer, selected: w.selected, shade: 28, looks };
     let tiles = w.tiles.clone();
     let (items, filter) = (w.ground_items.clone(), w.overview_filter & 1 != 0);
     let soldier_copy = if overview { w.soldiers.clone() } else { Vec::new() };
@@ -296,7 +300,7 @@ pub fn render_world_cursor(iso_path: &str, exe_path: &str, w: &mut World, tilese
     }
     let (view_mode, view_combat) = (w.opt_onscreen, w.combat);
     let sol_texts = pd.as_ref().map(|pd| RefCell::new(crate::render::SoldierTexts {
-        font0: &pd.fonts[0], font1: &pd.fonts[1], table0: c.remap[0], lit, named, dmg_text: &dmg_text }));
+        font0: &pd.fonts[0], font1: &pd.fonts[1], table0: c.remap[0], lit, named, dmg_text: &dmg_text, boxes: Vec::new() }));
     let soldiers = SceneSoldiers { env, records: RefCell::new(&mut w.soldiers[..]), script_words: &words, texts: sol_texts };
     let scene = Scene {
         common: &c,

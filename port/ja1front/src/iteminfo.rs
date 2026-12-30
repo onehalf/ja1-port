@@ -2606,6 +2606,30 @@ mod tests {
         assert!(mouse_close(true, (100, 100), (109, 91)).is_some());
     }
 
+    /// #123: a wide gun name stands on the card as two small lines, 10 and 18 rows below the top of the box.
+    #[test]
+    fn a_wide_gun_name_takes_two_lines() {
+        let Some((iso, exe)) = game() else { return };
+        let (d, inv) = (crate::panel::panel_data(&iso, &exe).unwrap(), crate::invdraw::inv_data_for(&iso, &exe, true).unwrap());
+        let t = ja1logic::guns::UZI_TYPE + 9; // Remington 700
+        let i = info(t, 1, 100);
+        let paint = |img: &mut Vec<u8>, f: &dyn Fn(&mut Painter)| f(&mut Painter { d: &d, buf: img, table0: &mut [0u8; 256], table29: &[0; 256] });
+        let card = |inv: &InvData| {
+            let mut img = vec![0u8; 64000];
+            paint(&mut img, &|p| assert_eq!(draw(p, inv, i), Shown::Box));
+            img
+        };
+        let mut nameless = inv.as_ref().clone();
+        nameless.quotes[t as usize * 270..t as usize * 270 + 30].fill(0);
+        let mut want = card(&nameless);
+        let y = rect(&i, &inv).1;
+        paint(&mut want, &|p| {
+            p.text(b"Remington", 112, y + 10, false, 0xFF, 8, 0);
+            p.text(b"700", 112, y + 18, false, 0xFF, 8, 0);
+        });
+        assert!(card(&inv) == want);
+    }
+
     /// The words of the cards with the gun mods: the short names of the retail guns with a real name, the FITS rows of our own guns by
     /// switch and by width, no steel result for a silencer, the note of a broken item, and the log line of a round.
     #[test]
@@ -2634,6 +2658,23 @@ mod tests {
                 let inv = crate::invdraw::inv_data_for(&iso, &exe, true).unwrap();
                 assert_eq!((guns::row_fit(SILENCER, uzi), merged(&inv, SILENCER, uzi)), (Some(1), 0));
                 assert!(merged(&inv, STEEL, uzi) > uzi);
+            }
+
+            // the cards of the ammo boxes and the MODS chips of our own guns by the merge table
+            on(&[GUN_ROLES, BURST, MORE_GUNS]);
+            if let Some((iso, exe)) = game() {
+                let inv = crate::invdraw::inv_data_for(&iso, &exe, true).unwrap();
+                let card = |t: u8| band_rows(&inv, t, 100, &Stats::default()).iter().map(row_text).collect::<Vec<_>>();
+                let own: Vec<_> = (0x36..=0x3D).map(|t| card(t)[1..].join(" ")).collect();
+                assert_eq!(own, ["SHARPS, WINCHESTER 66, PYTHON", "THOMPSON", "UZI, MP5", "PYTHON", "", "SAWED-OFF", "FN FAL, REMINGTON 700", "STEYR AUG"]);
+                let mods: Vec<_> = (UZI_TYPE..UZI_TYPE + 11).map(|t| card(t).pop().unwrap().replace("MODS: ", "")).collect();
+                let (both, none) = ("SILENCER SCOPE", "NONE");
+                assert_eq!(mods, [both, "SCOPE", none, none, "SCOPE", "SCOPE", "SILENCER", both, none, "SCOPE", "SCOPE"]);
+                // gun_attachments on: the table of c16288 (guns::fit) decides, the Sawed-off takes nothing
+                on(&[GUN_ROLES, BURST, MORE_GUNS, ATTACHMENTS]);
+                let mods: Vec<_> = (UZI_TYPE..UZI_TYPE + 11).map(|t| card(t).pop().unwrap().replace("MODS: ", "")).collect();
+                let (all, scope, silencer) = ("SILENCER SCOPE STEEL", "SCOPE STEEL", "SILENCER STEEL");
+                assert_eq!(mods, [all, scope, scope, scope, scope, scope, silencer, silencer, none, scope, all]);
             }
 
             let last = |c: i32| effect_notes_with(0x28, c, true, false).pop().unwrap();

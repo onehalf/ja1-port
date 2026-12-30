@@ -139,6 +139,10 @@ target = s16 +0x124. "Stop (f)" = tile point stop (f).
    (1); done.
 4. u16 +0x12A = u16 +0x124; Start a leg.
 
+Port fix P32 (`fixes = all`, #2 row 77), before step 1 in combat: slot ≥ 8 with +0x1D1 = 0xE (stab) and +0x1A6 ≠ 0: Clear the
+task, +0x1C1 = 1, +0x197 = 1, so the turn ends at the walk end. In 1.13b the task stays, and the walk end (Active frame
+A step 10) clicks the target again: the same walk starts at no AP, +0x1B8 is 0 again, and AiThink never counts its timeout.
+
 ## Walk end (`ja1_walk_end`)
 
 code = the argument's low byte (the animation byte the caller read).
@@ -150,6 +154,11 @@ code = the argument's low byte (the animation byte the caller read).
    0x39; 0, 0).
 2. Host op 53 stop_anim (slot, stored-target flag). Host op 72 stop_walk (slot, 0). +0x1B8 = 1.
 3. If slot ≥ 0x28: enemy_watch[slot] = 1. If slot ≥ 8 and +0x197 ≠ 0: +0x1B0 = 1.
+
+Port fix P31 (`fixes = all`, #2 row 76), after step 1: code is 0x31 or 0x32 (climb out of / into water) and still the current
+animation: op 52 set_anim (slot, n, 0, 1) with n = 4 on land, else 0x33 / 0x36 / 0x39 by +0x1B2 as in step 1. In 1.13b
+set_anim refuses the stand animation there (row byte 4 = 0, a frame word, reset 0), and because these animations cannot
+act and go on only in a walk step, AiThink waits without end when somebody stands on the next tile.
 
 ## Stand up (`ja1_stand_up`)
 

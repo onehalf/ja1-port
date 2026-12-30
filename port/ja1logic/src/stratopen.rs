@@ -131,7 +131,7 @@ fn murder_absorb_kill(w: *mut Ja1World, k: i32, j: i32) {
 }
 
 /// Step 4: Overnight departures.
-fn departures(w: *mut Ja1World, h: *const Ja1Host, ai: &Ai) {
+pub(super) fn departures(w: *mut Ja1World, h: *const Ja1Host, ai: &Ai) {
     for p in 0..60u8 {
         let t = prof(w, p, P_TEAM_STATUS) as i8;
         if (1..=49).contains(&t) {
@@ -164,7 +164,7 @@ fn departures(w: *mut Ja1World, h: *const Ja1Host, ai: &Ai) {
         let wv = prof(w, p, P_B3C);
         let mut leave = false;
         if d == NONE {
-            // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, no grudge between Gary and Larry.
+            // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, no grudge between two Roachburn kids.
             if wv != NONE && count(w, wv) != 0 && !crate::perks::sibling_pair(p, wv) {
                 prof_put(w, p, P_DISLIKES, wv);
             }
@@ -177,6 +177,7 @@ fn departures(w: *mut Ja1World, h: *const Ja1Host, ai: &Ai) {
                     gone[k as usize] = d;
                     left = true;
                     murder_absorb_kill(w, k, j);
+                    ai.kid_dies(j as usize);
                     sol_put(w, j, HP_MAX, 0);
                     merc_leaves(w, h, j, 0);
                     sol_put(w, j, IN_CUR_SECTOR, 0);
@@ -199,6 +200,7 @@ fn departures(w: *mut Ja1World, h: *const Ja1Host, ai: &Ai) {
                     murdered.push(v);
                     left = true;
                     murder_absorb_kill(w, k, j);
+                    ai.kid_dies(j as usize);
                     sol_put(w, j, HP_MAX, 0);
                     merc_leaves(w, h, j, 0);
                     sol_put(w, j, IN_CUR_SECTOR, 0);

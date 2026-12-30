@@ -13,7 +13,7 @@ if xdpyinfo -display "$D" >/dev/null 2>&1; then exit 0; fi
 if [ "$1" = --watch ]; then
   DISPLAY=${REAL_DISPLAY:-:0} setsid Xephyr "$D" -screen 700x460 -title "JA1 ($D)" -nolisten tcp >/tmp/xephyr$n.log 2>&1 &
 else
-  setsid Xvfb "$D" -screen 0 700x460x24 -nolisten tcp >/tmp/xvfb$n.log 2>&1 &
+  setsid Xvfb "$D" -noreset -screen 0 700x460x24 -nolisten tcp >/tmp/xvfb$n.log 2>&1 &
 fi
 for i in $(seq 1 40); do xdpyinfo -display "$D" >/dev/null 2>&1 && exit 0; sleep 0.25; done
 echo "display $D did not come up" >&2; exit 1

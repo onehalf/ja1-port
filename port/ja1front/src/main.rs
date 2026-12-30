@@ -16,8 +16,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use ja1front::{eprint, print, println}; // a failed write is ignored (lib.rs)
 use ja1front::{palette, render_view, sector_tileset};
-/// The game ends: a changed volume goes into ja1.cfg first (Insert #14709 part 2), then the process exits.
+/// The game ends: the open lines of the event log (#143) and a changed volume (ja1.cfg, Insert #14709 part 2) go out
+/// first, then the process exits.
 pub(crate) fn exit(code: i32) -> ! {
+    ja1front::events::exit_flush(code);
     ja1front::sound::save_kept_volumes();
     std::process::exit(code)
 }
@@ -281,10 +283,10 @@ fn play(iso: &str, exe: &str, save: &str, seed: u32, png_out: Option<String>) ->
     }
     #[cfg(feature = "gui")]
     {
-        let (to_menu, g) = play_window(iso, exe, &title, &mut e, &mut screen, &pal, c0, r0, save_dir(Some(save)), gfx(&title, iso, exe), false, false);
-        if to_menu {
+        let (end, g) = play_window(iso, exe, &title, &mut e, &mut screen, &pal, c0, r0, save_dir(Some(save)), gfx(&title, iso, exe), false, false);
+        if end != app::play_state::PlayEnd::Closed {
             // ending.md "Game end" step 4 (and Leave): the main menu opens.
-            menu_loop(iso, exe, save_dir(Some(save)), g, Some(e.world), ja1front::world::start_seed());
+            menu_loop(iso, exe, save_dir(Some(save)), g, Some(e.world), ja1front::world::start_seed(), end == app::play_state::PlayEnd::Resume);
         }
     }
     #[cfg(not(feature = "gui"))]
@@ -572,6 +574,7 @@ pub(crate) fn desk_numbers_key(w: &ja1front::world::World) -> (Vec<u8>, Vec<u8>,
 fn main() {
     attach_console();
     crash_hook();
+    ja1front::logout::start(); // the log lines go out in a thread of their own
     // Insert #14698 A5 check: smoke step crash_file plants a panic here.
     if std::env::var("JA1_PANIC_TEST").as_deref() == Ok("1") {
         panic!("JA1_PANIC_TEST planted panic");
@@ -624,6 +627,7 @@ fn main() {
         if let Some(d) = &me {
             let _ = std::env::set_current_dir(d);
         }
+        ja1front::gamecfg::start_file(); // (before start_setup_on and game_dir read ja1.cfg)
         if argv.is_empty() && ja1front::config::start_setup_on() {
             argv.push("--setup".into());
         } else if argv.is_empty() {
@@ -633,6 +637,7 @@ fn main() {
         }
         argv.splice(0..0, [iso, exe]);
     }
+    ja1front::gamecfg::start_file(); // #139: a missing ja1.cfg comes back from its copy
     if argv.iter().any(|a| a == "--setup") {
         let p: Vec<&String> = argv.iter().filter(|a| *a != "--setup").collect();
         if p.len() != 2 {
@@ -641,12 +646,13 @@ fn main() {
         version_gate(p[1]);
         setup(p[0], p[1]);
     }
-    ja1front::config::load_into_env();
+    ja1front::config::load_into_env(ja1front::gamecfg::start_dir(&argv).as_deref());
     ja1front::config::guns_into_env(); // before the Deadly Games test below, which turns off the parts without files
     // #43 dg_mercs / dg_voices / dg_faces: each mod reads its files from the game folder (beside JA.EXE, made by
     // `./t dgconvert`); without them it stays off, before anything reads the switch (ja1logic::dg_mercs_on reads it
     // once). Insert #14013: config::dg_missing is the one rule (the setup page dims the same rows).
     for (key, env) in [("dg_mercs", "JA1_DG_MERCS"), ("dg_voices", "JA1_DG_VOICES"), ("dg_faces", "JA1_DG_FACES"),
+                       ("dg_lines", "JA1_DG_LINES"),
                        ("burst", "JA1_BURST"), ("micky", "JA1_MICKY"), ("more_barks", "JA1_MORE_BARKS")] {
         if std::env::var(env).is_ok_and(|v| v == "1") {
             let dir = argv.get(1).and_then(|e| std::path::Path::new(e).parent().map(|d| d.to_path_buf()));

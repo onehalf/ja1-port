@@ -285,6 +285,19 @@ struct Chan {
     looped: bool,
 }
 
+/// Mod dg_lines: line `q` of the merc in `slot` (profile `p`), said on `day`, from tick `from` on and not after `until`.
+struct DgLine {
+    slot: usize,
+    p: u8,
+    q: i32,
+    day: i32,
+    from: u64,
+    until: u64,
+}
+/// The line starts this many ticks (10 ms) after its event, and waits this long for another voice to end.
+const DG_LINE_DELAY: u64 = 50;
+const DG_LINE_WAIT: u64 = 200;
+
 /// #130 sound quality, front-end rule (not the original's): Classic = the nearest byte (the original's mix), Clean = a
 /// windowed sinc that removes the false tones of the byte repeat. Setup row `sound_quality` (JA1_SOUND_QUALITY),
 /// default Clean; `classic` = Classic. Read once. The unit tests keep Classic unless the variable says `clean` (the
@@ -445,12 +458,12 @@ pub fn preload_speech(dir: &std::path::Path, iso: &str, team: &[u8]) -> Option<s
                     let _ = crate::datacache::file(&dir.join("DGALT").join("DAY").join(&name));
                 }
                 if crate::barks::on() {
-                    if let (Some(sub), Some(barks)) = (crate::barks::pack_dir(crate::barks::pack()), crate::barks::barks_dir(&dir)) {
-                        let p = barks.join(sub).join(&name);
-                        if crate::datacache::file(&p).is_err() && sub == "s2pro" {
-                            let _ = crate::datacache::file(&barks.join(&name));
-                        }
+                    if let Some(barks) = crate::barks::barks_dir(&dir) {
+                        let _ = crate::datacache::file(&barks.join(&name));
                     }
+                }
+                if ja1logic::dglines::on() {
+                    let _ = crate::datacache::file(&dir.join("DGALT").join("LINES").join(&name));
                 }
                 if ja1logic::perks::merc_perks_on() && k as u8 == ja1logic::perks::LARRY {
                     let _ = crate::datacache::file(&dir.join("DGALT").join("PERKS").join(&name));
@@ -495,6 +508,9 @@ pub struct Sound {
     cry: Option<Sample>,
     cry_chan: Option<Chan>,
     speech: Option<Chan>,
+    /// Mod dg_lines: the line that waits for a free moment, and the sample of the last merc bark.
+    dg_line: Option<DgLine>,
+    bark: Option<Arc<Vec<u8>>>,
     /// `render_add`: the wall time of the voice's first buffer and the output samples given out since then.
     speech_clock: Option<(std::time::Instant, u64)>,
     /// What the lip clock reads of the voice on the speech channel, when it holds a cry sample part (lip_bytes).
@@ -699,6 +715,56 @@ impl Sound {
         self.sunset = None;
         self.cry_chan = None;
         self.speech = None;
+        self.dg_line = None;
+    }
+
+    /// Mod dg_lines: the merc in `slot` (profile `p`) wants to say line `q`. One line waits at a time, the first one.
+    pub fn dg_line(&mut self, slot: usize, p: u8, q: i32, day: i32) {
+        if self.dg_line.is_none() && !self.fx_off {
+            let from = self.passes + DG_LINE_DELAY;
+            self.dg_line = Some(DgLine { slot, p, q, day, from, until: from + DG_LINE_WAIT });
+        }
+    }
+
+    /// The waiting line of `slot` (None = of anybody) does not play.
+    pub fn dg_line_cancel(&mut self, slot: Option<usize>) {
+        if self.dg_line.as_ref().is_some_and(|l| slot.is_none_or(|s| s == l.slot)) {
+            self.dg_line = None;
+        }
+    }
+
+    /// The effect channel that the next effect takes; `merc_bark` with it after the start: that sample is a merc's voice.
+    pub fn free_chan(&self) -> Option<usize> {
+        self.chans.iter().position(|c| c.is_none())
+    }
+    pub fn merc_bark(&mut self, k: Option<usize>) {
+        if let Some(c) = k.and_then(|k| self.chans[k].as_ref()) {
+            self.bark = Some(c.s.data.clone());
+        }
+    }
+
+    /// A merc talks now: the speech channel, a cry or a bark.
+    fn voice_on(&self) -> bool {
+        self.speech.is_some() || self.cry_chan.is_some()
+            || self.bark.as_ref().is_some_and(|b| self.chans.iter().flatten().any(|c| Arc::ptr_eq(&c.s.data, b)))
+    }
+
+    /// Each pass: the waiting line starts when nobody talks, or its time is over.
+    fn dg_line_step(&mut self) {
+        let Some(l) = self.dg_line.take() else { return };
+        if self.passes < l.from || self.passes <= l.until && self.voice_on() {
+            self.dg_line = Some(l);
+            return;
+        }
+        let Some(dir) = self.dir.clone().filter(|_| self.passes <= l.until + DG_LINE_DELAY && !self.voice_on()) else { return };
+        let Some(d) = crate::dgvoice::line_voice(&dir, l.p, l.q) else { return };
+        let name = format!("{}DG{}", l.p, l.q);
+        self.started.push(format!("quote:{}", name));
+        self.lip_view = None;
+        self.speech = Some(Chan::new(Sample { name, data: Arc::new(d) }, RATE as i32, QUOTE_VOL, 1));
+        crate::dgvoice::line_said(l.day, l.p, l.q);
+        let text = crate::dgvoice::line_record(&dir, l.p, l.q).and_then(|r| crate::eventlog::quote_words(l.p, &r)).unwrap_or_default();
+        crate::events::out(&format!("ev line merc {} dg {} {}", l.slot, l.q, text));
     }
 
     /// SAB op 56 (ending.md): effect slot `slot` holds the raw sample `data` (None: the slot is empty).
@@ -716,6 +782,7 @@ impl Sound {
             return;
         }
         self.started.push(format!("speech:{}", name));
+        self.dg_line = None;
         self.lip_view = None;
         self.speech = Some(Chan::new(Sample { name: name.to_string(), data: Arc::new(data.to_vec()) }, rate, vol, 1));
     }
@@ -829,13 +896,13 @@ impl Sound {
     }
 
     /// Op 65 merc bark with optional `more_barks` variation (regular or strained when hurt/winded).
-    /// Dedicated `_S*` strained takes play at 11025 Hz instead of the slowed rate.
+    /// A take of the voice pack plays at 11025 Hz; the slowed `rate` is for the 1994 bark.
     pub fn bark_sfx(&mut self, p: u8, c: i32, fx: i32, is_strained: bool, rate: i32, vol: i32) {
         if crate::barks::on() && (0..4).contains(&c) {
             if let Some(dir) = self.dir.clone() {
                 let base = self.effects.get(fx as usize).cloned().flatten();
-                if let Some((sample, native_strained)) = crate::barks::pick_tactical(&dir, p, c as usize, is_strained, base) {
-                    let play_rate = if native_strained { crate::barks::RATE } else { rate };
+                if let Some((sample, from_pack)) = crate::barks::pick_tactical(&dir, p, c as usize, is_strained, base) {
+                    let play_rate = if from_pack { crate::barks::RATE } else { rate };
                     self.start(sample, play_rate, vol, 1);
                     return;
                 }
@@ -1018,7 +1085,8 @@ impl Sound {
                             let is_strained = (0..8).find_map(|k| {
                                 let r = soldiers.get(k * 512..k * 512 + 512)?;
                                 (r[0x182] != 0 && r[0x179] == p)
-                                    .then(|| crate::barks::strained(r[0x183] as i8 as i32, r[0x18A] as i8 as i32))
+                                    .then(|| crate::barks::condition(r))
+                                    .map(|(h, e)| crate::barks::strained(h, e))
                             }).unwrap_or(false);
                             if let Some(s) = crate::barks::pick_cry(&dir, p, c as usize, is_strained, self.cry.clone()) {
                                 self.cry = Some(s);
@@ -1215,6 +1283,7 @@ impl Sound {
     /// The speech channel plays the voices of quotes `qs` (volume QUOTE_VOL) in turn, 1000 ms apart (panel.md "The guide's and
     /// Brenda's balloons", second quote); a quote without a voice is left out.
     pub fn cat_quotes(&mut self, cat: &str, p: u8, qs: &[i32]) {
+        self.dg_line = None;
         let mut data = Vec::new();
         let mut names = Vec::new();
         let mut lip = Vec::new();
@@ -1282,6 +1351,7 @@ impl Sound {
     /// `ticks` ticks of the play loop, 10 ms of sound each.
     pub fn pass(&mut self, ticks: u32) {
         self.passes += ticks as u64;
+        self.dg_line_step();
         let target = self.passes * RATE as u64 / 100;
         // music.md "Output": without a window's music device the music joins this mix.
         let mut music = vec![0i32; target.saturating_sub(self.made) as usize];
@@ -1391,6 +1461,11 @@ pub fn door_base(big: i32, r: i32, phase: i32) -> Option<String> {
     Some(format!("{}_{}{}", p, if big != 0 { "PD" } else { "DR" }, act))
 }
 
+/// The rate of a soldier's own sound for health `h` and energy `e` (sound.md, op 65).
+pub fn slot_rate(h: i32, e: i32) -> i32 {
+    if h < 50 || e < 60 { 0x2B11 - 5 * (50 - h) - 5 * (60 - e) } else { 0x2B11 }
+}
+
 pub fn effect_slot(soldiers: &mut [u8], k: i32, c: i32) -> Option<(i32, i32, i32)> {
     let k = k as u8 as usize;
     let c = c as u8 as i32;
@@ -1410,7 +1485,7 @@ pub fn effect_slot(soldiers: &mut [u8], k: i32, c: i32) -> Option<(i32, i32, i32
         (0x2D + 4 * k as i32 + c, 0x32)
     };
     let (h, e) = (rec[0x183] as i8 as i32, rec[0x18A] as i8 as i32);
-    let rate = if h < 50 || e < 60 { 0x2B11 - 5 * (50 - h) - 5 * (60 - e) } else { 0x2B11 };
+    let rate = slot_rate(h, e);
     // the effect number is a byte; effect 0 plays nothing
     let effect = effect & 0xFF;
     if effect == 0 {

@@ -4,7 +4,7 @@
 //! - `.DGM` the Deadly Games merc records (#43, dgsave.rs),
 //! - `.FND` the trait FOUND bits and trait states (#76, perksave.rs),
 //! - `.DLG` the DAY LOG (#103, daylog.rs),
-//! - `.GUN` the campaign seed of the new guns and the marks of our guns in the team store and of mercs who left,
+//! - `.GUN` the campaign seed of the new guns, their sure finds that are done, and the marks of our guns in the team store and of mercs who left,
 //!   the stored rounds of `ammo_types` (#123, gunsave.rs),
 //! - `QUICK.STS` the day stats of QUICK.SAV only (#73, dayloop.rs; written by the quick save itself, not here).
 //!
@@ -30,12 +30,13 @@ pub fn after_load(path: &Path, save: &[u8], soldiers: &[u8], profiles: &mut [u8]
 }
 
 /// Insert #16326 part 5: what the side files hold and the world does not: the trait states, the DAY LOG, the campaign
-/// seed, the guns of the mercs who left, the guns in the store that a switch hides and the rounds stored with the guns. A world that is kept for "Restart this day" or "Abort this day" carries the state of the same moment
+/// seed, the sure finds that are done, the guns of the mercs who left, the guns in the store that a switch hides and the rounds stored with the guns. A world that is kept for "Restart this day" or "Abort this day" carries the state of the same moment
 /// (World::side), so the two go back together, with no file.
 pub struct State {
     perks: Vec<(u8, Vec<u8>)>,
     log: crate::daylog::Log,
     seed: u32,
+    finds: u32,
     left: Vec<(u8, [u8; 10])>,
     hidden: Vec<([u8; 3], u8)>,
     visit: Option<ja1logic::micky::Visit>,
@@ -49,6 +50,7 @@ impl State {
             perks: crate::perksave::chunks(),
             log: crate::daylog::get(),
             seed: ja1logic::guns::campaign(),
+            finds: ja1logic::guns::finds_done(),
             left: ja1logic::guns::left(),
             hidden: crate::gunsave::hidden(),
             visit: ja1logic::micky::visit(),
@@ -61,9 +63,7 @@ impl State {
     pub fn put(&self, soldiers: &[u8]) {
         crate::perksave::put_back(&self.perks);
         crate::daylog::put_back(&self.log, soldiers);
-        if crate::gunsave::seeded() {
-            ja1logic::guns::campaign_set(self.seed);
-        }
+        crate::gunsave::campaign_back(self.seed, self.finds);
         ja1logic::guns::left_set(self.left.clone());
         crate::gunsave::hidden_set(self.hidden.clone());
         ja1logic::micky::visit_set(self.visit);

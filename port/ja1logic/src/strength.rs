@@ -77,6 +77,12 @@ impl Ai {
             m += crate::perks::bastion_ap(self.rd8_of(r, 0x179), self.armour_worn(r), self.armour(r));
             // Insert #15515 part 6: Jimmy's In and Out buff after a picked lock.
             m += crate::perks::in_out_buff_ap(self.rd8_of(r, 0x179), self.rd8_of(r, 0x192));
+            // Insert #17197 part 2: Larry's Roach Motel.
+            if self.rd8_of(r, 0x179) == crate::perks::LARRY {
+                m += crate::perks::motel_ap(crate::perks::LARRY, self.motel());
+            }
+            // Insert #17197 part 4: Leon's Papa Roach.
+            m += self.papa_roach(r).1;
         }
         m
     }

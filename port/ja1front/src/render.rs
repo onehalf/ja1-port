@@ -167,6 +167,8 @@ pub struct SoldierTexts<'a> {
     pub lit: u8,
     pub named: u8,
     pub dmg_text: &'a [u8],
+    /// The boxes of the hit numbers drawn in this frame (hitnum.rs).
+    pub boxes: Vec<crate::hitnum::Rect>,
 }
 
 struct Buf(Vec<u8>);
@@ -280,7 +282,9 @@ impl<'a> Scene<'a> {
             for s in (0..16).chain(40..48) {
                 let Some(r) = recs.get(s * REC..(s + 1) * REC) else { continue };
                 // Mods gun_roles and burst: the other bullets of a shot, and the trail behind each one (shotpic.rs).
-                let muzzle = ja1logic::guns::muzzle(s).filter(|_| r[0x1BF] == 3);
+                // The gun of a short merc look is lower: the trail starts there.
+                let step = sd.env.gun_step(s, r);
+                let muzzle = ja1logic::guns::muzzle(s).filter(|_| r[0x1BF] == 3).map(|m| crate::shotpic::moved(m, step));
                 let bullet = |buf: &mut Buf, j: usize, sprite: u8, x: i32, y: i32| {
                     let (mut x, mut y) = (x, y);
                     if let Some(m) = &muzzle {
@@ -300,10 +304,13 @@ impl<'a> Scene<'a> {
                 }
             }
             // The spark and the smoke at the muzzle: an enemy out of sight shows none.
-            for f in ja1logic::guns::flashes() {
-                if !recs.get(f.slot * REC..(f.slot + 1) * REC).is_some_and(|r| crate::soldier::in_sight(r, f.slot, &sd.env)) {
+            for mut f in ja1logic::guns::flashes() {
+                let Some(r) = recs.get(f.slot * REC..(f.slot + 1) * REC) else { continue };
+                if !crate::soldier::in_sight(r, f.slot, &sd.env) {
                     continue;
                 }
+                let step = sd.env.gun_step(f.slot, r);
+                f.at = (f.at.0 + step.0, f.at.1 + step.1);
                 self.dots(buf, &crate::shotpic::smoke(&f));
                 if let Some(n) = crate::shotpic::spark(f.age) {
                     self.world_sprite(buf, n, f.at.0 - 8, f.at.1 - 7);
@@ -429,9 +436,12 @@ impl<'a> Scene<'a> {
             }
         } else {
             let (hx, hy) = (x + s16(0xD8), y + s16(0xDA));
-            if hy < 14 * self.rows + 28 && hx > 32 && hy > 28 {
-                let k = 5 * slot as usize;
-                let t = tx.dmg_text.get(k..(k + 5).min(tx.dmg_text.len())).unwrap_or(&[]).to_vec();
+            let k = 5 * slot as usize;
+            let t = tx.dmg_text.get(k..(k + 5).min(tx.dmg_text.len())).unwrap_or(&[]).to_vec();
+            // The sum of a shotgun shot or a burst: its hits have their own numbers (hitnum.rs, after the cursor pass).
+            let split = crate::hitnum::shows_sum(&ja1logic::guns::hit_numbers(), slot as usize, &t);
+            if crate::hitnum::in_window(hx, hy, self.rows) && !split {
+                tx.boxes.push(crate::hitnum::text_box(tx.font1, &t, hx, hy));
                 cursor::text(buf, tx.font1, &mut tx.table0, &t, hx, hy, false, 0xFF, 1, false);
             }
         }
@@ -439,6 +449,23 @@ impl<'a> Scene<'a> {
             let n: Vec<u8> = rec[0x16E..0x177].iter().copied().take_while(|&b| b != 0).collect();
             cursor::text(buf, tx.font0, &mut tx.table0, &n, x + w / 2, y + 0x12, true, 0xFF, 1, true);
         }
+    }
+
+    /// The hit numbers of shotgun shots and bursts (hitnum.rs) on soldiers in sight and in the window: box and text.
+    fn hit_numbers(&self) -> Vec<(crate::hitnum::Rect, Vec<u8>)> {
+        let Some(sd) = &self.soldiers else { return vec![] };
+        let Some(tx) = &sd.texts else { return vec![] };
+        let (recs, tx) = (sd.records.borrow(), tx.borrow());
+        let view = (WIN_X, WIN_Y, 16 * self.cols, 14 * self.rows);
+        ja1logic::guns::hit_numbers()
+            .iter()
+            .filter(|n| recs.get(n.to * REC..(n.to + 1) * REC).is_some_and(|r| crate::soldier::in_sight(r, n.to, &sd.env)))
+            .filter_map(|n| {
+                let at = (n.at.0 - 16 * self.c0 + WIN_X, n.at.1 - 14 * self.r0 + WIN_Y);
+                let t = format!("-{}", n.damage).into_bytes();
+                crate::hitnum::place(tx.font1, &t, n, at, view).map(|b| (b, t))
+            })
+            .collect()
     }
 
     /// The whole back buffer (384 x 854) after the four steps. The port redraws the panel instead of retaining
@@ -635,7 +662,8 @@ impl<'a> Scene<'a> {
         if let Some(fx) = &self.fx {
             self.effects(&mut buf, fx);
         }
-        // Cursor pass: the last step.
+        let numbers = self.hit_numbers();
+        // Cursor pass: the last step of 1.13b.
         if let (Some(sc), Some(env)) = (&self.cursor, cenv.as_mut()) {
             let mut st = sc.st.borrow_mut();
             static NO_MAP: [u8; 3136 * 8] = [0; 3136 * 8];
@@ -647,13 +675,49 @@ impl<'a> Scene<'a> {
             let hand = x == 0xB5 && st.mode == 1
                 && self.tilemap.is_some_and(|m| ja1logic::ai::gates::shows_hand(self.sector.wrapping_sub(1), m, st.tile));
             st.value = if hand { 0x94 } else { x };
+            // The health word (or the name) of the hovered soldier gives way to a hit number.
+            if let Some(tx) = self.soldiers.as_ref().and_then(|sd| sd.texts.as_ref()) {
+                let mut tx = tx.borrow_mut();
+                tx.boxes.extend(numbers.iter().map(|n| n.0));
+                crate::hitnum::SEEN.with(|s| *s.borrow_mut() = (tx.boxes.clone(), None));
+                if st.label_x >= 0 && crate::hitnum::on() {
+                    let l = crate::hitnum::label_box(sc.font0, &st.label, st.label_x as i32, st.label_y as i32);
+                    let waits = tx.boxes.iter().any(|b| crate::hitnum::touch(*b, l));
+                    if waits {
+                        st.label_x = -1;
+                    }
+                    crate::hitnum::SEEN.with(|s| s.borrow_mut().1 = Some(st.label_x < 0));
+                }
+            }
             cursor::cursor_pass(&mut buf.0, &self.ts.sprites, env, &mut st, marks, self.ground);
             st.value = x;
+        }
+        // Mods gun_roles and burst: the numbers of the pellets and bullets, over the trees, the cursor and the marks.
+        if let Some(tx) = self.soldiers.as_ref().and_then(|sd| sd.texts.as_ref()) {
+            let tx = &mut *tx.borrow_mut();
+            for (b, t) in &numbers {
+                cursor::text(&mut buf.0, tx.font1, &mut tx.table0, t, b.0, b.1, false, 0xFF, 1, false);
+            }
         }
         if let (Some(v), Some(sd)) = (&self.portraits, &self.soldiers) {
             v.borrow_mut().draw(&mut buf.0, &mut sd.records.borrow_mut());
         }
         self.view_lines(&mut buf.0, (16 * self.cols) as usize, (14 * self.rows) as usize);
+        // Mod aim_chance: over everything, and clear of the other texts.
+        if let Some(sc) = &self.cursor {
+            let st = sc.st.borrow();
+            let mut texts: Vec<_> = self.lines.iter().map(|(f, t, x, y, _)| crate::hitnum::centred_box(f, t, *x, *y)).collect();
+            if st.label_x >= 0 {
+                texts.push(crate::hitnum::label_box(sc.font0, &st.label, st.label_x as i32, st.label_y as i32));
+            }
+            if let Some(tx) = self.soldiers.as_ref().and_then(|sd| sd.texts.as_ref()) {
+                texts.extend(&tx.borrow().boxes);
+            }
+            texts.retain(|b| b.2 > 0);
+            cursor::aim_label(&mut buf.0, sc.font0, &st, (16 * self.cols, 14 * self.rows), &texts);
+        } else {
+            cursor::aim_label_none();
+        }
         buf.0
     }
 
@@ -1143,7 +1207,7 @@ mod tests {
                 (rec[0x1A1], rec[0x9C]) = (1, 50);
                 rec[0x116..0x118].copy_from_slice(&((16 * sc + 8) as u16).to_le_bytes());
                 rec[0x118..0x11A].copy_from_slice(&((14 * sr + 7) as u16).to_le_bytes());
-                let env = SoldierEnv { bank: &bank, remap: &remap, seen: &[], show_all: true, viewer: 0xFF, selected: 0xFF, shade: 2 };
+                let env = SoldierEnv { bank: &bank, remap: &remap, seen: &[], show_all: true, viewer: 0xFF, selected: 0xFF, shade: 2, looks: None };
                 let sd = SceneSoldiers { env, records: RefCell::new(&mut rec), script_words: &[0], texts: None };
                 let w = Scene { common: c, exe: &e, ts: t, sector: 38, c0: 5, r0: 5, cols: 14, rows: 12, tilemap: Some(&m),
                                 soldiers: Some(sd), cursor: None, lines: Vec::new(), portraits: None, fx: None,

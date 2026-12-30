@@ -833,7 +833,7 @@ pub(crate) fn play_events(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> Loo
             Event::KeyDown { keycode: Some(k), keymod, .. } if key_way(k == Keycode::Escape, st.play.left, st.play.wait.is_some()) == KeyWay::Tactical => {
                 use ja1front::tactkeys::{self, Route};
                 let Some((first, second)) = dos_key_of(k, keymod) else { continue };
-                let g = window_gates(&st.e.world, st.play.pause.paused, st.play.day.save_dir.as_ref().is_some_and(|d| ja1front::iso::any_case(&d.join("QUICK.SAV")).exists()));
+                let g = window_gates(&st.e.world, st.play.pause.paused, ja1front::restorelist::can_restore(st.play.day.save_dir.as_deref()));
                 if tactkeys::clears_marks(g.mode) {
                     st.e.world.update.spotted = 0x40;
                     st.e.world.update.view_tile = 0xC41;

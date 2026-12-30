@@ -42,15 +42,15 @@ pub fn log_line(s: &str) {
     err_text(format_args!("{}\n", s));
 }
 
-/// The text on stdout / stderr; a failed write is ignored (the `println!` family of this crate, lib.rs).
+/// The text on stdout / stderr; a failed write is ignored (the `println!` family of this crate, lib.rs). The stderr text
+/// goes out in a thread of its own (logout.rs).
 pub fn out_text(a: std::fmt::Arguments) {
     use std::io::Write;
     let _ = std::io::stdout().lock().write_fmt(a);
 }
 
 pub fn err_text(a: std::fmt::Arguments) {
-    use std::io::Write;
-    let _ = std::io::stderr().lock().write_fmt(a);
+    crate::logout::err(a.to_string());
 }
 
 /// Hands `rec` to `put` until all bytes are out (`put` returns how many it took). False: `put` took none.
@@ -255,6 +255,7 @@ pub fn fault_record(f: &Fault) {
 /// The panic hook's record: the same head, then the message with its place and the backtrace. Returns the path
 /// (None: the record is not in the file, so nothing may name it).
 pub fn panic_record(msg: &str, backtrace: &str) -> Option<std::path::PathBuf> {
+    crate::logout::flush();
     let s = SETUP.get()?;
     let mut mem = vec![0u8; 12288];
     let mut out = Buf::new(&mut mem);
@@ -309,6 +310,7 @@ pub fn install(crash: &std::path::Path) {
 pub fn test_point() {
     let Ok(k) = std::env::var("JA1_CRASH_TEST") else { return };
     log_line(&format!("crash test {}", k));
+    crate::logout::flush();
     // JA1_CRASH_WAIT=FILE: wait (at most 30 s) until FILE exists, so a test can replace the program file first.
     if let Some(w) = std::env::var_os("JA1_CRASH_WAIT") {
         let w = std::path::PathBuf::from(w);

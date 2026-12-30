@@ -6,6 +6,8 @@
 //!   keeps the marks that it does not show (`HIDDEN`).
 //! - the marks of the guns of each merc who left the team (guns::left). His profile holds only the types.
 //! - the visit of the gun dealer (mod `micky`, micky::Visit): what is left of his goods.
+//! - the sure finds of mod `more_guns` that lie on a map or that the player got (guns::finds_done). A run with the switch
+//!   off keeps them, and the seed with them.
 //! - the rounds of mod `ammo_types` (ammo::Kept): those that are stored with a gun, and the type and number of the guns in
 //!   the store and of mercs who left.
 //!
@@ -15,16 +17,17 @@
 //! file with no visit stays version 3); version 5 = version 3 + u8 0 or 1 and the 6 bytes of a visit, u16 n and n stored
 //! rounds of 5 bytes (u16 = the number of the gun, box type, round type, count), u16 n and n guns of 6 bytes (ammo::Away);
 //! a file with no such rounds stays version 3 or 4; version 6 = version 5 with 2 more bytes in the visit (the type of his
-//! ammo box, the special boxes that he sold), only when one of them is not 0. Written with `more_guns` or `micky` on, or with a mark to keep. A game that never
+//! ammo box, the special boxes that he sold), only when one of them is not 0;
+//! version 7 = version 6 with u32 finds at the end, only when they are not 0. Written with `more_guns` or `micky` on, or with something to keep. A game that never
 //! had a gun of ours has no file with the switches off.
 use ja1logic::ammo::{table, table_set, Kept, Stored};
-use ja1logic::guns::{campaign, campaign_set, kept_mark, left, left_set, more_guns_on, store_type};
+use ja1logic::guns::{campaign, campaign_set, finds_done, finds_set, FIND_BITS, kept_mark, left, left_set, more_guns_on, store_type};
 use ja1logic::micky::{micky_on, visit, visit_set, Visit};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 const MAGIC: &[u8; 6] = b"JA1GUN";
-const VERSION: u16 = 6;
+const VERSION: u16 = 7;
 /// The size of version 1, and where the marks start from version 2 on.
 const SIZE: usize = 6 + 2 + 8 + 4;
 
@@ -71,18 +74,28 @@ struct Side {
     left: Vec<(u8, [u8; 10])>,
     visit: Option<Visit>,
     ammo: Kept,
+    finds: u32,
 }
 
 /// Does this run use the campaign seed?
-pub fn seeded() -> bool {
+fn seeded() -> bool {
     more_guns_on() || micky_on()
 }
 
-fn side_bytes(save: &[u8], seed: u32, marks: &[(u16, u8)], left: &[(u8, [u8; 10])], visit: Option<Visit>, ammo: &Kept) -> Vec<u8> {
+/// The seed and the finds of a loaded game, or of a copy that goes back. The seed counts when this run uses it, or when
+/// finds hang on it: the places of the other finds come from it when the switch is on again.
+pub fn campaign_back(seed: u32, finds: u32) {
+    finds_set(finds);
+    if seeded() || finds != 0 {
+        campaign_set(seed);
+    }
+}
+
+fn side_bytes(save: &[u8], seed: u32, marks: &[(u16, u8)], left: &[(u8, [u8; 10])], visit: Option<Visit>, ammo: &Kept, finds: u32) -> Vec<u8> {
     let rounds = *ammo != Kept::default();
     let mut v = MAGIC.to_vec();
-    let special = visit.is_some_and(|x| (x.kind, x.sold) != (0, 0));
-    v.extend((if special { VERSION } else if rounds { 5 } else { 3 + visit.is_some() as u16 }).to_le_bytes());
+    let special = finds != 0 || visit.is_some_and(|x| (x.kind, x.sold) != (0, 0));
+    v.extend((if finds != 0 { VERSION } else if special { 6 } else if rounds { 5 } else { 3 + visit.is_some() as u16 }).to_le_bytes());
     v.extend(crate::dayloop::fnv(save).to_le_bytes());
     v.extend(seed.to_le_bytes());
     v.extend((marks.len() as u16).to_le_bytes());
@@ -116,6 +129,9 @@ fn side_bytes(save: &[u8], seed: u32, marks: &[(u16, u8)], left: &[(u8, [u8; 10]
             v.extend(key);
             v.extend(b);
         }
+    }
+    if finds != 0 {
+        v.extend(finds.to_le_bytes());
     }
     v
 }
@@ -162,6 +178,11 @@ fn parse(save: &[u8], b: &[u8]) -> Option<Side> {
         ammo.stored = rows(5)?.chunks_exact(5).map(|s| Stored { num: u16::from_le_bytes([s[0], s[1]]), ammo: s[2], kind: s[3], n: s[4] }).collect();
         ammo.away = rows(6)?.chunks_exact(6).map(|a| ([a[0], a[1], a[2]], [a[3], a[4], a[5]])).collect();
     }
+    let mut finds = 0;
+    if version >= 7 {
+        let (x, r) = rest.split_at_checked(4)?;
+        (finds, rest) = (u32::from_le_bytes(x.try_into().ok()?) & FIND_BITS, r);
+    }
     if !(1..=VERSION).contains(&version) || !rest.is_empty() {
         return None;
     }
@@ -171,6 +192,7 @@ fn parse(save: &[u8], b: &[u8]) -> Option<Side> {
         left: left.chunks_exact(11).map(|m| (m[0], std::array::from_fn(|i| m[1 + i]))).collect(),
         visit,
         ammo,
+        finds,
     })
 }
 
@@ -210,6 +232,7 @@ pub fn new_game() {
     hidden_set(vec![]);
     visit_set(None);
     table_set(Kept::default());
+    finds_set(0);
     if seeded() {
         campaign_set(crate::world::start_seed());
     }
@@ -224,18 +247,17 @@ fn kept_visit(v: Option<Visit>) -> Option<Visit> {
 /// After a save `save` with the team store `stash` was written to `path` (sidesave::after_write).
 pub fn after_write(path: &Path, save: &[u8], stash: &[[u8; 3]]) {
     let (m, left, ammo, visit) = (marks(stash, &hidden()), left(), table().for_store(stash), kept_visit(visit()));
-    if seeded() || visit.is_some() || ammo != Kept::default() || !m.is_empty() || left.iter().any(|e| e.1 != [0; 10]) {
-        let seed = if seeded() { campaign() } else { 0 };
-        crate::savewrite::write_side(&side_path(path), &side_bytes(save, seed, &m, &left, visit, &ammo));
+    let finds = finds_done();
+    if seeded() || finds != 0 || visit.is_some() || ammo != Kept::default() || !m.is_empty() || left.iter().any(|e| e.1 != [0; 10]) {
+        let seed = if seeded() || finds != 0 { campaign() } else { 0 };
+        crate::savewrite::write_side(&side_path(path), &side_bytes(save, seed, &m, &left, visit, &ammo, finds));
     }
 }
 
 /// After the save bytes `save` from `path` went into a world (sidesave::after_load).
 pub fn after_load(path: &Path, save: &[u8]) {
     let side = read(path, save);
-    if seeded() {
-        campaign_set(seed_of(save, side.as_ref()));
-    }
+    campaign_back(seed_of(save, side.as_ref()), side.as_ref().map_or(0, |s| s.finds));
     visit_set(kept_visit(side.as_ref().and_then(|s| s.visit)));
     let side = side.unwrap_or_default();
     // Insert #16420: the Snub is gone; a merc who took one along has a plain .38
@@ -263,12 +285,30 @@ pub fn retire_snubs(soldiers: &mut [u8], ground: &mut [u8], tmp_files: &mut [Opt
 mod tests {
     use super::*;
 
+    /// With nothing to keep, a save gets no side file; a gun of ours that a merc took along makes one.
+    #[test]
+    fn a_plain_save_has_no_side_file() {
+        crate::sidesave::run_alone("gunsave::tests::a_plain_save_has_no_side_file", || {
+            let p = std::env::temp_dir().join(format!("ja1_plain_{}.SAV", std::process::id()));
+            let _ = std::fs::remove_file(side_path(&p));
+            for gone in [vec![], vec![(6, [0; 10])]] {
+                left_set(gone); // a merc who left without a gun of ours is nothing to keep
+                after_write(&p, &[1, 2, 3], &[]);
+                assert!(!side_path(&p).exists());
+            }
+            left_set(vec![(6, [0, 0x7A, 0, 0, 0, 0, 0, 0, 0, 0])]);
+            after_write(&p, &[1, 2, 3], &[]);
+            assert!(side_path(&p).exists());
+            let _ = std::fs::remove_file(side_path(&p));
+        });
+    }
+
     /// The seed comes back from the side file; a stale, short or missing file gives the seed of the save bytes.
     #[test]
     fn the_seed_goes_with_the_save() {
         let (a, b) = ([1u8, 2, 3], [1u8, 2, 4]);
         let (marks, left) = (vec![(7, 0x7A)], vec![(6, [0; 10]), (31, [0, 0x7A, 0, 0, 0, 0, 0, 0, 0, 0x66])]);
-        let side = side_bytes(&a, 0x1234_5678, &marks, &left, None, &Kept::default());
+        let side = side_bytes(&a, 0x1234_5678, &marks, &left, None, &Kept::default(), 0);
         let seed = |save: &[u8], side: &[u8]| seed_of(save, parse(save, side).as_ref());
         assert_eq!((side.len(), seed(&a, &side)), (SIZE + 5 + 23, 0x1234_5678));
         let plain = seed_of(&a, None);
@@ -276,19 +316,19 @@ mod tests {
         assert_eq!(seed(&b, &side), seed_of(&b, None));
         // versions 1 (no marks) and 2 (the marks of the store) still load; a seed of 0 does not count
         let old = |v: u8, end: usize| parse(&a, &[&side[..6], &[v, 0], &side[8..end]].concat());
-        let want = |marks: &[(u16, u8)], left: &[(u8, [u8; 10])]| Some(Side { seed: 0x1234_5678, marks: marks.to_vec(), left: left.to_vec(), visit: None, ammo: Kept::default() });
+        let want = |marks: &[(u16, u8)], left: &[(u8, [u8; 10])]| Some(Side { seed: 0x1234_5678, marks: marks.to_vec(), left: left.to_vec(), visit: None, ammo: Kept::default(), finds: 0 });
         assert_eq!((old(1, SIZE), old(2, SIZE + 5)), (want(&[], &[]), want(&marks, &[])));
         assert_eq!((side[6], old(3, side.len()), old(4, side.len()), old(5, side.len())), (3, want(&marks, &left), None, None));
         // version 4: the visit of the gun dealer
         let v = Visit { day: 300, goods: [1, 0, 162, 0x36], kind: 0, sold: 0 };
-        let four = side_bytes(&a, 0x1234_5678, &marks, &left, Some(v), &Kept::default());
+        let four = side_bytes(&a, 0x1234_5678, &marks, &left, Some(v), &Kept::default(), 0);
         assert_eq!((four[6], four.len(), &four[8..side.len()]), (4, side.len() + 6, &side[8..]));
         assert_eq!(parse(&a, &four), want(&marks, &left).map(|s| Side { visit: Some(v), ..s }));
         assert!((1..four.len()).all(|n| parse(&a, &four[..n]).is_none()) && parse(&a, &[&four[..], &[0]].concat()).is_none());
         // version 5: the stored rounds, with and without a visit
         let ammo = Kept { stored: vec![Stored { num: 300, ammo: 0x38, kind: 0, n: 9 }, Stored { num: 300, ammo: 0x38, kind: 12, n: 3 }], away: vec![([3, 4, 80], [211, 202, 44])] };
         for visit in [None, Some(v)] {
-            let five = side_bytes(&a, 0x1234_5678, &marks, &left, visit, &ammo);
+            let five = side_bytes(&a, 0x1234_5678, &marks, &left, visit, &ammo, 0);
             assert_eq!((five[6], five.len()), (5, side.len() + 1 + 6 * visit.is_some() as usize + 2 + 10 + 2 + 6));
             assert_eq!(parse(&a, &five), want(&marks, &left).map(|s| Side { visit, ammo: ammo.clone(), ..s }));
             assert!((1..five.len()).all(|n| parse(&a, &five[..n]).is_none()) && parse(&a, &[&five[..], &[0]].concat()).is_none());
@@ -297,13 +337,21 @@ mod tests {
         for (kind, sold) in [(12, 0), (0, 16), (11, 3)] {
             let v = Visit { kind, sold, ..v };
             for (ammo, n) in [(&ammo, 16), (&Kept::default(), 0)] {
-                let six = side_bytes(&a, 0x1234_5678, &marks, &left, Some(v), ammo);
+                let six = side_bytes(&a, 0x1234_5678, &marks, &left, Some(v), ammo, 0);
                 assert_eq!((six[6], six.len()), (6, side.len() + 1 + 8 + 4 + n));
                 assert_eq!(parse(&a, &six), want(&marks, &left).map(|s| Side { visit: Some(v), ammo: ammo.clone(), ..s }));
                 assert!((1..six.len()).all(|n| parse(&a, &six[..n]).is_none()) && parse(&a, &[&six[..], &[0]].concat()).is_none());
             }
         }
-        assert_eq!(seed(&a, &side_bytes(&a, 0, &[], &[], None, &Kept::default())), plain);
+        // version 7: the sure finds, with and without a visit; the bits above the 18 do not count
+        for visit in [None, Some(v), Some(Visit { sold: 3, ..v })] {
+            let seven = side_bytes(&a, 0x1234_5678, &marks, &left, visit, &ammo, 0x2_0101);
+            assert_eq!((seven[6], seven.len()), (7, side.len() + 1 + 8 * visit.is_some() as usize + 2 + 10 + 2 + 6 + 4));
+            assert_eq!(parse(&a, &seven), want(&marks, &left).map(|s| Side { visit, ammo: ammo.clone(), finds: 0x2_0101, ..s }));
+            assert!((1..seven.len()).all(|n| parse(&a, &seven[..n]).is_none()) && parse(&a, &[&seven[..], &[0]].concat()).is_none());
+        }
+        assert_eq!(parse(&a, &side_bytes(&a, 1, &[], &[], None, &Kept::default(), 1 << 18 | 1)).map(|s| s.finds), Some(1));
+        assert_eq!(seed(&a, &side_bytes(&a, 0, &[], &[], None, &Kept::default(), 0)), plain);
         assert!(plain != seed_of(&b, None) && plain != 0x1234_5678);
     }
 
@@ -400,6 +448,63 @@ mod tests {
         let none = !side_path(&path).exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(none, "a file with nothing to keep");
+    }
+
+    /// Insert #17130 part 3: the sure finds and the seed go with the save, with a save that a run with the switches off
+    /// writes, and with a copy of the world. An older file and a save with no file give 0, and so does a new game.
+    #[test]
+    fn the_finds_go_with_the_save() {
+        crate::sidesave::run_alone("gunsave::tests::the_finds_go_with_the_save", finds_case);
+    }
+
+    fn finds_case() {
+        use ja1logic::guns::{GUN_ROLES, MORE_GUNS};
+        let dir = std::env::temp_dir().join(format!("ja1-gunfinds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, save) = (dir.join("DAY.SAV"), [5u8; 40]);
+        let on = |x: bool| ja1logic::fanfix::extra_set(if x { 1 << (GUN_ROLES - 1) | 1 << (MORE_GUNS - 1) } else { 0 });
+        let set = |seed: u32, finds: u32| {
+            campaign_set(seed);
+            finds_set(finds);
+        };
+        let now = || (campaign(), finds_done());
+        on(true);
+        set(77, 0x2_0105);
+        after_write(&path, &save, &[]);
+        let copy = crate::sidesave::State::now();
+        for x in [true, false, false, true] {
+            on(x);
+            set(1, 0x10);
+            after_load(&path, &save);
+            assert_eq!(now(), (77, 0x2_0105), "a load, switch {x}");
+            std::fs::remove_file(side_path(&path)).unwrap();
+            after_write(&path, &save, &[]);
+            set(1, 0x10);
+            copy.put(&[]);
+            assert_eq!(now(), (77, 0x2_0105), "a copy, switch {x}");
+        }
+        // a file with no finds and a save with no file: 0; the switch off and no finds: no file, the seed stays
+        on(true);
+        set(77, 0);
+        after_write(&path, &save, &[]);
+        set(1, 0x10);
+        after_load(&path, &save);
+        assert_eq!((now(), std::fs::read(side_path(&path)).unwrap()[6]), ((77, 0), 3));
+        set(1, 0x10);
+        after_load(&path, &[6u8; 40]);
+        assert_eq!(now(), (seed_of(&[6u8; 40], None), 0));
+        finds_set(0x10);
+        new_game();
+        assert_eq!(finds_done(), 0);
+        on(false);
+        set(1, 0x10);
+        after_load(&path, &[6u8; 40]);
+        assert_eq!(now(), (1, 0));
+        std::fs::remove_file(side_path(&path)).unwrap();
+        after_write(&path, &save, &[]);
+        let none = !side_path(&path).exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(none, "a file with the switch off");
     }
 
     /// Mod `micky` alone: the seed and the visit of the dealer go with the save and with a copy of the world. A save with no
@@ -504,7 +609,7 @@ mod tests {
             let save = w.save_bytes();
             std::fs::write(&path, &save).unwrap();
             // the side file of the old version: the Snub in the store and with Doc, a Winchester 66 beside each
-            let old = side_bytes(&save, 7, &[(1, 0x66), (2, lever)], &[(6, [0x66, lever, 0, 0x68, 0, 0, 0, 0, 0, 0])], None, &Kept::default());
+            let old = side_bytes(&save, 7, &[(1, 0x66), (2, lever)], &[(6, [0x66, lever, 0, 0x68, 0, 0, 0, 0, 0, 0])], None, &Kept::default(), 0);
             std::fs::write(side_path(&path), old).unwrap();
             for turn in 0..2 {
                 let w = crate::world::World::load(&iso, &exe, path.to_str().unwrap()).unwrap();

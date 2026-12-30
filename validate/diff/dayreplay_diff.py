@@ -5,7 +5,8 @@ The original: DayReplay 0x652B8 runs in Unicorn on tac60 with a fuzzed day (even
 Day Replays 0x1163C4, the carry 0x9562D). REPLAY.REC: fopen_ / fclose_ stubs, fread_ hands out the events.
 EscPressed? 0x67300 answers from a fuzzed queue (the port: bit 24 of host op 354 replay_record, and the answer of
 each battle frame). The animations 0x64658 (k 0), 0x64D20 (k 1), 0x643F8 (k 3), 0x664FC (k 4), DrawMorphFrame?
-0x65FB0 (k 5) are stubs that log their register arguments when the show byte 0x963BC is 1 and answer from a second
+0x65FB0 (k 5) are stubs that log their register arguments (k 0, 3: also the enemies and mercs of the sector at the
+call; the march stub moves the bytes as the real one does) when the show byte 0x963BC is 1 and answer from a second
 fuzzed queue (Escape in it: 0x963BC = 0) = host op 355 replay_anim; the battle 0x6494C runs for real (its
 pictures stubbed: BlitCopy, BlitKey, 0x41788, 0x41640, 0x419BC), each of its frames logs the 30 ms wait 0x67250 with
 its bursts (stack locals) = host op 355 (2, ...). The map draws 0x41C3C (k 0), 0x41B24 (k 1, EDX), 0x41BB8 (k 2, EAX), 0x41C60 (k 3, EDX) =
@@ -34,7 +35,7 @@ DUMP = args[1] if len(args) > 1 else os.path.join(ROOT, "build", "mem_tac60.bin"
 PORT = "--port" in argv
 VERBOSE = "-v" in argv
 
-TBL, COUNT, SHOW, OPT, CARRY = 0x2254F0, 0x22A46E, 0x963BC, 0x1163C4, 0x9562D
+TBL, COUNT, SHOW, OPT, CARRY, DONE = 0x2254F0, 0x22A46E, 0x963BC, 0x1163C4, 0x9562D, 0x963BD
 LIB = port_lib.ALL_OPS & ~(1 << 43 | 1 << 63)     # the library runs connected_home and ops 63+
 
 if not os.path.exists(DUMP):
@@ -68,7 +69,24 @@ def anim(k, nargs):
         if emu.r8(rt(SHOW)) != 1:
             return
         regs = [eax, edx, ebx][:nargs]
-        log.append(("anim", k) + tuple(x & 0xFF for x in regs))   # arguments as their low bytes
+        ent = ("anim", k) + tuple(x & 0xFF for x in regs)   # arguments as their low bytes
+        # What the flag shows see: enemies (byte 1) and mercs (byte 2) of the sector at the call.
+        if k in (0, 3):
+            ent += tuple(emu.uc.mem_read(rt(TBL) + 9 * (eax & 0xFF) + 1, 2))
+        log.append(ent)
+        f, t = eax & 0xFF, edx & 0xFF
+        if k == 1 and f != t:                              # ReplayMarchAnim 0x64D20 moves the bytes itself, then done = 1
+            o = 2 if ebx & 0xFF == 1 else 1
+            a, b = rt(TBL) + 9 * f + o, rt(TBL) + 9 * t + o
+            if o == 2:
+                emu.w8(b, emu.r8(a))
+                emu.w8(a, 0)
+            else:
+                c = emu.r8(rt(CARRY))
+                emu.w8(b, emu.r8(b) + c & 0xFF)
+                emu.w8(a, emu.r8(a) - c & 0xFF)
+                emu.w8(rt(CARRY), 0)
+            emu.w8(rt(DONE), 1)
         if case["aesc"].pop(0) if case["aesc"] else 0:
             emu.w8(rt(SHOW), 0)
     return f
@@ -186,7 +204,8 @@ def port(bufs, scalars, events, dr, escq, aescq):
                 plog.append(("bframe",) + tuple(a[3:6]))
                 return (eq.pop(0) if eq else 0), None
             n = {0: 3, 1: 3, 3: 2, 4: 1, 5: 3}[a[0]]
-            plog.append(("anim", a[0]) + tuple(x & 0xFF for x in a[1:1 + n]))
+            seen = tuple(bufs["sector_replay"][9 * a[1] + 1:9 * a[1] + 3]) if a[0] in (0, 3) else ()
+            plog.append(("anim", a[0]) + tuple(x & 0xFF for x in a[1:1 + n]) + seen)
             return (aq.pop(0) if aq else 0), None
         if op == "replay_draw":
             plog.append(("draw", a[0], a[1] & 0xFF))

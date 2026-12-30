@@ -138,7 +138,11 @@ impl Ai {
                 self.put_entry(t, i, 1);
                 self.drop_entry(i);
             }
-            if let Some(e) = gun {
+            if let Some((e, ammo)) = gun {
+                // Insert #17130 part 2: the box first, so the gun takes his tile and the box lies beside it.
+                if let Some(b) = ammo {
+                    crate::sector::put_item_at(self.w, self.h, t, b.as_ptr(), 1, 0, 1, 0);
+                }
                 crate::sector::put_item_at(self.w, self.h, t, e.as_ptr(), 1, 0, 1, 0);
                 self.drop_entry(0);
             }
@@ -168,12 +172,18 @@ impl Ai {
             if let Some(ka) = Ai::new(self.w, self.h, k as i32) {
                 let before = ka.rd8(0x1D9);
                 ka.wr8(0x1D9, before.wrapping_add(1));
-                // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, a brother who passes the other in kills
-                // says DAY 2.
-                if let Some(t) = ka.brother_kills(k as usize) {
+                let mut said = false;
+                // Mod merc_perks (Insert #15515 part 2): Sibling Rivalry, a kid whose kill makes him the only
+                // leader in kills says DAY 2.
+                if let Some(t) = ka.rival_kills(k as usize) {
                     if crate::perks::sibling_passes(before, before.wrapping_add(1), t) {
                         ka.call(op::MERC_MESSAGE, &[k as i32, crate::perks::SIBLING_QUOTE, 0x40, 0, 1]);
+                        said = true;
                     }
+                }
+                // Mod dg_lines: the killer of an enemy, when he can still talk.
+                if !said && crate::dglines::on() && slot >= 0x28 && ka.rd8(0x182) != 0 && ka.s8(0x183) >= 15 {
+                    ka.call(op::DG_LINE, &[k as i32, crate::dglines::KILL]);
                 }
             }
             let pr = s16(self.s8(0x192) * 5);
@@ -288,6 +298,7 @@ impl Ai {
         if slot < 8 {
             crate::perks::concussion_clear(self.rd8(0x179));
             crate::perks::lazarus_end(self.rd8(0x179));
+            self.kid_dies(self.s);
             // 3. Not quiet with a view mode (0x92DDF != 0): TacticalRedraw(1) 0x3A52C, whose DrawProjectilePass?
             // runs the effect records (#70 row 30: in 1.13b the record of the blast that kills the merc hits again).
             if quiet == 0 && unsafe { (*self.w).opt_onscreen } != 0 {
@@ -393,8 +404,8 @@ mod tests {
     const AT: usize = 20 * 56 + 10;
 
     /// Kill the soldier of `slot` (Beretta in the hand, `pocket` in pocket 7) with all draws 0: the ground entries and the
-    /// ranges drawn, and the type left in his hand.
-    fn kill(slot: usize, pocket: u8, on: bool, quiet: i32) -> (Vec<[u8; 12]>, Vec<i32>, u8) {
+    /// ranges drawn, and the type left in his hand. `on` = the switches.
+    fn kill(slot: usize, pocket: u8, on: u64, quiet: i32) -> (Vec<[u8; 12]>, Vec<i32>, u8) {
         unsafe extern "C" fn rnd(ctx: *mut c_void, n: i32) -> i32 {
             (*(ctx as *mut Vec<i32>)).push(n);
             0
@@ -402,7 +413,7 @@ mod tests {
         unsafe extern "C" fn call(_: *mut c_void, _: i32, _: *const i32, _: i32, _: *mut u8, _: i32) -> u32 {
             0
         }
-        crate::fanfix::extra_set(if on { 1 << (crate::guns::GUN_DROP - 1) } else { 0 });
+        crate::fanfix::extra_set(on);
         let mut sol = vec![0u8; 48 * 0x200];
         (0..48).for_each(|k| sol[k * 0x200 + 0x17A] = k as u8);
         let r = &mut sol[slot * 0x200..];
@@ -423,25 +434,39 @@ mod tests {
         let mut log: Vec<i32> = vec![];
         let h = Ja1Host { ctx: &mut log as *mut _ as *mut c_void, random: Some(rnd), call: Some(call), host_ops: !0 };
         ja1_kill(&mut *w, &h, slot as i32, quiet);
+        let at = tiles[AT * 8 + 6] as usize;
+        if on.count_ones() == 2 && slot >= 40 && pocket != 11 {
+            assert_eq!(ground[12 * at], crate::guns::BERETTA, "the gun lies on the tile of the dead, the box beside it");
+        }
         (ground.chunks(12).filter(|e| e[0] != 0).map(|e| e.try_into().unwrap()).collect(), log, sol[slot * 0x200])
     }
 
     /// Insert #16340 part 1 (mod gun_drop): a dead enemy drops the Uzi of his hand, empty, as an Uzi that is not set to
-    /// burst, after the items of his pockets. A gun in a pocket = 1.13b. Mercs, guards and allies, and the switch off: 1.13b.
+    /// burst, after the items of his pockets. With the guns on (Insert #17130 part 2) one
+    /// box of 9 mm lies beside it. A gun in a pocket = 1.13b. Mercs, guards and allies, and the switch off: 1.13b.
     #[test]
     fn a_dead_enemy_drops_his_gun() {
         let _g = crate::perks::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let old = crate::fanfix::extra_mask();
         let gun = [crate::guns::BERETTA, 0, 20, 0, 0, 0, 1, 0, crate::guns::UZI_MARK, 0, 0, 0];
-        for quiet in [0, 1] {
+        let drop = 1u64 << (crate::guns::GUN_DROP - 1);
+        let ours = drop | 1 << (crate::guns::BURST - 1);
+        for (mask, quiet) in [(drop, 0), (drop, 1), (ours, 0), (ours, 1)] {
+            let (lie, drawn): (Vec<[u8; 12]>, &[i32]) = if mask == drop {
+                (vec![gun], &[10, 31])
+            } else {
+                let mut worn = gun;
+                worn[2] = 40;
+                (vec![[0x38, 1, 70, 0, 0, 0, 1, 0, 0, 0, 0, 0], worn], &[3, 31, 31])
+            };
             for (slot, pocket) in [(40, 0), (47, 0), (40, 0x36), (40, 11), (8, 0), (15, 0x36), (16, 0), (39, 0x36), (0, 0), (7, 0x36)] {
-                let (off, on) = (kill(slot, pocket, false, quiet), kill(slot, pocket, true, quiet));
-                let what = format!("slot {slot}, pocket {pocket}, quiet {quiet}");
+                let (off, on) = (kill(slot, pocket, 0, quiet), kill(slot, pocket, mask, quiet));
+                let what = format!("mask {mask:#x}, slot {slot}, pocket {pocket}, quiet {quiet}");
                 if slot >= 40 && pocket != 11 {
                     assert_eq!((off.0.len(), off.2), ((pocket != 0) as usize, crate::guns::BERETTA), "{what}");
                     assert_eq!(on.0[..off.0.len()], off.0, "{what}");
-                    assert_eq!((&on.0[off.0.len()..], on.2), (&[gun][..], 0), "{what}");
-                    assert_eq!(on.1, [&[10, 31][..], &off.1].concat(), "{what}");
+                    assert_eq!((&on.0[off.0.len()..], on.2), (&lie[..], 0), "{what}");
+                    assert_eq!(on.1, [drawn, &off.1].concat(), "{what}");
                 } else {
                     assert_eq!(on, off, "{what}");
                 }

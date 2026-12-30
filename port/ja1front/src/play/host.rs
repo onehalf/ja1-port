@@ -193,7 +193,8 @@ pub struct PlayHost {
     /// Op 277 pd_balloon in order: (team slot, face x, profile); `pay balloon K X P` lines.
     pub pay_said: Vec<(i32, i32, i32)>,
     /// The window's balloon of op 277 (team slot, face x, profile, Subtitles), over the dialog's picture.
-    pub pay_say: Option<Box<dyn FnMut(i32, i32, i32, bool)>>,
+    /// The last argument: his mute switch is on (mute.rs).
+    pub pay_say: Option<Box<dyn FnMut(i32, i32, i32, bool, bool)>>,
     /// Ops 289 cp_quote / 291 hate_quote (`MercSay`): the window or the script shows the boxes.
     pub merc_say: Option<Box<dyn FnMut(MercSay)>>,
     /// The `MercSay` of the last morning, for the script's `complain` lines.
@@ -274,6 +275,8 @@ pub struct PlayHost {
     pub status: Option<String>,
     /// A message box to show (panel.md "Tactical messages"): text and time limit in ms (host ops 203, 326).
     pub msg_box: Option<(String, u32)>,
+    /// The text of `msg_box` that has its `ev msg` line (`msg_log`).
+    pub msg_told: Option<String>,
     /// Loud deaths (op 186 death_show with quiet 0) in order: the slots whose death morphs the window plays (panel.md
     /// "Faces"). A queue: two deaths in one batch of ticks (a slow frame) each keep their morph, as MercDies? 0x3A4A4
     /// plays it inside each death (a single slot dropped the first: smoke 38_window_squad_lost under load, 2026-11-07).
@@ -1158,6 +1161,22 @@ impl PlayHost {
         }
     }
 
+    /// #143: the `ev msg` line of a new message box, at the moment the game asks for it (the box itself shows after the
+    /// pass). The same text again before the box shows gives no second line.
+    pub fn msg_log(&mut self) {
+        if let Some((t, _)) = self.msg_box.as_ref().filter(|b| self.msg_told.as_ref() != Some(&b.0)) {
+            crate::events::out(&format!("ev msg {}", t));
+            self.msg_told = Some(t.clone());
+        }
+    }
+
+    /// The message box to show now, if any; it has its line.
+    pub fn msg_take(&mut self) -> Option<(String, u32)> {
+        self.msg_log();
+        self.msg_told = None;
+        self.msg_box.take()
+    }
+
     /// A status text: the original shows every one in the message box with the 25 000 ms limit (StatusMessage;
     /// panel.md "Tactical messages"); the window title keeps a copy.
     pub fn status_msg(&mut self, t: String) {
@@ -1174,13 +1193,23 @@ impl PlayHost {
         }
         // SAFETY: the world's soldier buffer holds 48 records.
         let mercs = unsafe { std::slice::from_raw_parts((*self.world).soldiers, 8 * 512) };
+        if crate::mute::profile(mercs, p) {
+            return;
+        }
         self.sound.op(100, &[p as i32, -1, 0, 1, 1], mercs);
         self.sound.op(101, &[0x2B11, 50, 1], mercs);
         crate::elog!("spotted cry profile {} BAD", p);
     }
 
-    /// The voice of a reaction's balloon: NAT quote q (the sector line) or DAY quote q of profile p.
-    pub fn reaction_voice(&mut self, p: u8, q: i32, nat: bool) {
+    /// The voice of the balloon of soldier record `rec`: NAT quote q (the sector line) or DAY quote q of his profile.
+    /// None with his mute switch on (mute.rs).
+    pub fn reaction_voice(&mut self, rec: &[u8], q: i32, nat: bool) {
+        let p = rec[0x179];
+        self.sound.dg_line_cancel(None); // a balloon comes first (mod dg_lines)
+        if crate::mute::on(rec) {
+            crate::elog!("voice muted {} {}", p, q);
+            return;
+        }
         if nat {
             self.sound.cat_quote("NAT", p, q);
         } else {
@@ -1192,7 +1221,7 @@ impl PlayHost {
         if let Some(rec) = r.balloon.as_ref() {
             // A balloon that waits behind another one of the same pass gets its voice when it shows (main.rs).
             if !self.reactions.iter().any(|o| o.balloon.is_some()) {
-                self.reaction_voice(rec[0x179], r.how as i32, r.nat);
+                self.reaction_voice(rec, r.how as i32, r.nat);
             }
             // world_load.md "The last quote": the merc message's DAY quote; the sector line's NAT quote (row 0).
             if r.nat {
@@ -1295,6 +1324,7 @@ impl PlayHost {
             squad_lost: false,
             status: None,
             msg_box: None,
+            msg_told: None,
             morph: Vec::new(),
             msg_more: Vec::new(),
             debug_pages: None,
@@ -1430,6 +1460,8 @@ pub struct MercSay {
     pub q: i32,
     pub first: bool,
     pub sub: bool,
+    /// His mute switch is on: no voice (mute.rs); `sub` is then set too.
+    pub muted: bool,
 }
 
 /// The name voice before box quote q of a merc's morning quote, as (profile, member): PlayMercVoice 0x24D14 runs in

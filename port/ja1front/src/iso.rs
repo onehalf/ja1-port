@@ -21,8 +21,16 @@ pub fn read_any_case(dir: &std::path::Path, name: &str) -> Option<Vec<u8>> {
     crate::datacache::file(&find_any_case(dir, name)?).ok().map(|d| (*d).clone())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The calls of `find_any_case` of this thread (each one asks the disk at least once per path part).
+    pub(crate) static LOOKUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// The path of `name` under `dir` with the read_any_case rule (None when a part is not there in any case).
 pub fn find_any_case(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    LOOKUPS.with(|c| c.set(c.get() + 1));
     let mut at = dir.to_path_buf();
     for part in name.split(['\\', '/']) {
         let exact = at.join(part);

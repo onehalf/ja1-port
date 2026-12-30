@@ -244,12 +244,12 @@ impl ReplayPic {
                 self.frame(0);
             }
             1 => {
-                // Original bug (issue #2): the red flag stays on once one sector with mercs had enemies.
+                // Original bug (issue #2): the red flag stays on once one sector with mercs had enemies (not with P29).
                 let mut red = false;
                 for s in 0..60 {
                     self.clean_cell(r, s);
                     if r[s * 9 + 2] != 0 {
-                        red |= r[s * 9 + 1] != 0;
+                        red = r[s * 9 + 1] != 0 || red && !ja1logic::fanfix::port_on(29);
                         self.flag_frame(s, if red { wave_red(1) } else { None }, wave_green(1));
                     }
                 }
@@ -324,7 +324,8 @@ impl ReplayPic {
                 let (ox, oy) = if kind2 { (2, 3) } else { (14, 9) };
                 let stay = !kind2 && r[f * 9 + 1] != 0;
                 let there = kind2 && r[t * 9 + 2] != 0;
-                let both = there && r[t * 9 + 1] != 0;
+                // Port fix P29: the squad marches at a sector whose enemies already show their flag (replay.rs event J).
+                let both = r[t * 9 + 1] != 0 && (there || !kind2 && ja1logic::fanfix::port_on(29));
                 let (mut x, mut y) = (fx + ox, fy + oy);
                 let u = |v: i32| v as usize;
                 for n in 0..9 {
@@ -596,5 +597,31 @@ mod tests {
             assert!(k == 1 || p.out.iter().any(|e| matches!(e, ReplayEv::Frame(_))), "k {} {:?}: no pictures", k, a);
             assert_eq!(merge(std::mem::take(&mut p.out)), merge(crate::play::replay_steps(k, [a[0], a[1], a[2]])), "k {} {:?}", k, a);
         }
+    }
+
+    /// Insert #17281 part 5, port fix P29: a squad that marches at a sector with enemies keeps their flag in the pictures;
+    /// a march of enemies, and a squad that marches at an empty sector, look as in 1.13b.
+    #[test]
+    fn the_flag_of_the_march_target() {
+        crate::sidesave::run_alone("replaypic::tests::the_flag_of_the_march_target", || {
+            let iso = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom/JA1.gog");
+            let exe = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom/JA.EXE");
+            // side: 1 = the enemies march (the third argument is 2), 0 = the squad
+            let look = |p29: bool, enemies: bool, target: usize| {
+                let mut r = vec![0u8; 540];
+                r[5 * 9 + target] = 1;
+                r[6 * 9 + 1] = enemies as u8;
+                ja1logic::fanfix::port_set(if p29 { 1 << 28 } else { 0 });
+                let mut p = ReplayPic::new(iso, exe, &r).ok()?;
+                p.anim(1, [5, 6, if target == 1 { 2 } else { 1 }, 0, 0], &r);
+                Some(p.out.iter().filter_map(|e| if let ReplayEv::Frame(f) = e { Some(f.to_vec()) } else { None }).collect::<Vec<_>>())
+            };
+            if look(false, false, 2).is_none() {
+                return;
+            }
+            assert!(look(true, true, 2) != look(false, true, 2), "the squad at enemies");
+            assert!(look(true, false, 2) == look(false, false, 2), "the squad at nobody");
+            assert!(look(true, true, 1) == look(false, true, 1), "the enemies");
+        });
     }
 }

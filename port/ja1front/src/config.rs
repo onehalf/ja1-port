@@ -127,6 +127,12 @@ pub enum Ui {
 }
 
 impl Opt {
+    /// #139: each game keeps its own value (GAME.CFG, gamecfg.rs): the tabs RULES and CAMPAIGN. The other tabs are one
+    /// set for all games.
+    pub fn per_game(&self) -> bool {
+        matches!(self.cat, Cat::Rules | Cat::Campaign)
+    }
+
     /// The setup screen has a row for it.
     pub fn setup_row(&self) -> bool {
         matches!(self.ui, Ui::Both | Ui::Setup)
@@ -189,6 +195,7 @@ pub const QOL_KEYS: usize = idx("qol_keys");
 pub const MIDDLE_CLICK: usize = idx("middle_click");
 pub const TURN_WARN: usize = idx("turn_warn");
 pub const TURN_WARN_RESERVE: usize = idx("turn_warn_reserve");
+pub const RESTORE_LIST: usize = idx("restore_list");
 pub const ITEM_HAND: usize = idx("item_hand");
 pub const QUIET_PICKUP: usize = idx("quiet_pickup");
 pub const HELP_CARD: usize = idx("help_card");
@@ -215,6 +222,7 @@ pub const ITEM_STATS: usize = idx("item_stats");
 pub const SHORT_TEXT: usize = idx("short_text");
 pub const ITEM_VOICE: usize = idx("item_voice");
 pub const ACTION_CHANCE: usize = idx("action_chance");
+pub const MERC_LOOKS: usize = idx("merc_looks");
 pub const COVER: usize = idx("cover");
 pub const MERC_PERKS: usize = idx("merc_perks");
 pub const JOKE_TRAITS: usize = idx("joke_traits");
@@ -222,6 +230,7 @@ pub const PERK_DISPLAY: usize = idx("perk_display");
 pub const DG_MERCS: usize = idx("dg_mercs");
 pub const DG_VOICES: usize = idx("dg_voices");
 pub const DG_FACES: usize = idx("dg_faces");
+pub const DG_LINES: usize = idx("dg_lines");
 pub const MORE_BARKS: usize = idx("more_barks");
 pub const BARK_PACK: usize = idx("bark_pack");
 pub const GEAR: usize = idx("gear");
@@ -257,7 +266,7 @@ pub fn guns_into_env() {
     }
 }
 
-pub const OPTS: [Opt; 70] = [
+pub const OPTS: [Opt; 73] = [
     // ---- tab SETUP ----
     Opt { key: "fullscreen", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_FULLSCREEN", values: ONOFF, default: 0,
           label: "Fullscreen", help: "ON: the whole screen; the picture keeps its shape. OFF: a window." },
@@ -316,6 +325,11 @@ pub const OPTS: [Opt; 70] = [
     Opt { key: "turn_warn_reserve", cat: Cat::Controls, parent: Some("turn_warn"), live: true, kind: Kind::Input, b113: 0, ui: Ui::Mods, env: "JA1_TURN_WARN_RESERVE", values: &[("keep", "0", "Keep"), ("spend", "1", "Use")], default: 0,
           label: "Rsv AP",
           help: "KEEP: counts a merc only when his AP above the reserve pays a step or a shot. USE: counts his whole AP." },
+    // #91 (mock v3 c17074): Alt+R shows the quick save and the kept sets as a list (restorelist.rs). Setup only: one
+    // more H card MODS row moves its groups to a second sheet.
+    Opt { key: "restore_list", cat: Cat::Controls, parent: None, live: false, kind: Kind::Input, b113: 0, ui: Ui::Both, env: "JA1_RESTORE_LIST", values: ONOFF, default: 0,
+          label: "Restore list",
+          help: "ON: Alt+R shows the quick save and the last kept saves in a list. Pick one to go back to it. OFF: only the quick save." },
     // Insert #14260 (replaces the Shift part of #14178; no setup row, page 0): when the pick-up hand shows over an
     // item on the ground in walk mode. Ctrl (the 1.13b hand cursor) picks up at once with every value.
     Opt { key: "item_hand", cat: Cat::Controls, parent: None, live: false, kind: Kind::Input, b113: 0, ui: Ui::Both, env: "JA1_ITEM_HAND", values: &[("1.13b", "0", "Now"), ("slow", "1", "Wait"), ("off", "2", "Off")], default: 0,
@@ -454,6 +468,11 @@ pub const OPTS: [Opt; 70] = [
     Opt { key: "action_chance", cat: Cat::Display, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_ACTION_CHANCE", values: ONOFF, default: 0,
           label: "Task chance",
           help: "The success chance on the disarm and merge questions. An explosives merge shows the range of the new condition." },
+    // #41 Insert #16906 part 2: a body shape, haircut, skin and hair colour for each A.I.M. merc in the sector (looks.rs,
+    // soldier::draw_soldier; drawing only).
+    Opt { key: "merc_looks", cat: Cat::Display, parent: None, live: true, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_MERC_LOOKS", values: ONOFF, default: 0,
+          label: "Merc looks",
+          help: "ON: each A.I.M. merc has an own body, haircut, skin and hair color in the sector. OFF: one body for all, as 1.13b." },
     // ---- tab RULES ----
     // #71 (was #70 fan_fixes): off = 1.13b as Sir-tech made it, 1.15m = the fan patch fixes (ja1logic::fanfix F ids),
     // all = 1.15m + our own port fixes (P ids). An old `fan_fixes = on` line reads as 1.15m.
@@ -501,7 +520,7 @@ pub const OPTS: [Opt; 70] = [
     // #123 Insert #16242 part 6 (ja1logic sweep.rs, extra X13).
     Opt { key: "sweep", cat: Cat::Rules, parent: None, live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_SWEEP", values: ONOFF, default: 0,
           label: "Sweep",
-          help: "At the end of a day that won the sector, loose items that a merc saw and can walk to go to the team's shared items." },
+          help: "At the end of the day, in each sector won that day, loose items that a merc saw and can walk to go to the team's shared items." },
     // #123 Insert #16295 (ja1logic sweep.rs, extra X14): a story item goes to a merc, so the quest counts it.
     Opt { key: "sweep_story", cat: Cat::Rules, parent: Some("sweep"), live: false, kind: Kind::Rule, b113: 0, ui: Ui::Both, env: "JA1_SWEEP_STORY", values: ONOFF, default: 0,
           label: "Quest items",
@@ -521,7 +540,7 @@ pub const OPTS: [Opt; 70] = [
           default: 0,
           label: "Joke traits",
           help: "WIP. 3/60 mercs. Multicolor: strong Murderer (Reuban), Evil Eye (Needle), Prankster (Smoke). Not for a fair game." },
-    // #76 Insert #14316 (page 3 slot 13): how the traits show; only with merc_perks on.
+    // #76 Insert #14316 (page 3 slot 13): how the traits show (also with merc_perks off: then the 1.13b trait names).
     Opt { key: "perk_display", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Display, b113: 2, ui: Ui::Both, env: "JA1_PERK_DISPLAY", values: &[("show", "0", "Show"), ("discover", "1", "Find"), ("off", "2", "Hide")],
           default: 0,
           label: "Traits",
@@ -538,20 +557,23 @@ pub const OPTS: [Opt; 70] = [
     // (dgvoice.rs). It needs DGALT/ in the game folder (`./t dgconvert`; main.rs turns it off without it).
     Opt { key: "dg_voices", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_DG_VOICES", values: ONOFF, default: 0,
           label: "DG voices", help: "Mercs sometimes say their Deadly Games line. Needs Deadly Games (the setup converts it)." },
+    // #137 c17363 (a trial): three Deadly Games lines for events with no JA1 line (dgvoice.rs LINES, ja1logic dglines.rs).
+    Opt { key: "dg_lines", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_DG_LINES", values: ONOFF, default: 0,
+          label: "DG lines", help: "Mercs say a Deadly Games line at a kill, a bleeding wound or a near miss, each once per day. Needs Deadly Games (the setup converts it)." },
     // #43 c13935 (Insert #13990; page 2 slot 12): the 8 faces that Deadly Games painted again (older looks) from
     // DAT/DGFACES.DAT of the game folder (`./t dgconvert`; main.rs turns it off without it). Off: DAT/MAIN.DAT as before.
     Opt { key: "dg_faces", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_DG_FACES", values: ONOFF, default: 0,
           label: "DG faces", help: "8 mercs get their Deadly Games faces. Needs Deadly Games (the setup converts it)." },
-    // Extra merc barks (regular and strained when hurt or winded) from BARKS/<pack>/<p> of the voice pack, a separate
+    // Extra merc barks (regular and strained when hurt or winded) from BARKS/<p> of the voice pack, a separate
     // download (barks.rs; main.rs turns it off and the setup row is dead without it, dg_missing).
     Opt { key: "more_barks", cat: Cat::Campaign, parent: None, live: false, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_MORE_BARKS", values: ONOFF, default: 0,
           label: "More barks", help: "Extra merc barks, regular and strained when hurt or winded. Needs the voice pack." },
-    // Live voice-pack selector for more_barks (S2 Pro / OmniVoice / VoxCPM2 / Original 1994 barks). Default VoxCPM2:
-    // the best approval in the #137 bark review.
+    // Live choice for more_barks: the 1994 barks, both, or the voice pack only (2026-12-30, #137). An old value
+    // (the name of an AI voice) reads as the default.
     Opt { key: "bark_pack", cat: Cat::Campaign, parent: Some("more_barks"), live: true, kind: Kind::Content, b113: 0, ui: Ui::Both, env: "JA1_BARK_PACK",
-          values: &[("s2pro", "s2pro", "S2Pro"), ("omnivoice", "omnivoice", "Omni"), ("voxcpm2", "voxcpm2", "Vox2"), ("orig", "orig", "Orig")],
-          default: 2,
-          label: "Barks", help: "Voice pack for More barks. S2 PRO / OMNI / VOX2: AI packs under BARKS/. ORIG: 1994 barks." },
+          values: &[("orig", "orig", "Orig"), ("mixed", "mixed", "Mixed"), ("new", "new", "New")],
+          default: 1,
+          label: "Barks", help: "Which barks play. ORIG: the 1994 barks. MIXED: 1994 and new barks. NEW: new barks only." },
 ];
 
 /// Insert #14013: the game-folder files that each Deadly Games mod reads (`./t dgconvert` writes them); other keys need
@@ -561,6 +583,7 @@ pub fn dg_files(key: &str) -> &'static [&'static str] {
         "dg_mercs" => &["DAT/DGEYES.DAT"],
         "dg_voices" => &["DGALT/AIMQUOTE.EDT", "DGALT/DAYQUOTE.EDT", "DGALT/PSTQUOTE.EDT"],
         "dg_faces" => &["DAT/DGFACES.DAT"],
+        "dg_lines" => &["DGALT/LINES.EDT"],
         "burst" => &["DAT/DGGUNS.DAT"],
         "micky" => &["DAT/DGMICK.DAT"],
         _ => &[],
@@ -612,7 +635,15 @@ pub fn dg_mercs_on() -> bool {
 /// The file name, beside the launchers (the working folder); JA1_CONFIG names another file.
 /// #79 Insert #14203 item 7: set option `key` to value `val` in the file (the other lines as the file has them; a
 /// missing file gets the defaults). A key in the play window, not the setup screen.
+/// #139: a per-game option goes to the GAME.CFG of the running game when that folder has one.
 pub fn set_in_file(key: &str, val: &str) -> std::io::Result<()> {
+    if let Some(d) = crate::gamecfg::active_for(key) {
+        let i = idx_rt(key);
+        return match OPTS[i].values.iter().position(|x| x.0 == val) {
+            Some(j) => crate::gamecfg::set(d, i, j),
+            None => Ok(()),
+        };
+    }
     let p = path();
     let text = std::fs::read_to_string(&p).unwrap_or_default();
     let mut v = parse(&text, &mut vec![]);
@@ -657,7 +688,8 @@ pub fn opt_help(i: usize, parent_off: bool) -> String {
 /// The merc total of the trait helps ("21/60 mercs"): the 60 A.I.M. mercs, with the switch `dg_mercs` on also its 9
 /// mercs (2026-12-16).
 pub fn merc_total(help: String, dg_on: bool) -> String {
-    if dg_on { help.replace("/60 mercs", "/69 mercs") } else { help }
+    // Leon's Papa Roach (Insert #17197 part 4) is one more merc with a new trait.
+    if dg_on { help.replace("21/60 mercs", "22/60 mercs").replace("/60 mercs", "/69 mercs") } else { help }
 }
 
 #[cfg(test)]
@@ -959,8 +991,17 @@ pub fn set_volumes_in_file(music: i32, sound: i32) -> std::io::Result<()> {
 /// The file text for the value indexes `v`.
 pub fn write(v: &[usize; OPTS.len()]) -> String {
     let mut s = String::from("# JA1 port play settings. ja1front --setup writes this file; you can edit it by hand.\n\
-                              # An environment variable of the same option wins over the file.\n");
-    for (o, &i) in OPTS.iter().zip(v) {
+                              # An environment variable of the same option wins over the file.\n\
+                              # Each game keeps its own RULES and CAMPAIGN settings in GAME.CFG in its save folder; those\n\
+                              # lines here count only for a folder without that file.\n");
+    s += &option_lines(v, |_| true);
+    s
+}
+
+/// The file lines (help, values, `key = value`) of the options that `pick` takes.
+pub fn option_lines(v: &[usize; OPTS.len()], pick: impl Fn(&Opt) -> bool) -> String {
+    let mut s = String::new();
+    for (o, &i) in OPTS.iter().zip(v).filter(|(o, _)| pick(o)) {
         let all: Vec<&str> = o.values.iter().map(|x| x.0).collect();
         s += &format!("\n# {} ({})\n{} = {}\n", o.help.replace('\n', ", "), all.join(" | "), o.key, o.values[i.min(o.values.len() - 1)].0);
     }
@@ -1008,6 +1049,12 @@ pub fn val(i: usize) -> u8 {
 /// `TURN_WARN_RESERVE`) use `val(i)`.
 pub fn on(i: usize) -> bool {
     val(i) == 1
+}
+
+/// Tests only: value index `v` for option `i`, in this process only (no file). Call it inside `sidesave::run_alone`.
+#[cfg(test)]
+pub(crate) fn set_for_test(i: usize, v: u8) {
+    VAL[i].store(v, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub mod live {
@@ -1070,20 +1117,34 @@ pub fn start_setup_on() -> bool {
     index_of(&OPTS[START_SETUP], v.as_deref()) == 1
 }
 
-/// The game start: reads the file (if any) and sets the variables it gives; stderr gets one line per bad entry.
-pub fn load_into_env() {
+/// The game start: reads the file (if any) and the GAME.CFG of the game folder `dir` (#139), and sets the variables
+/// they give; stderr gets one line per bad entry.
+pub fn load_into_env(dir: Option<&std::path::Path>) {
     user_env("");
     let p = path();
-    let Ok(text) = std::fs::read_to_string(&p) else { return };
+    let text = std::fs::read_to_string(&p).ok();
+    let own = dir.filter(|d| crate::gamecfg::has(d));
+    if text.is_none() && own.is_none() {
+        return;
+    }
     let mut bad = vec![];
-    let v = parse(&text, &mut bad);
+    let mut v = parse(text.as_deref().unwrap_or(""), &mut bad);
+    if let Some(d) = own {
+        v = crate::gamecfg::values(d, &v, &mut bad);
+        crate::gamecfg::set_active(d);
+    }
     for b in bad {
         crate::elog!("{}", b);
     }
     for (k, val) in env_pairs(&v, |k| std::env::var_os(k).is_some()) {
         std::env::set_var(k, val);
     }
-    crate::elog!("config {} read", p.display());
+    if text.is_some() {
+        crate::elog!("config {} read", p.display());
+    }
+    if let Some(d) = own {
+        crate::elog!("config {} read", d.join(crate::gamecfg::FILE).display());
+    }
 }
 
 /// Readers for free-form and non-table option variables; discrete `OPTS` options use `config::val` / `config::on`.
@@ -1231,7 +1292,7 @@ mod tests {
         // OPTS order = row order: the rows of one tab stand together, the tabs in strip order.
         assert!(OPTS.windows(2).all(|w| w[0].cat as u8 <= w[1].cat as u8), "OPTS not in tab order");
         let n = |c| OPTS.iter().filter(|o| o.cat == c).count();
-        assert_eq!([n(Cat::Controls), n(Cat::Display), n(Cat::Rules), n(Cat::Campaign)], [8, 27, 12, 10]);
+        assert_eq!([n(Cat::Controls), n(Cat::Display), n(Cat::Rules), n(Cat::Campaign)], [9, 28, 12, 11]);
     }
 
     /// Insert #14391, new form of Insert #15947 part 3: the live keys = the options with the `live` flag, in OPTS
@@ -1240,7 +1301,7 @@ mod tests {
     fn live_keys_follow_the_table() {
         let want: Vec<&str> = OPTS.iter().filter(|o| o.live).map(|o| o.key).collect();
         assert_eq!(live::keys().collect::<Vec<_>>(), want);
-        assert_eq!(want.len(), 25);
+        assert_eq!(want.len(), 26);
         for o in OPTS.iter() {
             assert_eq!(live::is_live(o.key), o.live, "{}", o.key);
         }
@@ -1338,7 +1399,9 @@ mod tests {
     /// Murderer is the joke trait, not counted), the UI revamp help starts "Experimental.".
     #[test]
     fn help_numbers_follow_the_code() {
-        let n = (0..=255u8).filter(|&p| ja1logic::perks::mod_trait(p).is_some_and(|t| t.0 != "Murderer")).count();
+        let count = |last: u8| (0..=last).filter(|&p| ja1logic::perks::mod_trait(p).is_some_and(|t| t.0 != "Murderer")).count();
+        let n = count(59);
+        assert!(merc_total(opt_help(idx_rt("merc_perks"), false), true).contains(&format!(" {}/69 mercs", count(255))));
         assert!(OPTS[idx_rt("merc_perks")].help.starts_with(&format!("WIP. {n}/60 mercs have a new trait")), "{n}");
         // the maintainer 2026-12-16: the joke count = Murderer + the joke traits beside a mod trait (Needle, Smoke).
         let dg = (0..256).filter(|&p| ja1logic::dg_merc_id(p)).count();
@@ -1524,6 +1587,7 @@ mod tests {
             ("main.rs", "JA1_DG_MERCS"),
             ("main.rs", "JA1_DG_VOICES"),
             ("main.rs", "JA1_DG_FACES"),
+            ("main.rs", "JA1_DG_LINES"),
         ];
         fn visit(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for ent in std::fs::read_dir(dir).unwrap() {
@@ -1784,17 +1848,19 @@ mod tests {
         assert!(o.live);
         assert_eq!(o.kind, Kind::Content);
         assert_eq!(o.b113, 0);
-        assert_eq!(o.default, 2);
+        assert_eq!(o.default, 1);
         assert_eq!(o.env, "JA1_BARK_PACK");
         let mut v = OPTS.each_ref().map(|x| x.default);
-        assert!(write(&v).contains("\nbark_pack = voxcpm2\n"));
-        for (j, name) in ["s2pro", "omnivoice", "voxcpm2", "orig"].iter().enumerate() {
+        assert!(write(&v).contains("\nbark_pack = mixed\n"));
+        for (j, name) in ["orig", "mixed", "new"].iter().enumerate() {
             v[k] = j;
             let t = write(&v);
             assert!(t.contains(&format!("\nbark_pack = {name}\n")), "{t}");
             assert_eq!(parse(&t, &mut vec![])[k], j);
             assert_eq!(index_of(o, Some(name)), j as u8);
         }
-        assert_eq!(index_of(o, None), 2);
+        assert_eq!(index_of(o, None), 1);
+        // The values of v1.3.1 were the names of the AI voices.
+        assert_eq!(parse("bark_pack = voxcpm2\n", &mut vec![])[k], 1);
     }
 }

@@ -72,10 +72,10 @@ impl Ai {
             .enumerate()
             .map(|(k, &ch)| {
                 let r = (self.random(100) + 1) as i8 as i32;
-                let by = self.slot() as u8;
+                let (by, id) = (self.slot() as u8, crate::trace::attack::aimed(self.s));
                 crate::trace::roll(match k {
-                    0 => crate::trace::Roll::Hit { by, chance: ch, roll: r },
-                    _ => crate::trace::Roll::Pellet { by, chance: ch, roll: r },
+                    0 => crate::trace::Roll::Hit { by, chance: ch, roll: r, id },
+                    _ => crate::trace::Roll::Pellet { by, chance: ch, roll: r, id },
                 });
                 let (mut x, mut y) = (g(0xDE), g(0xE0));
                 // At 20 pixels and less every bullet hits (Launch step 9), also a pellet. Not a bullet of a burst (the maintainer
@@ -186,6 +186,7 @@ impl Ai {
 
     /// The bullets that did not leave the gun stay in it. With no bullet in flight the attack ends now.
     fn burst_stop(&self) {
+        crate::trace::roll(crate::trace::Roll::Held { by: self.slot() as u8, n: guns::queued(self.s) as u8, id: crate::trace::attack::flies(self.s) }); // (fight log only)
         guns::queue_set(self.s, vec![]);
         if self.rd8(0x1BF) != 3 {
             self.shot_end(0, 0);
@@ -227,7 +228,11 @@ impl Ai {
             return;
         }
         let text: String = (0..5).map(|k| unsafe { p.add(5 * o + k).read() }).take_while(|&b| b != 0).map(char::from).collect();
-        let sum = guns::dealt(self.s, o, text.trim_start_matches('-').parse().unwrap_or(0));
+        let d = text.trim_start_matches('-').parse().unwrap_or(0);
+        let sum = guns::dealt(self.s, o, d);
+        if d > 0 {
+            guns::number_add(o, d, sum, (s16(self.rd16_of(o, 0x116) as i32), s16(self.rd16_of(o, 0x118) as i32)));
+        }
         if sum > 0 {
             for (k, b) in format!("-{sum}\0").bytes().take(5).enumerate() {
                 put8(p, DMG_TEXT_LEN, (5 * o + k) as i64, b);
@@ -624,14 +629,15 @@ mod tests {
         (g, old)
     }
 
-    /// The chance of each bullet: 5 less, then 1 per tile more for each next bullet; only the first has the +10 of the same
+    /// The chance of each bullet: the Uzi loses 1 per tile for each next bullet (the FN FAL 5 at once, then 2 per tile); only the first has the +10 of the same
     /// tile; never below 1.
     #[test]
     fn burst_chance_falls_with_the_distance() {
-        assert_eq!(guns::burst_chances(guns::GUNS[0].burst.as_ref().unwrap(), 80, false, 3), [75, 72, 69]);
-        assert_eq!(guns::burst_chances(guns::GUNS[0].burst.as_ref().unwrap(), 80, true, 3), [75, 62, 59]);
-        assert_eq!(guns::burst_chances(guns::GUNS[0].burst.as_ref().unwrap(), 30, false, 10), [25, 15, 5]);
-        assert_eq!(guns::burst_chances(guns::GUNS[0].burst.as_ref().unwrap(), 3, true, 1), [1, 1, 1]);
+        assert_eq!(guns::burst_chances(guns::GUNS[0].burst.as_ref().unwrap(), 80, false, 3), [80, 77, 74]);
+        assert_eq!(guns::burst_chances(guns::GUNS[1].burst.as_ref().unwrap(), 80, true, 3), [75, 59, 53]);
+        assert_eq!(guns::burst_chances(guns::GUNS[0].burst.as_ref().unwrap(), 80, true, 3), [80, 67, 64]);
+        assert_eq!(guns::burst_chances(guns::GUNS[0].burst.as_ref().unwrap(), 30, false, 10), [30, 20, 10]);
+        assert_eq!(guns::burst_chances(guns::GUNS[0].burst.as_ref().unwrap(), 3, true, 1), [3, 1, 1]);
     }
 
     /// Insert #16326 part 10 b: a shot that cannot hit (chance 0) stays so for all three bullets; a chance of 1 stays 1.
@@ -683,14 +689,14 @@ mod tests {
         crate::fanfix::extra_set(old);
     }
 
-    /// 8 tiles, chance 50: 45, 37 and 29. One burst = 3 rounds, 3 sounds 150 ms apart, 2 jam rolls here (the script of the
+    /// 8 tiles, chance 50: 50, 42 and 34. One burst = 3 rounds, 3 sounds 150 ms apart, 2 jam rolls here (the script of the
     /// shot has the first one), 1 alert, 1 AP cost, 1 busy count, and the sum over the target. Aim clicks do not count.
     #[test]
     fn burst_fires_three_bullets() {
         let (_g, old) = burst_only();
-        for (last, hits, left) in [(28, 3, 0), (29, 2, 0)] {
+        for (last, hits, left) in [(33, 3, 0), (34, 2, 0)] {
             // 2 draws for the height, then each roll is the draw + 1; a miss draws its angle.
-            let mut s = burst_scene(guns::BURST_MARK, 6, &[0, 0, 44, 36, last]);
+            let mut s = burst_scene(guns::BURST_MARK, 6, &[0, 0, 49, 41, last]);
             s.sol[0x1FD] = 4;
             s.fire();
             assert_eq!((s.rolls(), s.sol[1], guns::queued(ME), s.w.busy), (left, 5, 2, 3));
@@ -763,15 +769,22 @@ mod tests {
     #[test]
     fn a_stopped_burst_ends_the_attack() {
         let (_g, old) = burst_only();
+        // (the event log's record: the bullets that stayed in the gun, once)
+        crate::trace::set_rolls(true);
+        let held = || -> Vec<u8> {
+            crate::trace::take_rolls().iter().filter_map(|r| match *r { crate::trace::Roll::Held { by: 0, n, .. } => Some(n), _ => None }).collect()
+        };
         for (speed, jam, want) in [(6u8, 0usize, (1usize, 5u8)), (6, 1, (2, 4)), (40, 0, (1, 5)), (40, 1, (2, 4)), (2, 0, (1, 5)), (2, 1, (2, 4))] {
             let mut s = burst_scene(guns::BURST_MARK, 6, &[0, 0, 0, 0, 0]);
             s._bufs[1][guns::BERETTA as usize * 6 + 4] = speed;
             s.sim.jam = Some(jam);
+            held();
             s.fire();
             let (at, _) = s.burst();
             let case = format!("speed {speed}, jam {jam}");
             assert_eq!((at.len(), s.count(op::TAKE_DAMAGE), s.sol[1]), (want.0, want.0, want.1.wrapping_neg()), "{case}");
             assert_eq!((s.count(op::SHOT_ALERT), s.w.busy, s.sol[0x1BF], guns::queued(ME)), (1, 2, 0, 0), "{case}");
+            assert_eq!(held(), [2 - jam as u8], "{case}");
         }
         for (at, v) in [(0x183usize, 14u8), (0x182, 0), (0x138, 0), (0, 4), (8, 0), (1, 0)] {
             let mut s = burst_scene(guns::BURST_MARK, 6, &[0, 0, 0, 0, 0]);
@@ -780,7 +793,9 @@ mod tests {
             s.sol[at] = v;
             assert_eq!(s.burst().0.len(), 1, "byte {at:#x}");
             assert_eq!((s.count(op::SHOT_ALERT), s.w.busy, guns::queued(ME)), (1, 2, 0), "byte {at:#x}");
+            assert_eq!(held(), [2], "byte {at:#x}");
         }
+        crate::trace::set_rolls(false);
         crate::fanfix::extra_set(old);
     }
 
@@ -831,7 +846,78 @@ mod tests {
         crate::fanfix::extra_set(old);
     }
 
-    /// Each of the 4 guns with a burst fires 3 bullets with its own chances and spread; the Sawed-off 4 pellets. A gun with no
+    /// Insert #17281 part 1: a pellet of an enemy (slots 40 to 47) has the damage from before Insert #17130, for the bullet and
+    /// for what the AI expects. Mercs, natives and guards have the number of the gun, also with the gun of an enemy. Other
+    /// guns are the same for all. With `gun_roles` off the table counts for everyone.
+    #[test]
+    fn enemy_pellets_are_weaker() {
+        let (_g, old) = roles(false);
+        let all = [guns::GUN_ROLES, guns::MORE_GUNS, guns::ATTACHMENTS].iter().fold(0u64, |m, &x| m | 1 << (x - 1));
+        let (sawed, ithaca) = (guns::mark_of(7, false), guns::mark_of(10, true));
+        for (item, b8, merc, enemy) in [
+            (8u8, 0u8, 24i32, 16i32),
+            (8, ithaca, 24, 16),
+            (9, 0, 22, 14),
+            (12, 0, 24, 16),
+            (8, sawed, 28, 18),
+            (10, 0, 42, 42),
+            (10, guns::mark_of(8, false), 46, 46),
+        ] {
+            for (on, slot) in [(true, 0usize), (true, 7), (true, 39), (true, 40), (true, 47), (false, 0), (false, 40)] {
+                crate::fanfix::extra_set(if on { all } else { 0 });
+                let mut s = Scene::new(item, 60, 10, &[]);
+                for r in &guns::ROLES {
+                    s._bufs[1][r.item as usize * 6 + 5] = if on { r.damage } else { 77 };
+                    s._bufs[2][r.item as usize * 12 + 11] = 20;
+                }
+                s.sol[8] = b8;
+                if slot != ME {
+                    s.sol.copy_within(0..0x200, slot * 0x200);
+                }
+                let h = Ja1Host { ctx: &mut *s.sim as *mut Sim as *mut c_void, random: Some(rnd), call: Some(call), host_ops: !0 };
+                let a = Ai::new(&mut *s.w, &h, slot as i32).unwrap();
+                let want = if !on { 77 } else if slot >= 40 { enemy } else { merc };
+                let case = format!("item {item}, byte {b8}, slot {slot}, on {on}");
+                // At distance 0 with chance 100: 125 % of the number; no armour.
+                for o in [0x116, 0x118] {
+                    a.wr16(o, a.rd16_of(FOE, o));
+                }
+                assert_eq!(a.expected_damage(FOE, 100), want * 125 / 100, "{case}: expected");
+                guns::shot_set(slot, a.hand_row(slot));
+                a.wr8(0x1F5, item);
+                a.wr16(0xC8, 0);
+                a.wr8(0x1FC, 0);
+                // the middle roll adds 0, so the damage is the number
+                assert_eq!(a.bullet_damage(), want, "{case}: bullet");
+            }
+        }
+        crate::fanfix::extra_set(old);
+    }
+
+    /// Insert #17130 part 1: a burst of the FN FAL uses 3 rounds and 4 AP more than a shot; with fewer than 3 rounds it is a
+    /// plain shot with the plain AP.
+    #[test]
+    fn the_fn_fal_fires_a_burst() {
+        let (_g, old) = roles(false);
+        crate::fanfix::extra_set([guns::GUN_ROLES, guns::MORE_GUNS].iter().fold(0u64, |m, &x| m | 1 << (x - 1)));
+        let ap = |b8: u8, rounds: u8| {
+            let mut s = Scene::new(10, 60, 10, &[0; 8]);
+            (s.sol[1], s.sol[8]) = (rounds, b8);
+            s.run(|a| a.shot_ap(TO as i32))
+        };
+        assert_eq!((guns::mode_flip(10, 0x96), guns::mode_flip(10, 0x97), guns::mode_flip(10, 0x98)), (Some(0x97), Some(0x96), Some(0x99)));
+        assert_eq!((ap(0x97, 20), ap(0x99, 20), ap(0x97, 2)), (ap(0x96, 20) + 4, ap(0x96, 20) + 4, ap(0x96, 20)));
+        for (b8, left) in [(0x97, 17), (0x96, 19)] {
+            let mut s = Scene::new(10, 90, 11, &[0; 12]);
+            (s.sol[1], s.sol[8], s.w.busy) = (20, b8, 2);
+            s.fire();
+            s.burst();
+            assert_eq!((s.sol[1], s.sol[8]), (left, b8));
+        }
+        crate::fanfix::extra_set(old);
+    }
+
+    /// Each of the 5 guns with a burst fires 3 bullets with its own chances and spread; the Sawed-off 4 pellets. A gun with no
     /// burst has one roll.
     #[test]
     fn every_gun_fires_its_own_way() {
@@ -1182,6 +1268,35 @@ mod tests {
         crate::fanfix::extra_set(old);
     }
 
+    /// The picture: each pellet that hits has its own number, in its own lane, at the place of the hit. They end on the
+    /// clock, a free lane is used again, and one bullet has none.
+    #[test]
+    fn a_number_for_each_hit() {
+        let (_g, old) = roles(true);
+        let mut s = Scene::new(8, 90, 11, &[0, 0, 9, 99, 9, 9, 9]);
+        s.fire();
+        s.fly();
+        let at = (TO as i32 % 56 * 16 + 5, TO as i32 / 56 * 14 + 5);
+        let got: Vec<_> = guns::hit_numbers().iter().map(|n| (n.to, n.damage, n.sum, n.at, n.lane, n.age)).collect();
+        assert_eq!(got, [(FOE, 11, 11, at, 0, 0), (FOE, 11, 22, at, 1, 0), (FOE, 11, 33, at, 2, 0)]);
+        assert_eq!(s.number(), "-33", "the game state keeps the sum");
+        guns::flash_tick(guns::NUMBER_MS - 10);
+        guns::number_add(FOE, 5, 38, at);
+        guns::number_add(42, 6, 6, at);
+        assert_eq!(guns::hit_numbers().iter().map(|n| n.lane).collect::<Vec<_>>(), [0, 1, 2, 3, 0]);
+        guns::flash_tick(10);
+        assert_eq!(guns::hit_numbers().iter().map(|n| n.damage).collect::<Vec<_>>(), [5, 6]);
+        guns::number_add(FOE, 7, 45, at);
+        assert_eq!(guns::hit_numbers()[2].lane, 0);
+        guns::volleys_clear();
+        assert!(guns::hit_numbers().is_empty(), "another game");
+        let mut s = Scene::new(1, 90, 11, &HITS); // a plain bullet
+        s.fire();
+        s.fly();
+        assert!(s.count(op::TAKE_DAMAGE) == 1 && guns::hit_numbers().is_empty());
+        crate::fanfix::extra_set(old);
+    }
+
     /// No damage writes no number.
     #[test]
     fn no_damage_no_number() {
@@ -1189,6 +1304,7 @@ mod tests {
         let mut s = Scene::new(8, 90, 11, &[]);
         s.run(|a| a.pellet_text(FOE));
         assert_eq!(s.number(), "");
+        assert!(guns::hit_numbers().is_empty());
         crate::fanfix::extra_set(old);
     }
 
@@ -1205,7 +1321,7 @@ mod tests {
         let got: Vec<Roll> = crate::trace::take_rolls().into_iter().filter(mine).collect();
         crate::trace::set_rolls(false);
         let by = ME as u8;
-        assert_eq!(got, [Hit { by, chance: 41, roll: 10 }, Pellet { by, chance: 42, roll: 71 }, Pellet { by, chance: 43, roll: 20 }]);
+        assert_eq!(got, [Hit { by, chance: 41, roll: 10, id: 0 }, Pellet { by, chance: 42, roll: 71, id: 0 }, Pellet { by, chance: 43, roll: 20, id: 0 }]);
         crate::fanfix::extra_set(old);
     }
 
@@ -1320,5 +1436,150 @@ mod tests {
         crate::ai::perk_target_set(ME, before);
         crate::perks::merc_perks_set(perks);
         crate::fanfix::extra_set(old);
+    }
+
+    /// Insert #17220: Speck's Steady Hands (profile 35, personality 4, level 3 over start level 1 = Rank III): every gun
+    /// + HANDS_HIT to hit, a long gun shot (guns::pose) HANDS_AP less and at least 1, a burst once. A knife, a throw,
+    /// Rank II, another trait, a slot past the team and the mod off: no change.
+    #[test]
+    fn steady_hands_shots() {
+        use crate::perks;
+        let (_g, old) = roles(false);
+        crate::fanfix::extra_set([guns::GUN_ROLES, guns::BURST, guns::MORE_GUNS].iter().fold(0u64, |m, &x| m | 1 << (x - 1)));
+        // [AP of a shot, chance to hit, throw chance, blow chance]; who = (profile, personality, start level)
+        let get = |on: bool, me: usize, who: (u8, u8, u8), gun: (u8, u8), class: u8, speed: u8| {
+            let mut edt = vec![0u8; 64 * 0x5A];
+            edt[who.0 as usize * 0x5A + 0x44] = who.2;
+            perks::start_levels_set(&edt);
+            perks::merc_perks_set(on);
+            let mut s = Scene::new(gun.0, 60, 10, &[0; 8]);
+            (0..256).for_each(|k| (s._bufs[1][k * 6], s._bufs[1][k * 6 + 3]) = (class, speed));
+            (0..15).for_each(|k| (s._bufs[2][k * 12 + 2], s._bufs[2][k * 12 + 11]) = (super::super::KIND_GUN, 26));
+            (s.sol[1], s.sol[8], s.sol[0x191], s.sol[0x184], s.sol[0x18A]) = (15, gun.1, 60, 60, 80);
+            (s.sol[0x179], s.sol[0x19C], s.sol[0x192]) = (who.0, who.1, 3);
+            (0x18B..0x191).for_each(|o| (s.sol[o], s.sol[FOE * 0x200 + o]) = (20, 20));
+            s.sol[0xD0..0xD2].copy_from_slice(&(TO as u16).to_le_bytes());
+            if me != ME {
+                s.sol.copy_within(0..0x200, me * 0x200);
+            }
+            let h = Ja1Host { ctx: &mut *s.sim as *mut Sim as *mut c_void, random: Some(rnd), call: Some(call), host_ops: !0 };
+            let a = Ai::new(&mut *s.w, &h, me as i32).unwrap();
+            let r = [a.shot_ap(TO as i32), a.chance_to_hit(TO as i32, 0), a.throw_chance(TO as i32, 1), a.melee_hit_chance(FOE, 1)];
+            perks::merc_perks_set(false);
+            perks::start_levels_set(&[]);
+            r
+        };
+        let speck = (35u8, 4u8, 1u8);
+        let m = |id: u8| guns::mark_of(id, false);
+        let marked = |name: &str| guns::GUNS.iter().find(|g| g.name.contains(name)).map(|g| (g.base, m(g.id))).unwrap();
+        let guns_ = [((3u8, 0u8), 0), ((7, 0), 0), ((8, 0), 1), ((0x0E, 0), 1), (marked("Sharps"), 1), (marked("Winchester"), 1),
+                     (marked("Thompson"), 1), (marked("MP5"), 1), (marked("Sawed"), 0)];
+        for (gun, cut) in guns_ {
+            let (off, on) = (get(false, ME, speck, gun, 0, 3), get(true, ME, speck, gun, 0, 3));
+            assert!(off[0] > 2 && off[1] > 1 && off[1] + perks::HANDS_HIT < 99, "{gun:?}: no room {off:?}");
+            assert_eq!(on, [off[0] - cut, off[1] + 10, off[2], off[3]], "{gun:?}");
+            // Rank II or another trait: as with the mod off
+            for who in [(35, 4, 2), (35, 2, 1)] {
+                assert_eq!(get(true, ME, who, gun, 0, 3), get(false, ME, who, gun, 0, 3), "{gun:?} {who:?}");
+            }
+        }
+        // The burst pays the cut once.
+        let mp5 = marked("MP5");
+        let burst = guns::mode_flip(mp5.0, mp5.1).unwrap();
+        let (one, three) = (get(true, ME, speck, mp5, 0, 3), get(true, ME, speck, (mp5.0, burst), 0, 3));
+        assert_eq!(three[0] - one[0], get(false, ME, speck, (mp5.0, burst), 0, 3)[0] - get(false, ME, speck, mp5, 0, 3)[0]);
+        assert!(three[0] > one[0]);
+        // A cost of 1 stays 1. A knife, a hand item that is no weapon and an enemy's slot: no change.
+        assert_eq!((get(false, ME, speck, (8, 0), 0, 255)[0], get(true, ME, speck, (8, 0), 0, 255)[0]), (1, 1));
+        for (me, gun, class) in [(ME, (0x0F, 0), 4), (ME, (8, 0), 4), (ME, (0x5D, 0), 0), (8, (8, 0), 0), (40, (8, 0), 0)] {
+            let off = get(false, me, speck, gun, class, 3);
+            assert_eq!(get(true, me, speck, gun, class, 3), off, "slot {me}, {gun:?}, class {class}");
+            assert!(gun.0 != 0x5D || off[2] + perks::HANDS_HIT < 99, "throw: no room {off:?}");
+            assert!(gun.0 != 0x0F || (off[3] > 0 && off[3] + perks::HANDS_HIT < 99), "blow: no room {off:?}");
+        }
+        crate::fanfix::extra_set(old);
+    }
+
+    /// Inserts #17197 and #15515 in the real Fire gun and Chance to hit: a kid's shot is marked for his siblings (a team
+    /// slot only), the rivalry adds to his chance, and an enemy's chance at Needle is EVIL_EYE_HIT less (joke traits).
+    #[test]
+    fn traits_reach_the_shot() {
+        use crate::perks::{self, GARY, LARRY, NEEDLE};
+        let (_g, old) = roles(false);
+        perks::merc_perks_set(true);
+        for (me, want) in [(ME, true), (7, true), (8, false), (40, false)] {
+            perks::kids_fired_clear();
+            let mut s = Scene::new(3, 90, 11, &[]);
+            s.sol[0x179] = GARY;
+            s.sol.copy_within(0..0x200, me * 0x200);
+            let h = Ja1Host { ctx: &mut *s.sim as *mut Sim as *mut c_void, random: Some(rnd), call: Some(call), host_ops: !0 };
+            Ai::new(&mut *s.w, &h, me as i32).unwrap().fire_gun(TO as i32);
+            assert_eq!(perks::kid_has_fired(GARY), want, "slot {me}");
+        }
+        perks::kids_fired_clear();
+        // The chance of `me`; `kills` = Larry's lead, `target` = the profile of a merc in slot 1 on the target tile.
+        let at = |item: u8, me: usize, kills: u8, target: Option<u8>| {
+            let mut s = Scene::new(item, 60, 10, &[0; 8]);
+            (0..256).for_each(|k| s._bufs[1][k * 6 + 3] = 3);
+            (0..15).for_each(|k| (s._bufs[2][k * 12 + 2], s._bufs[2][k * 12 + 11]) = (super::super::KIND_GUN, 26));
+            (s.sol[1], s.sol[0x191], s.sol[0x184], s.sol[0x18A], s.sol[0x179]) = (15, 60, 60, 80, GARY);
+            (s.sol[0x200 + 0x182], s.sol[0x200 + 0x183]) = (1, 50);
+            (s.sol[0x200 + 0x179], s.sol[0x200 + 0x1D9]) = (LARRY, kills);
+            if let Some(p) = target {
+                s.sol[0x200 + 0x179] = p;
+                s._bufs[0][TO * 8 + 5] = 1;
+            }
+            (0x18B..0x191).for_each(|o| s.sol[o] = 20);
+            s._bufs[2][0x5D * 12 + 11] = 15;
+            if me != ME {
+                s.sol[0x191] = 99;
+                s.sol.copy_within(0..0x200, me * 0x200);
+            }
+            let h = Ja1Host { ctx: &mut *s.sim as *mut Sim as *mut c_void, random: Some(rnd), call: Some(call), host_ops: !0 };
+            let a = Ai::new(&mut *s.w, &h, me as i32).unwrap();
+            if item == 3 { a.chance_to_hit(TO as i32, 0) } else { a.throw_chance(TO as i32, 1) }
+        };
+        let chance = |me: usize, kills: u8, target: Option<u8>| [3, 0x5D].map(|item| at(item, me, kills, target)); // (a gun, a throw)
+        let (even, behind) = (chance(ME, 0, None), chance(ME, 3, None));
+        perks::joke_traits_set(true);
+        let (other, needle, nobody) = (chance(40, 0, Some(1)), chance(40, 0, Some(NEEDLE)), chance(40, 0, None));
+        perks::joke_traits_set(false);
+        perks::merc_perks_set(false);
+        crate::fanfix::extra_set(old);
+        for k in 0..2 {
+            assert!(even[k] > 1 && even[k] + 10 < 99, "no room {even:?}");
+            assert_eq!(behind[k], even[k] + 10, "Larry leads by 3 ({k})");
+            assert!(other[k] > 1 + perks::EVIL_EYE_HIT && other[k] < 99, "no room {other:?}");
+            assert_eq!((needle[k], nobody[k]), (other[k] - perks::EVIL_EYE_HIT, other[k]), "{k}");
+        }
+    }
+
+    /// #143 part 4: a thrown item that comes down with no explosion ends its attack in the log. A bullet, an item with no
+    /// known attack and a dud that goes off later write no end.
+    #[test]
+    fn a_throw_without_an_explosion_ends() {
+        use crate::trace::{self, attack, Roll};
+        let (_g, old) = roles(false);
+        attack::clear();
+        trace::set_rolls(true);
+        let mut got = vec![];
+        for (thrown, known, dud) in [(1, true, false), (0, true, false), (1, false, false), (1, true, true)] {
+            let mut s = Scene::new(3, 90, 11, &[]);
+            s.sol[0x1C9] = thrown;
+            attack::clear();
+            let id = if known { attack::throw(ME) } else { 0 };
+            if dud {
+                let _run = attack::run(id);
+                attack::fuse(TO as i32 + 3, ME as i32);
+            }
+            trace::take_rolls();
+            s.run(|a| a.projectile_impact(TO as i32 + 2, 0, 0, 0));
+            let ends: Vec<u32> = trace::take_rolls().iter().filter_map(|r| match *r { Roll::ThrowEnd { id } => Some(id), _ => None }).collect();
+            got.push(ends == [id] || ends.is_empty() && { assert_ne!((thrown, known, dud), (1, true, false)); false });
+        }
+        trace::set_rolls(false);
+        attack::clear();
+        crate::fanfix::extra_set(old);
+        assert_eq!(got, [true, false, false, false]);
     }
 }

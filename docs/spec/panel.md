@@ -242,7 +242,7 @@ first): Lock? 0x4B730 (1), FUN_00040024 0x40024 (the loop over the slot table 0x
 
 Each merc has three **switches**, bytes of its record: **max aim** +0x16A (Reserve AP adds 4 AP for the aim,
 sector_start.md "Reserve AP"), **rsv pts** +0x16B (the low-AP stop, soldier_update.md) and **mute** +0x16C (no
-merc sounds, sound.md op 65). The **view byte** +0x17F of a merc is 0 for the normal slot and 1 for the switch view.
+merc sounds, sound.md op 65; **the port differs**: his quotes have no voice too, their text shows, mute.rs). The **view byte** +0x17F of a merc is 0 for the normal slot and 1 for the switch view.
 
 **Elements** (panel sheet x, y, w, h): 1 (48, 0, 48, 42), 2 (96, 0, 48, 42), 3 (144, 0, 48, 42), 8 (48, 42, 48, 42),
 9 (96, 42, 48, 42), 10 (144, 42, 48, 42); switch faces 0x45 (155, 84, 9, 8), 0x46 (164, 84), 0x47 (173, 84),
@@ -696,6 +696,9 @@ Input: the soldier record R of the merc (slot k = R +0x17A, side c = R +0x180, p
    balloons of 0x50908 pass an empty text) shows only while the mouse is in the face rectangle: each face redraw then draws it centred at face
    point (28, 20) (fg 0xFF, shadow 8, font 2) and only the 56 x 50 face goes to the screen, so the text is cut at
    the face edges; when the mouse leaves the rectangle the face is drawn again without it.
+   **The voice stops** when the wait ends, however it ends (a key, a click, the time): StopAllSounds? 0x5CE08 at
+   0x2866D, before the wait for the buttons' release. A line with two parts stops part 1, then part 2 starts. (The
+   port stops the speech channel only; effects play on.)
 8. **Slide out**: 4 frames with (w, h) = (49, 44), (42, 38), (35, 32), (28, 26) as in step 5 (the last frame is S
    only: the screen is back as it was, but for the text).
 

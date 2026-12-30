@@ -1,4 +1,5 @@
 //! The tactical tile cursor (docs/spec/cursor.md).
+use crate::hitnum::{touch, Rect};
 use crate::panel::Font;
 use crate::render::pitch;
 use crate::sprite::Px;
@@ -243,6 +244,13 @@ pub fn burst_label() -> Option<[i32; 3]> {
     (v != 0).then(|| [0, 8, 16].map(|k| (v >> k & 0xFF) as i32))
 }
 
+/// The pellets of the shot for the label of AIM_LABEL (mod gun_roles); 0 = one bullet or a burst.
+static PELLET_LABEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn pellet_label() -> u8 {
+    PELLET_LABEL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The `aim_chance` setting (JA1_AIM_CHANCE = 1), read once.
 pub fn aim_chance_on() -> bool {
     crate::config::on(crate::config::AIM_CHANCE)
@@ -336,14 +344,16 @@ const LABEL_RED: u8 = 0xC2;
 
 /// The label text and colour of a ja1_aim_preview result: shown = roll x path / 100, rounded to the nearest (the #74
 /// mock: 71 x 32 shows 23); None = no preview.
-/// `burst` = the chances of a burst in place of `roll`: one number per bullet.
-pub fn aim_label_text(r: i32, burst: Option<[i32; 3]>) -> Option<(Vec<u8>, u8, bool)> {
+/// `burst` = the chances of a burst in place of `roll`: one number per bullet. `pellets` = the pellets of a shotgun shot (0 =
+/// none): "4x50", as the number is the chance of each pellet (2026-12-28).
+pub fn aim_label_text(r: i32, burst: Option<[i32; 3]>, pellets: u8) -> Option<(Vec<u8>, u8, bool)> {
     if r < 0 {
         return None;
     }
     let (roll, path) = (r >> 8, r & 0xFF);
     let one = |roll: i32| ((roll * path + 50) / 100).to_string();
-    let text = burst.map_or_else(|| one(roll), |b| b.map(one).join(" ")).into_bytes();
+    let count = if pellets > 1 { format!("{pellets}x") } else { String::new() };
+    let text = burst.map_or_else(|| count + &one(roll), |b| b.map(one).join(" ")).into_bytes();
     Some(match path {
         0 => (b"--".to_vec(), LABEL_RED, false),
         100 => (text, LABEL_WHITE, true),
@@ -357,34 +367,55 @@ pub fn aim_label_report() -> Option<(i32, i32, i32)> {
     (v >= 0).then(|| ((v >> 32) as i32, (v as i32) >> 8, v as i32 & 0xFF))
 }
 
-/// Draw the label under the reticule at sprite place (sx, sy): centred on the AP number, digits 11 rows below it.
-fn aim_label(buf: &mut [u8], env: &mut CursorEnv, st: &CursorState, sx: i32, sy: i32) {
-    let v = AIM_LABEL.load(std::sync::atomic::Ordering::Relaxed);
-    if v < 0 || (v >> 32) as i32 != st.tile {
-        return;
-    }
-    let Some((s, fg, pct)) = aim_label_text(v as i32, burst_label()) else { return };
-    let (px, x) = label_pixels(env.font0, &s, pct);
-    // Centred on the AP number (x sx + 9 - mode); the font's top row 14 rows below the sprite place (font 0 text
-    // draws one row above its y: the AP number's y is sy + 4, its top row sy + 3).
-    let (left, top) = aim_label_place(&px, sx + 9 - st.mode as i32 - x / 2, sy, env.view_w, env.view_h);
-    outlined(buf, pitch(), &px, left, top, fg);
+thread_local! {
+    /// The sprite place of the reticule that needs the label in this frame (cursor_sprite sets it, aim_label takes it).
+    static AIM_AT: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+    /// The label of the last frame: glyph pixels, place in the back buffer, colour. The enemy marks come after the back
+    /// buffer, so screen.rs draws the label again over them.
+    static AIM_DRAWN: std::cell::RefCell<Option<(Vec<(i32, i32)>, i32, i32, u8)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Insert #14408: the place (left, top) of label pixels `px` (outline 1 pixel around them) for a reticule at sprite
-/// place row `sy`, centred at `left`. Under the reticule (top sy + 14) when its bottom outline row stays in the view
-/// (back buffer rows 28 .. 28 + view_h - 1, columns 32 .. 32 + view_w - 1), else above it: the bottom outline row 2
-/// rows above sy. Then moved sideways only as far as needed to keep the outline inside the view.
-pub fn aim_label_place(px: &[(i32, i32)], left: i32, sy: i32, view_w: i32, view_h: i32) -> (i32, i32) {
-    let (Some(maxj), Some(mini), Some(maxi)) =
-        (px.iter().map(|p| p.1).max(), px.iter().map(|p| p.0).min(), px.iter().map(|p| p.0).max())
+/// Draw the label at the reticule of this frame: the last step of the back buffer, over the marks and the texts, and clear
+/// of the texts in `boxes` (health word, hit numbers, view lines).
+pub fn aim_label(buf: &mut [u8], font0: &Font, st: &CursorState, view: (i32, i32), boxes: &[Rect]) {
+    let at = AIM_AT.take();
+    AIM_DRAWN.with(|d| *d.borrow_mut() = None);
+    let v = AIM_LABEL.load(std::sync::atomic::Ordering::Relaxed);
+    let Some((sx, sy)) = at.filter(|_| v >= 0 && (v >> 32) as i32 == st.tile) else { return };
+    let Some((s, fg, pct)) = aim_label_text(v as i32, burst_label(), pellet_label()) else { return };
+    let (px, x) = label_pixels(font0, &s, pct);
+    // Centred on the AP number (x sx + 9 - mode); the font's top row 14 rows below the sprite place (font 0 text
+    // draws one row above its y: the AP number's y is sy + 4, its top row sy + 3).
+    let (left, top) = aim_label_place(&px, sx + 9 - st.mode as i32 - x / 2, sy, view.0, view.1, boxes);
+    outlined(buf, pitch(), &px, left, top, fg);
+    AIM_DRAWN.with(|d| *d.borrow_mut() = Some((px, left, top, fg)));
+}
+
+/// A frame with no cursor: no label to draw again.
+pub fn aim_label_none() {
+    AIM_DRAWN.with(|d| *d.borrow_mut() = None);
+}
+
+/// The label of the last frame again, on a screen with rows of `row` pixels whose view corner is (x, y).
+pub fn aim_label_again(img: &mut [u8], row: i32, (x, y): (i32, i32)) {
+    AIM_DRAWN.with(|d| {
+        if let Some((px, left, top, fg)) = &*d.borrow() {
+            outlined(img, row, px, left - 32 + x, top - 28 + y, *fg);
+        }
+    });
+}
+
+/// The place (left, top) of label pixels `px` (outline 1 pixel around them) for a reticule at sprite place row `sy`,
+/// centred at `left` (Insert #14408). The first of these places whose outline lies in the view (back buffer rows
+/// 28 .. 28 + view_h - 1) and touches no box of `boxes`: under the reticule (top sy + 14), over it (the bottom outline row 2
+/// rows above sy), over the boxes there. If none is free: under the reticule, or over it when that leaves the view. Then
+/// moved sideways only as far as needed to keep the outline inside the view.
+pub fn aim_label_place(px: &[(i32, i32)], left: i32, sy: i32, view_w: i32, view_h: i32, boxes: &[Rect]) -> (i32, i32) {
+    let (Some(maxj), Some(minj), Some(mini), Some(maxi)) =
+        (px.iter().map(|p| p.1).max(), px.iter().map(|p| p.1).min(), px.iter().map(|p| p.0).min(), px.iter().map(|p| p.0).max())
     else {
         return (left, sy + 14);
     };
-    let mut top = sy + 14;
-    if top + maxj + 1 > 28 + view_h - 1 {
-        top = sy - 3 - maxj;
-    }
     let mut left = left;
     if left + maxi + 1 > 32 + view_w - 1 {
         left = 32 + view_w - 2 - maxi;
@@ -392,7 +423,22 @@ pub fn aim_label_place(px: &[(i32, i32)], left: i32, sy: i32, view_w: i32, view_
     if left + mini - 1 < 32 {
         left = 33 - mini;
     }
-    (left, top)
+    let area = |top: i32| (left + mini - 1, top + minj - 1, maxi - mini + 3, maxj - minj + 3);
+    let hit = |top: i32| boxes.iter().filter(|b| touch(area(top), **b)).map(|b| b.1).min();
+    let below = |top: i32| top + maxj + 1 > 28 + view_h - 1;
+    let (under, over) = (sy + 14, sy - 3 - maxj);
+    if !below(under) && hit(under).is_none() {
+        return (left, under);
+    }
+    let mut top = over;
+    while top + minj > 28 {
+        match hit(top) {
+            None if !below(top) => return (left, top),
+            None => top -= 1,
+            Some(y) => top = y - 2 - maxj, // the bottom outline row directly over the box
+        }
+    }
+    (left, if below(under) { over } else { under })
 }
 
 /// The #74 label look (also #86 action_chance): font 0 glyph pixels of `s` (sheet value 0xFF; the font's own shadow
@@ -544,7 +590,7 @@ pub fn cursor_sprite(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, s
         if st.ap != 0 && st.combat != 0 {
             text(buf, env.font0, &mut env.table0, &ap_text(st.ap), sx + 9 - mode, sy + 4, true, fg, sh, true);
             if st.value == 0x9C {
-                aim_label(buf, env, st, sx, sy);
+                AIM_AT.set(Some((sx, sy)));
             }
         }
     } else {
@@ -560,7 +606,7 @@ pub fn cursor_sprite(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, s
         if st.ap != 0 && st.combat != 0 && p != 0xA4 {
             text(buf, env.font0, &mut env.table0, &ap_text(st.ap), sx + 9 - mode, sy + 4, true, fg, sh, true);
             if p == 0x9C {
-                aim_label(buf, env, st, sx, sy);
+                AIM_AT.set(Some((sx, sy)));
             }
         }
     }
@@ -609,6 +655,7 @@ pub fn target_mark(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, st:
 /// the tile map in `marks`), then the tile marker.
 pub fn cursor_pass(buf: &mut [u8], sprites: &[Vec<Px>], env: &mut CursorEnv, st: &mut CursorState,
                    marks: Option<(&[u8], &[u8])>, ground: Option<&[u8]>) {
+    AIM_AT.set(None);
     if st.tactical_on == 0 || st.overlay_up != 0 {
         return;
     }
@@ -1047,6 +1094,8 @@ pub struct Hover<'a> {
     pub drag: i32,
     /// cursor.md "ALL-move": 1 = the walk's move order moves the squad (the right button came during the drag).
     pub squad: i32,
+    /// The aim clicks of the fire order in hand (`set_aim`, port fix P30).
+    pub aim_next: i32,
 }
 
 impl Drop for Hover<'_> {
@@ -1327,7 +1376,9 @@ impl<'a> Hover<'a> {
                 r -= (100 - self.rs(s, 0x18A)) * r / 200;
                 r.max(0) as i16 as i32
             } else {
-                (self.it(ty, 11) as i32 * 15) as i16 as i32
+                // Mods burst, more_guns, attachments: a gun of ours has its own range, as in the shot (attack.rs gun_range).
+                let range = ja1logic::guns::of(ty, self.rb(s, 8)).map_or_else(|| self.it(ty, 11), |g| g.range);
+                (range as i32 * 15) as i16 as i32
             };
             let x = (self.rb(s, 0x116) as u16 | (self.rb(s, 0x117) as u16) << 8) as i16 as i32;
             let y = (self.rb(s, 0x118) as u16 | (self.rb(s, 0x119) as u16) << 8) as i16 as i32;
@@ -1709,7 +1760,9 @@ impl<'a> Hover<'a> {
     }
     /// "Not enough AP (S, c)"; Some(text) when the action is refused.
     fn not_enough_ap(&self, c: i32) -> Option<String> {
-        let s = self.sel();
+        self.not_enough_ap_of(self.sel(), c)
+    }
+    fn not_enough_ap_of(&self, s: usize, c: i32) -> Option<String> {
         // The AP number is compared as an unsigned byte (a cost below 0 is never enough).
         if self.wd().combat != 0 && self.rs(s, 0x1A5) + self.rs(s, 0x1E2) < (c & 0xFF) {
             let n = self.nickname(s as u8);
@@ -1725,6 +1778,11 @@ impl<'a> Hover<'a> {
         ja1_hide_path_marks(self.w, self.h, f)
     }
     fn lib(&mut self, c: LibCall) -> i32 {
+        // Port fix P30: a new order of the merc drops the fire order that waits.
+        if let LibCall::Click { slot, .. } | LibCall::ClickDetector { slot, .. } | LibCall::Reload { slot } | LibCall::Move { slot, .. }
+            | LibCall::Turn { slot, .. } | LibCall::Anim { slot, .. } = c {
+            crate::shotkeep::drop_slot(slot);
+        }
         if let Some(r) = LIB_HOOK.with(|k| k.borrow_mut().as_mut().map(|f| f(c))) {
             return r;
         }
@@ -1836,7 +1894,7 @@ impl<'a> Hover<'a> {
         self.st.ap_shadow = 0xFE;
         self.st.ap_fg = if left == self.st.ap || cost < self.st.ap { 0xC2 } else { 0xFF };
         let m = (cost + if burst { 0 } else { 4 }) as i8 as i32;
-        self.wb(s, 0x1FD, 0);
+        self.set_aim(s, 0);
         self.aim_label_update(cost);
         ClickWait::Aim { cost, max: if left < m { left } else { m } }
     }
@@ -1861,6 +1919,91 @@ impl<'a> Hover<'a> {
         ClickOut { wait: Some(wait), status, ..ClickOut::default() }
     }
 
+    /// Port fix P30: an attack of merc `s` runs: ordered or aimed (stage +0x1BE = 1 or 2; Launch and the blow of a knife
+    /// clear it), its bullet or thrown item flies (+0x1BF = 3), bullets of a volley (mods) are still to come, or Fire
+    /// now (op 39) did not close it yet (the active slot).
+    fn in_attack(&self, s: usize) -> bool {
+        crate::shotkeep::attack_runs(self.rb(s, 0x1BE), self.rb(s, 0x1BF), ja1logic::guns::queued(s), self.wd().active_slot as usize == s)
+    }
+    /// P30 on, `in_attack`, and the hand holds a weapon.
+    fn attack_runs(&self, s: usize) -> bool {
+        let ty = self.rb(s, 0);
+        ja1logic::fanfix::port_on(30) && crate::shotkeep::can_keep(s, ty, self.it(ty, 2)) && self.in_attack(s)
+    }
+    /// S aim (+0x1FD) = `v`. P30: while an attack runs its own aim byte stays; the kept order holds the new number.
+    fn set_aim(&mut self, s: usize, v: i32) {
+        self.aim_next = v;
+        if !self.attack_runs(s) {
+            self.wb(s, 0x1FD, v as u8);
+        }
+    }
+    /// Port fix P30 (#2 row 75): keeps the fire order on `t` while the merc's last attack runs. The cursor goes back to
+    /// the walk mode as after any fire click (TacticalClick step "Finish"). False = no attack runs: fire now.
+    fn keep_order(&mut self, t: i32) -> bool {
+        let s = self.sel();
+        if !self.attack_runs(s) {
+            return false;
+        }
+        let o = crate::shotkeep::Order { tile: t, target: self.occupant(t), aim: self.aim_next, item: self.rb(s, 0), mark: self.rb(s, 8),
+                                         from: self.r16(s, 0x114), sector: self.wd().cur_sector, combat: self.wd().combat, age: 0 };
+        crate::elog!("shot order kept {} tile {} aim {}", s, t, o.aim);
+        crate::shotkeep::set(s, Some(o));
+        self.st.ap = 0;
+        if self.wd().key_ctrl == 0 {
+            click_panel(self.st, self.w, self.h, s as i32, 1);
+        }
+        true
+    }
+    /// Port fix P30: one pass of `ticks` ticks for the kept orders. An order goes to the library when the merc's attack
+    /// and everything in flight ended. It is dropped when the merc or the target is down or not in its place, or when
+    /// the weapon, the sector or the fight is another one. Returns the status text (not enough AP: no shot).
+    pub fn kept_orders(&mut self, ticks: i32) -> Option<String> {
+        let mut status = None;
+        for s in 0..8usize {
+            let Some(mut q) = crate::shotkeep::get(s) else { continue };
+            // An enemy's interrupt, or a walk with the busy display: the order waits.
+            if self.wd().screen_drawn == 0 || self.wd().view_hold != 0 {
+                continue;
+            }
+            let now = (self.rb(s, 0), self.rb(s, 8), self.r16(s, 0x114), self.wd().cur_sector, self.wd().combat);
+            if !q.same(now) || !crate::shotkeep::can_fire(self.rb(s, 0x182), self.rs(s, 0x183), self.rs(s, 1)) {
+                crate::shotkeep::drop_slot(s as i32);
+                continue;
+            }
+            q.age += ticks;
+            crate::shotkeep::set(s, Some(q));
+            // SAFETY: anim_table has 256 rows of 8 bytes when it is there.
+            let acts = |a: u16| a < 256 && unsafe { self.wd().anim_table.as_ref().is_some_and(|p| *(p as *const u8).add(8 * a as usize) != 0) };
+            if q.waits(self.in_attack(s), self.wd().busy as i32, acts(self.anim_word(s))) {
+                continue;
+            }
+            let o = self.occupant(q.tile);
+            if !q.target_there(o, if o < 0x30 { self.rs(o as usize, 0x183) } else { 0 }) {
+                crate::shotkeep::drop_slot(s as i32);
+                continue;
+            }
+            crate::shotkeep::set(s, None);
+            if self.rb(s, 1) == 0 && self.lib(LibCall::Reload { slot: s as i32 }) == 1 {
+                self.lib(LibCall::Message { slot: s as i32, quote: 5, near: 0x40 });
+                continue;
+            }
+            // SAFETY: valid world and host.
+            let cost = ja1_action_ap(self.w, self.h, s as i32, q.tile, 1) as i8 as i32 + q.aim;
+            if let Some(m) = self.not_enough_ap_of(s, cost) {
+                crate::elog!("shot order no ap {}", s);
+                status = Some(m);
+                continue;
+            }
+            crate::elog!("shot order goes {} tile {} aim {}", s, q.tile, q.aim);
+            self.wb(s, 0x1FD, q.aim as u8);
+            // The click of the kept order set the cursor; the player can be busy with another merc now.
+            let st = *self.st;
+            self.lib(LibCall::Click { slot: s as i32, tile: q.tile, item: q.item as i32 });
+            *self.st = st;
+        }
+        status
+    }
+
     /// "Fire".
     /// #74: work out the hit chance label for the aim step (aim = shown AP - shot cost); nothing with the setting off.
     fn aim_label_update(&mut self, cost: i32) {
@@ -1882,10 +2025,17 @@ impl<'a> Hover<'a> {
             0
         };
         BURST_LABEL.store(burst, std::sync::atomic::Ordering::Relaxed);
+        // Mod gun_roles: the pellets as Fire gun counts them.
+        let shotgun = r >= 0 && burst == 0 && ja1logic::guns::roles_on();
+        let pellets = if shotgun { ja1logic::guns::pellets(ja1logic::guns::shown(self.rb(k, 0), self.rb(k, 8))) } else { None };
+        PELLET_LABEL.store(pellets.map_or(0, |p| p.0), std::sync::atomic::Ordering::Relaxed);
     }
 
     fn fire(&mut self, t: i32, out: &mut ClickOut) {
         let ty = self.hand().0 as i32;
+        if self.keep_order(t) {
+            return;
+        }
         let r = if ty == 0x4D {
             let slot = self.sel() as i32;
             match self.lib(LibCall::ClickDetector { slot, tile: t }) {
@@ -2166,12 +2316,12 @@ impl<'a> Hover<'a> {
                     return out;
                 }
                 if self.fast_fire {
-                    self.wb(s, 0x1FD, 0);
+                    self.set_aim(s, 0);
                     self.fire(t, &mut out);
                     return out;
                 }
                 if self.wd().combat == 0 {
-                    self.wb(s, 0x1FD, 4);
+                    self.set_aim(s, 4);
                     self.weapon_cursor();
                     self.st.ap = 0;
                     self.fire(t, &mut out);
@@ -2464,7 +2614,8 @@ impl<'a> Hover<'a> {
         match wait {
             ClickWait::Aim { cost, max } => match a {
                 Answer::Left(_) => {
-                    self.wb(s, 0x1FD, (self.st.ap - cost) as u8);
+                    let aim = self.st.ap - cost;
+                    self.set_aim(s, aim);
                     self.st.no_blink = 0;
                     self.weapon_cursor();
                     self.st.ap = 0;
@@ -2620,13 +2771,17 @@ mod tests {
     /// Insert #16242 part 4: the label of a burst has one number per bullet, each times the path; one shot keeps one.
     #[test]
     fn aim_label_of_a_burst() {
-        let t = |r: i32, b| aim_label_text(r, b).map(|(s, c, pct)| (String::from_utf8(s).unwrap(), c, pct));
+        let t = |r: i32, b| aim_label_text(r, b, 0).map(|(s, c, pct)| (String::from_utf8(s).unwrap(), c, pct));
         let b = Some([75, 69, 63]);
         assert_eq!(t(80 << 8 | 100, b), Some(("75 69 63".into(), LABEL_WHITE, true)));
         assert_eq!(t(80 << 8 | 50, b), Some(("38 35 32".into(), LABEL_YELLOW, true)));
         assert_eq!(t(80 << 8, b), Some(("--".into(), LABEL_RED, false)));
         assert_eq!(t(80 << 8 | 100, None), Some(("80".into(), LABEL_WHITE, true)));
         assert_eq!(t(-1, b), None);
+        // a shotgun: the pellets and the chance of each one
+        let p = |r: i32| aim_label_text(r, None, 4).map(|(s, c, _)| (String::from_utf8(s).unwrap(), c));
+        assert_eq!(p(80 << 8 | 50), Some(("4x40".into(), LABEL_YELLOW)));
+        assert_eq!(p(80 << 8), Some(("--".into(), LABEL_RED)));
     }
 
     /// Insert #14408: in each view mode a label for a reticule on the last view row (and at both side edges) lies
@@ -2641,7 +2796,7 @@ mod tests {
                 for tx in [0, cols / 2, cols - 1] {
                     for ty in [0, rows / 2, rows - 1] {
                         let (sx, sy) = (32 + 16 * tx, 28 + 14 * ty);
-                        let (l, t) = aim_label_place(&px, sx + 9 - 10, sy, vw, vh);
+                        let (l, t) = aim_label_place(&px, sx + 9 - 10, sy, vw, vh, &[]);
                         assert!(l - 1 >= 32 && l + 20 <= 32 + vw - 1, "mode {mode} col {tx}: x {l}");
                         assert!(t - 1 >= 28 && t + 6 <= 28 + vh - 1, "mode {mode} row {ty}: y {t}");
                         if ty == rows / 2 && tx == cols / 2 {
@@ -2651,6 +2806,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// the maintainer 2026-12-28: at the bottom of the view the label goes over the reticule, and the health word of the enemy stood on
+    /// it. The label is clear of each text, in the view, and keeps its place when no text is there.
+    #[test]
+    fn aim_label_is_clear_of_the_texts() {
+        let px: Vec<(i32, i32)> = (0..20).flat_map(|i| (0..6).map(move |j| (i, j))).collect();
+        let (vw, vh) = (224, 154);
+        let area = |(l, t): (i32, i32)| (l - 1, t - 1, 22, 8);
+        let last = 28 + vh - 14;
+        for dy in 0..30 {
+            let word = (90, last - dy, 40, 7);
+            let p = aim_label_place(&px, 100, last, vw, vh, &[word]);
+            assert!(!touch(area(p), word) && p.1 > 28 && p.1 + 6 < 28 + vh, "word {dy} rows up: {p:?}");
+        }
+        // two texts in a stack: over both of them
+        let two = [(90, last - 10, 40, 7), (90, last - 18, 40, 7)];
+        let p = aim_label_place(&px, 100, last, vw, vh, &two);
+        assert!(two.iter().all(|b| !touch(area(p), *b)), "{p:?}");
+        // a text under a reticule in the middle, and a text that is far away
+        assert_eq!(aim_label_place(&px, 100, 90, vw, vh, &[(90, 104, 40, 7)]), (100, 82));
+        assert_eq!(aim_label_place(&px, 100, 90, vw, vh, &[(200, 104, 40, 7)]), (100, 104));
+        // no free place over the reticule: the old place
+        assert_eq!(aim_label_place(&px, 100, 40, vw, vh, &[(0, 0, 384, 200)]), (100, 54));
     }
 
     /// #81 Insert #14210 proof: the ping picks only window tiles whose ground entry is seen (s8 +6 > 0); unseen (0),
@@ -2962,7 +3141,41 @@ mod tests {
 
     fn hover<'a>(f: &'a mut Fixture, st: &'a mut CursorState, hs: &'a mut HoverState, gv: &'a [u8; 256]) -> Hover<'a> {
         Hover { w: f.w.as_mut(), h: &f.h, st, hs, gv_t3: gv, shift: false, alt: false, confirm_move: false,
-                fast_fire: false, drag: 0, squad: 0 }
+                fast_fire: false, drag: 0, squad: 0, aim_next: 0 }
+    }
+
+    /// the maintainer 2026-12-27: the cursor blinked "out of range" inside the range of the card (Sharps: 20 tiles, but the cursor
+    /// took the 10 of its base .38). A gun of ours blinks past its own range; with the switches off the base item counts.
+    #[test]
+    fn a_gun_of_ours_blinks_past_its_own_range() {
+        crate::sidesave::run_alone("cursor::tests::a_gun_of_ours_blinks_past_its_own_range", || {
+            use ja1logic::guns::{mark_of, ATTACHMENTS, BURST, GUNS, GUN_ROLES, MODS, MORE_GUNS};
+            const BASE_RANGE: u8 = 8; // no gun of ours has it
+            let on = |ids: &[u32]| ja1logic::fanfix::extra_set(ids.iter().fold(0, |m, k| m | 1 << (k - 1)));
+            let (sx, sy) = (2 * 16 + 5, 10 * 14 + 5);
+            let red = |ty: u8, b8: u8, tiles: i32| {
+                let mut f = fixture();
+                *f.sol(0, 0) = ty;
+                *f.sol(0, 8) = b8;
+                *f.sol(0, 0x116) = sx as u8;
+                *f.sol(0, 0x118) = sy as u8;
+                *f.item(ty as usize, 11) = BASE_RANGE;
+                let gv = [0u8; 256];
+                let (mut st, mut hs) = (CursorState { mode: 2, tile: 10 * 56 + 2 + tiles, ..Default::default() }, HoverState::default());
+                hover(&mut f, &mut st, &mut hs, &gv).range_test();
+                st.out_of_range
+            };
+            on(&[GUN_ROLES, BURST, MORE_GUNS, ATTACHMENTS]);
+            for (g, modified) in GUNS.iter().map(|g| (g, false)).chain(MODS.iter().map(|g| (g, true))) {
+                let (b8, r) = (mark_of(g.id, modified), g.range as i32);
+                assert_eq!([red(g.base, b8, r), red(g.base, b8, r + 1)], [0, 1], "{} range {r}", g.name);
+            }
+            let r = BASE_RANGE as i32;
+            assert_eq!([red(1, 0, r), red(1, 0, r + 1)], [0, 1], "a retail gun");
+            on(&[]);
+            let sharps = mark_of(GUNS[2].id, false);
+            assert_eq!([red(1, sharps, r), red(1, sharps, r + 1)], [0, 1], "switches off");
+        });
     }
 
     /// Ledger rows ja1front:6808, ja1front:6823, ja1front:6856: the hover step hands its lit and named slots to the

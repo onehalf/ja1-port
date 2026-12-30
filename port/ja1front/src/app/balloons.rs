@@ -180,7 +180,7 @@ pub(crate) fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Enter
         }
         // PlayHost::say voices only the first balloon of a pass; the others speak when they show.
         if let (true, Some((rec, q, _, nat, _, _))) = (ja1front::balloon::voice_when_shown(bn, release_ms), &who) {
-            play.host.reaction_voice(rec[0x179], *q as i32, *nat);
+            play.host.reaction_voice(rec, *q as i32, *nat);
         }
         // SectorVictory? 0x3A0B0 stops the combat only after this wait, and no frame comes in the wait (live, #2): the
         // picture under the quote of the last enemy's death still has DONE. The port runs that stop inside the pass.
@@ -215,7 +215,9 @@ pub(crate) fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Enter
         let (mut v, wait) = match &who {
             Some((rec, q, _, nat, _, _)) => {
                 ja1front::elog!("balloon {} {}{}", rec[0x17A], if *nat { "nat " } else { "" }, q);
-                ja1front::balloon::reaction_screens(iso, exe, rec, *q as i32, *nat, ja1front::ctlpanel::sub_byte(e.world.update.opt_step_text), &idx)
+                // A muted merc has no voice: his words show (mute.rs). The wait ends by itself after the text time.
+                let text = ja1front::mute::words(ja1front::ctlpanel::sub_byte(e.world.update.opt_step_text), ja1front::mute::on(rec));
+                ja1front::balloon::reaction_screens(iso, exe, rec, *q as i32, *nat, text, &idx)
             }
             None => {
                 ja1front::elog!("balloon santino");
@@ -340,8 +342,10 @@ pub(crate) fn show_balloons(iso: &str, exe: &str, e: &mut ja1front::enter::Enter
             }
             let face = wait_rules.map(|sw| sw.face);
             face_note(&face);
-            // The end of SpeechWait? 0x28682: WaitLeftUp + WaitRightUp, and the picture stays until the release.
             if n == 4 {
+                // The end of SpeechWait? 0x2866D: StopAllSounds? 0x5CE08 comes before the release wait: a key or a click cuts the voice.
+                voice_cut(&mut play.host.sound);
+                // The end of SpeechWait? 0x28682: WaitLeftUp + WaitRightUp, and the picture stays until the release.
                 let mut mixed = ja1front::dostime::game_ticks(start.elapsed());
                 let sound = &mut play.host.sound;
                 let px = &mut play.mouse_px;
@@ -530,7 +534,7 @@ pub(crate) fn guide_balloon(iso: &str, exe: &str, op: i32, a: &[i32], sub: bool,
 /// the text) as the guide's balloon. Returns false when the window closed.
 #[cfg(feature = "gui")]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn pay_balloon(iso: &str, exe: &str, k: i32, x0: i32, p: i32, nick: &[u8], sub: bool, base: &[u8], pal: &[u8; 768],
+pub(crate) fn pay_balloon(iso: &str, exe: &str, k: i32, x0: i32, p: i32, nick: &[u8], sub: bool, muted: bool, base: &[u8], pal: &[u8; 768],
                canvas: &mut Frame, tex: &mut sdl2::render::Texture,
                events: &mut sdl2::EventPump) -> bool {
     ja1front::sound::screen(|s| {
@@ -538,7 +542,7 @@ pub(crate) fn pay_balloon(iso: &str, exe: &str, k: i32, x0: i32, p: i32, nick: &
             *s = ja1front::sound::Sound::with_files(iso, exe);
             s.load_main();
         }
-        s.cat_quote("PST", p as u8, 0);
+        ja1front::mute::say(s, muted, "PST", p as u8, 0);
     });
     ja1front::elog!("balloon pay {} {} {}", k, x0, p);
     let (v, wait) = ja1front::balloon::pay_screens(iso, exe, x0, p as u8, nick, sub, base).unwrap_or_else(|c| fail("speech balloon", c));
@@ -566,6 +570,8 @@ pub(crate) fn merc_balloons(iso: &str, exe: &str, s: ja1front::play::MercSay, w:
             // Insert #15349: the Murderer warning about another merc than Ivan has no voice (text only).
             if q == 6 && ja1front::balloon::murder_warning(s.p, s.m, &ja1front::balloon::profile_nick(&w.profiles, s.m)).is_some() {
                 ja1front::elog!("voice none murder {} {}", s.p, s.m);
+            } else if s.muted {
+                ja1front::elog!("voice muted {} {}", s.p, q);
             } else {
                 ja1front::elog!("voice quote {} {}", s.p, q);
                 c.cat_quote("PST", s.p as u8, q);
@@ -590,12 +596,14 @@ pub(crate) fn fire_balloon(iso: &str, exe: &str, a: &[i32], nick: &[u8], sub: bo
                 events: &mut sdl2::EventPump) -> bool {
     let arg = |i: usize| a.get(i).copied().unwrap_or(0);
     let (k, x0, y0, p) = (arg(0), arg(1), arg(2), arg(3));
+    let muted = ja1front::mute::fired(a);
+    let sub = ja1front::mute::words(sub, muted);
     ja1front::sound::screen(|s| {
         if !s.has_files() {
             *s = ja1front::sound::Sound::with_files(iso, exe);
             s.load_main();
         }
-        s.cat_quote("AIM", p as u8, 9);
+        ja1front::mute::say(s, muted, "AIM", p as u8, 9);
     });
     ja1front::elog!("balloon fire {} {} {}{}", k, x0, p, if sub { " box" } else { "" });
     let (v, wait) = ja1front::balloon::fire_screens(iso, exe, x0, y0, p as u8, nick, sub, base).unwrap_or_else(|c| fail("speech balloon", c));
@@ -752,6 +760,10 @@ pub(crate) fn balloon_frames_inner(v: &[Vec<u8>], parts: &[(u32, i64)], hold: us
             }
             let face = wait_rules.map(|sw| sw.face);
             face_note(&face);
+            // The end of SpeechWait? 0x2866D, once per part: a key or a click cuts the voice (Jack at the day's end, the maintainer 2026-12-26).
+            if n == hold {
+                ja1front::sound::screen(voice_cut);
+            }
             // The end of SpeechWait? 0x28682: WaitLeftUp + WaitRightUp, and the picture stays until the release.
             if fw.release {
                 let ms = speech_buttons_up(canvas, events, true, true, |_| {});
@@ -763,6 +775,16 @@ pub(crate) fn balloon_frames_inner(v: &[Vec<u8>], parts: &[(u32, i64)], hold: us
     }
     ja1front::elog!("balloon end");
     true
+}
+
+/// The end of a speech wait: the voice stops, also in the middle of a word (stderr `balloon voice cut MS`, MS = what was
+/// left). StopAllSounds? also ends the effects; here they play on, as a pass can start later effects before its balloon shows.
+#[cfg(feature = "gui")]
+pub(crate) fn voice_cut(s: &mut ja1front::sound::Sound) {
+    if s.speaking() {
+        ja1front::elog!("balloon voice cut {}", s.speech_left().as_millis());
+    }
+    s.speech_stop();
 }
 
 /// The face redraws of the last animated balloon wait (stderr `face anim N`).

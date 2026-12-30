@@ -127,6 +127,7 @@ pub(super) fn leave_sector(w: *mut Ja1World, h: *const Ja1Host, flag: i32) {
         if won && sector8(w, c, 0) & 1 != 0 && sector8(w, c, 1) == 0 {
             super::sweep::sweep(w, h);
         }
+        super::sweep::find_here(w, h); // Insert #17130 part 4: not only on the day that won it
     }
     // 6.
     a.call(op::SAVE_TMP, &[]);
