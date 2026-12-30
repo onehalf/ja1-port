@@ -52,6 +52,15 @@ Also here: Menu bar, Item ping, Noises, Stat costs, Stat bars, Short text, Task 
 The Deadly Games rows need your own copy of **Jagged Alliance: Deadly Games**: [docs/PLAYER.md](docs/PLAYER.md) tells
 you how to add it.
 
+### More barks
+
+New battle barks for 73 mercs, and strained ones when a merc is hurt or out of breath. AI voices speak them. The voice
+pack is a separate download:
+
+1. Download `ja1-port-voices-*.zip` from the [Releases page](https://github.com/onehalf/ja1-port/releases).
+2. Unzip it into the folder of `ja1-port`, or into your game folder. It adds one folder, `BARKS`.
+3. Set **More barks** to on (CAMPAIGN tab).
+
 ### All switches
 
 | Setup tab | Group | Mods |
@@ -63,7 +72,7 @@ you how to add it.
 | CAMPAIGN | Campaign | New Game+ (a fourth level), New traits and Joke traits, Traits (how the traits show) |
 | CAMPAIGN | Guns & ammo | one switch for all of it; with Deadly Games also the Uzi and the gun dealer Micky |
 | CAMPAIGN | Deadly Games | DG mercs, DG voices, DG lines, DG faces |
-| CAMPAIGN | More barks | More barks and Barks: extra battle barks; needs the voice pack, which is not published yet |
+| CAMPAIGN | More barks | More barks and Barks: extra battle barks; needs the [voice pack](#more-barks) |
 | SETUP, GAME plate | Games, quick saves, cheats | several save folders, kept quick saves, cheats on a quick save |
 
 ## Play
