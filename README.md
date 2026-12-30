@@ -1,6 +1,6 @@
 # ja1-port: a Rust port of Jagged Alliance (1994)
 
-![Outside a walled fort: a merc runs forward, a Thompson burst drops one enemy, a shotgun drops the next](docs/shots/readme/gate.gif)
+![Outside a walled fort: three mercs fire over a clearing and drop three enemies with a rifle, a Thompson burst and a shotgun](docs/shots/readme/gate.gif)
 
 Play Sir-tech / Madlab's **Jagged Alliance** (DOS, 1994) on today's Linux and Windows. This is a rewrite in Rust,
 made by reverse engineering the original `JA.EXE`. By default it plays exactly as version 1.13b does, bugs
@@ -11,9 +11,9 @@ game files.
 
 **[Download](https://github.com/onehalf/ja1-port/releases)** · [How to install](#play) · [Mods](#mods) · [Keys](docs/keys.md)
 
-| ![Hut village: a merc runs to the corner of a hut and drops an enemy with a burst](docs/shots/readme/village.gif) | ![Four mercs cross a river: two run over the bridge, two swim](docs/shots/readme/bridge.gif) |
+| ![Hut village: a rifle shot and a Thompson burst drop two enemies](docs/shots/readme/village.gif) | ![A Thompson burst up a town street drops an enemy, a rifle shot drops the next](docs/shots/readme/burst.gif) |
 |:---:|:---:|
-| Hut village, sector 16 | River crossing, sector 26 |
+| Hut village, sector 16 | Town street, sector 32: a burst is three rounds, a roll for each |
 
 ## Mods
 
@@ -27,17 +27,15 @@ Item voice.
 New guns, bursts on key B, attachments, armor piercing and hollow point rounds. Each old gun gets a job of its own,
 and dead enemies can drop theirs.
 
-| ![A Thompson burst between two houses drops an enemy](docs/shots/readme/burst.gif) | ![Eight of the new guns: Sharps, Winchester 66, Python, Thompson, MP5, FN FAL, Remington 700, Steyr AUG](docs/shots/mods/new_guns.png) |
+| ![Eighteen gun pictures. New guns: Sharps, Winchester 66, Python, Thompson, MP5, Sawed-off, FN FAL, Remington 700, Steyr AUG, Uzi. Old guns, drawn again: S&W .38, Ruger GP100, Colt .45, Beretta, Ithaca 37, Mossberg 590, M14, M16](docs/shots/readme/new_guns.png) | ![The full item card of the Uzi: damage, range, action points, burst, noise, ammo, attachments](docs/shots/readme/item_card.png) |
 |:---:|:---:|
-| Burst: three rounds, a roll for each | Eight of the new guns |
+| **New guns** (yellow) and the old guns with new pictures (white) | **Item stats** |
 
 ### See more of the fight
 
-| ![A hit chance of 58 percent under the aim box of a rifle shot](docs/shots/readme/hit_chance.png) | ![Red eye marks on the faces of Mike and Hitman, and busts of the two enemies in the top bar](docs/shots/readme/face_marks.png) |
-|:---:|:---:|
-| **Hit chance** under the aim box | **Face marks** and **Enemy row** |
-| ![The event log: Hitman shoots two enemies dead, the fight ends](docs/shots/readme/event_log.png) | ![The full item card of the Uzi: damage, range, action points, burst, noise, ammo, attachments](docs/shots/readme/item_card.png) |
-| **Event log**, key J | **Item stats** |
+| ![A hit chance of 58 percent under the aim box of a rifle shot](docs/shots/readme/hit_chance.png) | ![Red eye marks on the faces of Mike and Hitman, and busts of the two enemies in the top bar](docs/shots/readme/face_marks.png) | ![The event log: Hitman shoots two enemies dead, the fight ends](docs/shots/readme/event_log.png) |
+|:---:|:---:|:---:|
+| **Hit chance** under the aim box | **Face marks** and **Enemy row** | **Event log**, key J |
 
 Also here: Menu bar, Item ping, Noises, Stat costs, Stat bars, Short text, Task chance.
 
@@ -47,13 +45,9 @@ Also here: Menu bar, Item ping, Noises, Stat costs, Stat bars, Short text, Task 
 
 **Merc looks**: seven bodies, with the hair and skin of each merc.
 
-| ![Larry's stat card with the traits Lab Rat and Forgetful, and a dose of dexterity +12](docs/shots/readme/traits.png) | ![The A.I.M. grid: 24 faces with prices, sort and filter](docs/shots/mods/aim_grid.png) |
-|:---:|:---:|
-| **New traits**: Larry is a Lab Rat | **A.I.M. grid**: 24 mercs a page |
-
-![Faces of the nine added mercs: Malice, Mouse, Postie, Nails, Scope, Leon, Dyno, Buzz, Spam](docs/shots/readme/dg_mercs.png)
-
-**Deadly Games**: nine more mercs to hire, with their voices.
+| ![Larry's stat card with the traits Lab Rat and Forgetful, and a dose of dexterity +12](docs/shots/readme/traits.png) | ![The A.I.M. grid: 24 faces with prices, sort and filter](docs/shots/mods/aim_grid.png) | ![Faces of the nine added mercs: Malice, Mouse, Postie, Nails, Scope, Leon, Dyno, Buzz, Spam](docs/shots/readme/dg_mercs.png) |
+|:---:|:---:|:---:|
+| **New traits**: Larry is a Lab Rat | **A.I.M. grid**: 24 mercs a page | **Deadly Games**: nine more mercs to hire, with their voices |
 
 The Deadly Games rows need your own copy of **Jagged Alliance: Deadly Games**: [docs/PLAYER.md](docs/PLAYER.md) tells
 you how to add it.
