@@ -31,6 +31,11 @@ and dead enemies can drop theirs.
 |:---:|:---:|
 | **New guns** (yellow) and the old guns with new pictures (white) | **Item stats** |
 
+![Micky O'Brien, the gun dealer, over the island map: his face, his talk, a Thompson and a Remington 700 for sale](docs/shots/readme/micky.png)
+
+**Micky**, the gun dealer, visits on some mornings. He sells guns, ammo and gear, and buys what you do not need. He needs
+the files of [Deadly Games](docs/PLAYER.md).
+
 ### See more of the fight
 
 | ![A hit chance of 58 percent under the aim box of a rifle shot](docs/shots/readme/hit_chance.png) | ![Red eye marks on the faces of Mike and Hitman, and busts of the two enemies in the top bar](docs/shots/readme/face_marks.png) | ![The event log: Hitman shoots two enemies dead, the fight ends](docs/shots/readme/event_log.png) |
