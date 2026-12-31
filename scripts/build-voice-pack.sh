@@ -12,6 +12,7 @@
 #   ONLY after the maintainer approved the voices and said "publish the voice pack":
 #   gh release create pack-voices-v1 dist/ja1-port-voices-v1.zip dist/ja1-port-voices-v1.zip.sha256 \
 #     --title "Voice pack v1 (optional)" --notes-file build/ja1-port-voices-v1/BARKS/README.txt --latest=false
+# Then set VERSION and SHA256 of the step "Voice pack" in .github/workflows/release.yml: each game release carries the zip.
 set -e
 cd "$(dirname "$0")/.."
 SRC=${1:-${JA1_VOICES_SRC:-$HOME/projects/voice-lab/output/casts/ja1-barks/packs/mixed}}
