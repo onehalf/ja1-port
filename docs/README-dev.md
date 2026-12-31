@@ -15,7 +15,8 @@ For players:
 - **Fixes**: [Fan fixes](#fan-fixes), [Port fixes](#port-fixes)
 - **Keys and clicks** (tab CONTROLS): [Quick keys](#quick-keys), [Turn warning](#turn-warning),
   [Restore list](#restore-list), [Hand](#hand),
-  [Quiet pickup](#quiet-pickup), [Help card](#help-card-mod)
+  [Quiet pickup](#quiet-pickup), [Help card](#help-card-mod), [Office save](#office-save),
+  [Save on quit](#save-on-quit)
 - **Rules and campaign** (tabs RULES, CAMPAIGN): [Extras](#extras-115m-switches) (with Arrow keys and New
   Game+), [OverEnth fix](#overenth-fix-mod), [Cover](#cover-mod), [Sweep](#sweep-mod), [New traits](#new-traits-mod),
   [Guns & ammo](#guns--ammo-mod-experimental), [Deadly Games mods](#deadly-games-mods),
@@ -172,12 +173,12 @@ bug report.
 Each setup row is also a line in `ja1.cfg`. `ja1.cfg.example` in the package lists every key, its values and its
 default.
 
-Every mod is off by default, except **Quick keys**, **Help card** and **Item voice**. UI revamp is experimental.
+Every mod is off by default, except **Quick keys**, **Help card**, **Office save** and **Item voice**. UI revamp is experimental.
 
 | Tab | Rows |
 | --- | --- |
 | SETUP | window and sound options, GAME plate |
-| CONTROLS | Quick keys, Arrow keys, Turn warning, Restore list, Hand, Quiet pickup, Help card |
+| CONTROLS | Quick keys, Arrow keys, Turn warning, Restore list, Hand, Quiet pickup, Help card, Office save, Save on quit |
 | DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises, A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance, Merc looks |
 | RULES | Fixes (with Old bandages), OverEnth fix, Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Cover, Sweep (with Quest items) |
 | CAMPAIGN | New Game+, New traits (with Joke traits), Traits, Guns & ammo, DG mercs, DG voices, DG lines, DG faces, More barks (with Barks) |
@@ -852,6 +853,25 @@ Key **H** in the tactical view opens a card over the map with the keys and the m
 - Pages: KEYS, MOUSE, MERCS and MODS (and LOG with Event log on).
 - The MODS page holds the live switches of the mods and the volume gauges. A row of a mod shows only while that mod is on.
 - The game clock stands still while the card shows.
+
+## Office save
+
+Setup tab CONTROLS, row **Office save**. Default: on.
+
+- On: a game that ends in the office (window closed, Alt+X, Exit to DOS, Leave) is saved by itself. After the next
+  start, Continue Game opens the office with that game. If the game ended after Sleep with no quick save, Continue Game
+  opens the office of that evening.
+- Off: as in 1.13b. After a restart, Continue Game opens the office with no team, and Restore Game loads a save slot.
+
+The save slots do not change. The file is `EXIT.SAV` in the folder of the game; Sleep deletes it.
+
+## Save on quit
+
+Setup tab CONTROLS, row **Save on quit**. Default: off.
+
+On: closing the window in a sector makes a quick save, with no question. The next start asks "Continue last day in
+progress?". The quick save of before goes to the kept saves. No save is made in a fight when the game has "No Quick-Save
+in Combat", and none while the enemies move.
 
 ## Item box mods
 

@@ -94,6 +94,10 @@ impl DayLoop {
             let h = fnv(&s);
             crate::events::keep_hash(name, Some(h));
             crate::events::saved("continue", w.day, w.cur_sector, h);
+            if office {
+                // #150: after Sleep the game is past EXIT.SAV.
+                crate::exitsave::remove(dir);
+            }
         }
     }
 }
@@ -558,11 +562,15 @@ impl Play {
     fn office_step(&mut self, w: &mut World) {
         if let Some(f) = self.host.office_win.as_mut() {
             // The seed: the A.I.M. screen draws randoms (strategic.md "The A.I.M. screen", opening step 1).
-            match f(w, &mut self.host.rng.seed) {
-                1 => self.host.office_quit = true,
+            let r = f(w, &mut self.host.rng.seed);
+            if (1..=3).contains(&r) {
+                crate::exitsave::write(self.day.save_dir.as_deref(), w);
+            }
+            match r {
                 2 => self.day.to_menu = true,
-                // panel.md "Exit to DOS": no office save after the quit.
-                3 => {
+                // 1 = the window closed (#150), 3 = panel.md "Exit to DOS": the program ends, and `to_menu` stops the
+                // day steps here (no office save, no sunrise).
+                1 | 3 => {
                     self.host.office_quit = true;
                     self.day.to_menu = true;
                 }
@@ -1505,6 +1513,49 @@ mod tests {
         p.use_kept(&w, &set("GOOD")).unwrap();
         assert!(std::fs::read(&q).unwrap() == good && state(&w) == s0, "USE changes the files only");
         assert!(quickkeep::list(&d).iter().any(|k| k.reason == Reason::Use && std::fs::read(k.folder.join("QUICK.SAV")).unwrap() == now));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #150: a close of the window in the office (`office_win` = 1) ends the program there: no save file is written or
+    /// deleted, no sunrise. Alt+X (3) and Leave (2) do the same; Sleep (0) goes on to the office save.
+    #[test]
+    fn office_close_keeps_the_saves() {
+        crate::sidesave::run_alone("dayloop::tests::office_close_keeps_the_saves", office_close_case);
+    }
+
+    fn office_close_case() {
+        use crate::world::World;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (iso, exe) = (root.join("rom/JA1.gog"), root.join("build/game113b/JA.EXE"));
+        if !iso.exists() || !exe.exists() {
+            return;
+        }
+        let (iso, exe) = (iso.to_str().unwrap(), exe.to_str().unwrap());
+        let d = std::env::temp_dir().join(format!("ja1-office-close-{}", std::process::id()));
+        for (result, quit, menu) in [(1, true, true), (3, true, true), (2, false, true), (0, false, false)] {
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            for n in ["OFFICE.SAV", "DAY.SAV", "QUICK.SAV"] {
+                std::fs::write(d.join(n), n).unwrap();
+            }
+            let files = || {
+                let mut v: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| (e.file_name(), std::fs::read(e.path()).ok())).collect();
+                v.sort();
+                v
+            };
+            let before = files();
+            let mut w = World::new_game(iso, exe, 0, 0).unwrap();
+            let day = w.day;
+            let mut p = crate::play::Play::new(1);
+            p.files = Some((iso.into(), exe.into()));
+            p.day.save_dir = Some(d.clone());
+            p.day.from_office = true;
+            p.host.office_win = Some(Box::new(move |_, _| result));
+            p.day_steps(&mut w);
+            assert_eq!((p.host.office_quit, p.day.to_menu), (quit, menu), "result {result}");
+            assert_eq!(files() == before, menu, "result {result}: the save files");
+            assert_eq!(w.day == day, menu, "result {result}: the day");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -19,7 +19,7 @@ game files.
 
 **[All mods in detail](docs/README-dev.md)** · [Every new trait, merc by merc](docs/mods/new_traits.md) · [Deadly Games setup](docs/PLAYER.md)
 
-Every mod is a switch on the [setup screen](#setup-screen). All are off by default, except Quick keys, Help card and
+Every mod is a switch on the [setup screen](#setup-screen). All are off by default, except Quick keys, Help card, Office save and
 Item voice.
 
 ### Guns & ammo (experimental)
@@ -71,7 +71,7 @@ pack is a separate download:
 
 | Setup tab | Group | Mods |
 | --- | --- | --- |
-| CONTROLS | Keys and clicks | Quick keys, Arrow keys, Turn warning, Restore list (the last quick saves on Alt+R), Hand, Quiet pickup, Help card |
+| CONTROLS | Keys and clicks | Quick keys, Arrow keys, Turn warning, Restore list (the last quick saves on Alt+R), Hand, Quiet pickup, Help card, Office save (a game that ends in the office goes on there), Save on quit |
 | DISPLAY | Tactical view | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises, Merc looks |
 | DISPLAY | Cards and boxes | A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance; Item voice (key H, MODS page) |
 | RULES | Rules | Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover, Sweep (loose items go to the team store after a won day) |

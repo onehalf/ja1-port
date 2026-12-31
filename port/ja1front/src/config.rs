@@ -199,6 +199,8 @@ pub const RESTORE_LIST: usize = idx("restore_list");
 pub const ITEM_HAND: usize = idx("item_hand");
 pub const QUIET_PICKUP: usize = idx("quiet_pickup");
 pub const HELP_CARD: usize = idx("help_card");
+pub const OFFICE_SAVE: usize = idx("office_save");
+pub const QUIT_SAVE: usize = idx("quit_save");
 pub const SECTOR_INTEL: usize = idx("sector_intel");
 pub const EDGE_SCROLL: usize = idx("edge_scroll");
 pub const MIDDLE_BUTTON: usize = idx("middle_button");
@@ -266,7 +268,7 @@ pub fn guns_into_env() {
     }
 }
 
-pub const OPTS: [Opt; 73] = [
+pub const OPTS: [Opt; 75] = [
     // ---- tab SETUP ----
     Opt { key: "fullscreen", cat: Cat::Setup, parent: None, live: false, kind: Kind::Setup, b113: 0, ui: Ui::Both, env: "JA1_FULLSCREEN", values: ONOFF, default: 0,
           label: "Fullscreen", help: "ON: the whole screen; the picture keeps its shape. OFF: a window." },
@@ -344,6 +346,14 @@ pub const OPTS: [Opt; 73] = [
     Opt { key: "help_card", cat: Cat::Controls, parent: None, live: false, kind: Kind::Display, b113: 0, ui: Ui::Both, env: "JA1_HELP_CARD", values: ONOFF, default: 1,
           label: "Help card",
           help: "Key H: keys, mouse and mods on one card." },
+    // #150: a game that ends in the office goes on there (exitsave.rs).
+    Opt { key: "office_save", cat: Cat::Controls, parent: None, live: false, kind: Kind::Input, b113: 0, ui: Ui::Both, env: "JA1_OFFICE_SAVE", values: ONOFF, default: 1,
+          label: "Office save",
+          help: "ON: quit in the office and Continue Game goes on there next time. OFF: use Restore Game to load a save." },
+    // #150 (2026-12-30: off by default): a close of the window in a sector makes a quick save (exitsave.rs).
+    Opt { key: "quit_save", cat: Cat::Controls, parent: None, live: false, kind: Kind::Input, b113: 0, ui: Ui::Both, env: "JA1_QUIT_SAVE", values: ONOFF, default: 0,
+          label: "Save on quit",
+          help: "ON: closing the window in a sector makes a quick save. Not in a fight if the game has No Quick-Save in Combat." },
     // ---- tab DISPLAY ----
     // #98 Insert #15017 rule 0 (Tactical, right column under Menu bar): the tactical screen fills a big window with a
     // big map view (uirevamp.rs).
@@ -1292,7 +1302,7 @@ mod tests {
         // OPTS order = row order: the rows of one tab stand together, the tabs in strip order.
         assert!(OPTS.windows(2).all(|w| w[0].cat as u8 <= w[1].cat as u8), "OPTS not in tab order");
         let n = |c| OPTS.iter().filter(|o| o.cat == c).count();
-        assert_eq!([n(Cat::Controls), n(Cat::Display), n(Cat::Rules), n(Cat::Campaign)], [9, 28, 12, 11]);
+        assert_eq!([n(Cat::Controls), n(Cat::Display), n(Cat::Rules), n(Cat::Campaign)], [11, 28, 12, 11]);
     }
 
     /// Insert #14391, new form of Insert #15947 part 3: the live keys = the options with the `live` flag, in OPTS

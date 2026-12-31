@@ -120,7 +120,8 @@ impl Menu {
         let st = member(&arc, "STARTEXT.PCC")?;
         let room = member(&arc, "ROOM.PCX")?;
         let pic = |f: &[u8]| panel::pcx(f).map_err(|_| crate::E_FILE);
-        let cont = any_game_save(save_dir.as_deref());
+        // #150 office_save: a game to go on with also counts.
+        let cont = any_game_save(save_dir.as_deref()) || crate::exitsave::find(save_dir.as_deref()).is_some();
         let mut m = Menu { pd, c, main: pic(&mm)?, rows: pic(&st)?, main_pal: palette(&mm)?, room_pal: palette(&room)?,
                            save_dir, game_dir: dir, screen: Screen::Main, buf: vec![0; PW * PH], pal: [0; 768], cont, l: 0, v: 99,
                            s: -1, k: 0, d: 0, chosen: 0, wait_up: None, warp: None, intro: false, trace: None, lines: vec![], fades: vec![] };

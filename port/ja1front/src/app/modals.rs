@@ -354,6 +354,12 @@ pub(crate) fn question_box_under(cv: &mut Frame, tx: &mut sdl2::render::Texture,
 }
 
 #[cfg(feature = "gui")]
+thread_local! {
+    /// The last `question_loop` ended because the window closed (its caller takes it).
+    pub(crate) static QUESTION_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(feature = "gui")]
 pub(crate) fn question_loop(cv: &mut Frame, tx: &mut sdl2::render::Texture,
                  ev: &mut sdl2::EventPump, imgs: &[Vec<u8>], pal: &[u8; 768],
                  anim: Option<&ja1front::sanim::Anim>) -> bool {
@@ -453,7 +459,10 @@ pub(crate) fn question_loop_under(cv: &mut Frame, tx: &mut sdl2::render::Texture
                     }
                 }
                 // SPEC GAP: closing the window during the question answers "no".
-                Event::Quit { .. } => return false,
+                Event::Quit { .. } => {
+                    QUESTION_CLOSED.with(|q| q.set(true));
+                    return false;
+                }
                 _ => {}
             }
         }
@@ -828,7 +837,8 @@ pub(crate) fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g
     // world_load.md section 12 "Continue last day in progress?": at the program start with QUICK.SAV the day goes on
     // from it (the menu does not show first).
     let mut seed = seed;
-    let mut quick_start = resume || world.is_none() && dir.as_ref().is_some_and(|d| ja1front::iso::any_case(&d.join("QUICK.SAV")).exists()) && continue_prompt(iso, exe, dir.as_ref(), &mut g);
+    // #150 office_save: a game that ended in the office is newer than QUICK.SAV; Continue Game loads it.
+    let mut quick_start = resume || world.is_none() && !ja1front::exitsave::waits(dir.as_deref()) && dir.as_ref().is_some_and(|d| ja1front::iso::any_case(&d.join("QUICK.SAV")).exists()) && continue_prompt(iso, exe, dir.as_ref(), &mut g);
     loop {
         if quick_start {
             ja1front::record::start(exe, "quick continue");
@@ -926,7 +936,7 @@ pub(crate) fn menu_loop(iso: &str, exe: &str, dir: Option<std::path::PathBuf>, g
             ja1front::menu::Outcome::Continue => match {
                 ja1front::record::start(exe, "continue");
                 ja1front::events::loaded("continue", None);
-                world.take()
+                world.take().or_else(|| ja1front::exitsave::load(iso, exe, dir.as_deref()))
             } {
                 Some(w) => w,
                 None => ja1front::world::World::program_start(iso, exe).unwrap_or_else(|e| die(format!("world: {}", e))),

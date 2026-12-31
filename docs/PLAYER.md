@@ -60,12 +60,12 @@ GOG folders.
 
 ## Mods
 
-Every mod is a switch on the setup screen. All mods are off by default, except Quick keys, Help card and Item
-voice. [README-dev.md](README-dev.md) describes each one.
+Every mod is a switch on the setup screen. All mods are off by default, except Quick keys, Help card, Office
+save and Item voice. [README-dev.md](README-dev.md) describes each one.
 
 | Group | Setup tab | Mods |
 | --- | --- | --- |
-| Keys and clicks | CONTROLS | Quick keys, Arrow keys, Turn warning, Restore list, Hand, Quiet pickup, Help card |
+| Keys and clicks | CONTROLS | Quick keys, Arrow keys, Turn warning, Restore list, Hand, Quiet pickup, Help card, Office save, Save on quit |
 | Tactical view | DISPLAY | Menu bar, Enemy row, Face marks, Hit chance, Item ping, Event log, Noises, Merc looks (each A.I.M. merc has a body, a haircut and colours of his own) |
 | Cards and boxes | DISPLAY | A.I.M. grid, Stat costs, Stat bars, Item stats, Short text, Task chance (Item voice is on the MODS page of the H card) |
 | Rules | RULES | Fixes (the bug fixes of the 1.15m patch at level 1.15m, plus those of this port at level All), Enemy armor, Map armor, Steady aim, Quiet hits, Gas mask, Rating 100+, Old bandages, OverEnth fix, Cover, Sweep (with Quest items) |

@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "ja1front"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "ja1logic",
  "png",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "ja1logic"
-version = "1.4.0"
+version = "1.4.1"
 
 [[package]]
 name = "lazy_static"

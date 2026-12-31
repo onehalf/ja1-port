@@ -1585,7 +1585,7 @@ pub(crate) mod tests {
         // the maintainer 2026-12-16: 5 tabs; VIEW + INFO = DISPLAY, the gun mod = one row, UI revamp and Scale have no row (hold),
         // Item voice only on the H card.
         assert_eq!(col(1, 0), ["qol_keys", "arrows", "turn_warn", "restore_list"]);
-        assert_eq!(col(1, 1), ["item_hand", "quiet_pickup", "help_card"]);
+        assert_eq!(col(1, 1), ["item_hand", "quiet_pickup", "help_card", "office_save", "quit_save"]);
         assert_eq!(col(2, 0), ["menu_bar", "enemy_row", "spotted_eye", "aim_chance", "item_ping", "event_log", "noise_msgs"]);
         assert_eq!(col(2, 1), ["aim_browser", "stat_tips", "stat_progress", "item_stats", "short_text", "action_chance", "merc_looks"]);
         // Agy audit 2026-12-04: Old bandages (healthy) is a child of Fixes, right under it.
@@ -2184,13 +2184,13 @@ pub(crate) mod tests {
         let mut steps = vec![];
         s.key("Tab", &mut steps);
         let mut seen = vec![];
-        for _ in 0..8 {
+        for _ in 0..10 {
             s.key("Down", &mut steps);
             seen.push(OPTS[s.hover.unwrap()].key);
         }
-        assert_eq!(seen, ["qol_keys", "arrows", "turn_warn", "restore_list", "item_hand", "quiet_pickup", "help_card", "qol_keys"]);
+        assert_eq!(seen, ["qol_keys", "arrows", "turn_warn", "restore_list", "item_hand", "quiet_pickup", "help_card", "office_save", "quit_save", "qol_keys"]);
         s.key("Up", &mut steps);
-        assert_eq!(s.hover, Some(key_idx("help_card")));
+        assert_eq!(s.hover, Some(key_idx("quit_save")));
     }
 
     /// Insert #14910 Part B (#87 setup tabs): Esc and Enter from each tab and sheet, with no row marked and with the

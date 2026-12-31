@@ -413,6 +413,8 @@ fn put_set(dir: &Path, k: &Kept) -> Result<(), String> {
     for ((n, _), part) in files.iter().zip(&parts) {
         std::fs::rename(part, dir.join(n)).map_err(|e| format!("{}: {}", n, e))?;
     }
+    // #150: the set is the game now, not the office that was left.
+    crate::exitsave::remove(dir);
     // #140: after the copy, because the prune can take out `k` itself (the oldest rolling set).
     prune(dir);
     Ok(())

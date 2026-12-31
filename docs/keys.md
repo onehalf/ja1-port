@@ -193,7 +193,7 @@ The pages of the help card:
 | Click on the door | Leave: back to the main menu. |
 | Click on the box on the wall | Opens the Control Panel switch box. Click a lever to flip a switch. |
 | V | Shows the message box "Release  v1.13b  Sep 07-95" (the text of JA.EXE). |
-| Alt+X | Ends the game at once (no question, no save). |
+| Alt+X | Ends the game at once (no question, no save slot). With Office save on, Continue Game goes on there after the next start. |
 | L (on the View Team page) | Shows the text of the last quote again over the page. (Not tested in the port.) |
 
 ## A.I.M.

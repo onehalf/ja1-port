@@ -102,7 +102,7 @@ pub fn summary(d: &Path) -> Summary {
         (b.len() >= 2).then(|| u16::from_le_bytes([b[0], b[1]]))
     };
     // No day files: the latest day of the 10 saves (a game of slot saves only).
-    let day = ["QUICK.SAV", "DAY.SAV", "OFFICE.SAV"].iter().find_map(|f| day_of(f))
+    let day = [crate::exitsave::NAME, "QUICK.SAV", "DAY.SAV", "OFFICE.SAV"].iter().find_map(|f| day_of(f))
         .or_else(|| (0..10).filter_map(|n| day_of(&format!("GAME{}.SAV", n))).max());
     let saves = (0..10).filter(|n| file(d, &format!("GAME{}.SAV", n)).is_some()).count();
     Summary { day, saves, quick: file(d, "QUICK.SAV").is_some(), dg: made_with(d), cheats: crate::setupcheat::cheats_used(d) }

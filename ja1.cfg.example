@@ -73,6 +73,12 @@ quiet_pickup = off
 # Help card: Key H: keys, mouse and mods on one card. (off | on)
 help_card = on
 
+# Office save: ON: quit in the office and Continue Game goes on there next time. OFF: use Restore Game to load a save. (off | on)
+office_save = on
+
+# Save on quit: ON: closing the window in a sector makes a quick save. Not in a fight if the game has No Quick-Save in Combat. (off | on)
+quit_save = off
+
 # ---- tab DISPLAY ----
 
 # UI revamp: Experimental. ON: in a big window the tactical screen shows a much bigger map; the strip and the merc faces stay at the edges. OFF: the 1.13b screen. (off | on)

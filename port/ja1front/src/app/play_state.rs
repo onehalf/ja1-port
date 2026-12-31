@@ -261,6 +261,10 @@ pub(crate) struct PlayWin<'a, 't> {
     pub to_menu: bool,
     /// #91 restore list: the loop ends and the game starts from the day files.
     pub resume: bool,
+    /// #150 quit_save: passes since a close of the window with an aim or a confirm open (0 = none).
+    pub closing: u8,
+    /// The program ends by Exit to DOS, which asked for its own quick save.
+    pub asked_exit: bool,
     pub play: Play,
     pub start: Instant,
     pub drag_keys: Vec<Event>,
@@ -538,6 +542,8 @@ impl<'a, 't> PlayWin<'a, 't> {
             gwin_last: None,
             to_menu: false,
             resume: false,
+            closing: 0,
+            asked_exit: false,
             play,
             start,
             drag_keys: Vec::new(),
@@ -1014,6 +1020,9 @@ pub(crate) fn play_window(
         }
     }
 
+    if ja1front::exitsave::quit_on() && !(st.to_menu || st.resume || st.asked_exit) {
+        ja1front::exitsave::quit_save(&mut st.play, &mut st.e.world);
+    }
     ja1front::events::exit_flush(0);
     st.clear_host_callbacks();
     let PlayWin {

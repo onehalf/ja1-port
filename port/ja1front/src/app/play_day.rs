@@ -228,7 +228,12 @@ pub(crate) fn play_day(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> LoopFl
             let mut b = 0;
             for evt in ev.poll_iter() {
                 match evt {
-                    Event::Quit { .. } => return None,
+                    // #150: as the balloons of this dialog; a None went on to the office. The pay is half done, so
+                    // nothing is saved: the day files stay as they are.
+                    Event::Quit { .. } => {
+                        ja1front::elog!("pay dialog closed");
+                        exit(0);
+                    }
                     Event::MouseMotion { x, y, .. } => mouse = screen_pixel(cv, x, y),
                     Event::MouseButtonDown { mouse_btn: sdl2::mouse::MouseButton::Left, x, y, .. } => {
                         mouse = screen_pixel(cv, x, y);
@@ -270,7 +275,13 @@ pub(crate) fn play_day(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> LoopFl
                 .map(|pr| map.payday_ask_img(w, &under, k.clamp(0, 7) as usize, family, pr).unwrap_or_else(|c| fail("map", c)))
                 .collect();
             prompt_mouse(cv, ev, ja1front::ctlpanel::subtitles(w));
-            question_loop(cv, tx, ev, &imgs, &dpal, None)
+            crate::app::modals::QUESTION_CLOSED.with(|q| q.set(false));
+            let yes = question_loop(cv, tx, ev, &imgs, &dpal, None);
+            if crate::app::modals::QUESTION_CLOSED.with(|q| q.take()) {
+                ja1front::elog!("pay dialog closed");
+                exit(0);
+            }
+            yes
         }));
         let cmouse = st.sdl.mouse();
         let cevents = match st.sdl.event() {

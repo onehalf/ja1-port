@@ -26,6 +26,12 @@ use crate::{fail, map_tile, screen_pixel, vw_now, wheel_down};
 
 pub(crate) fn play_events(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> LoopFlow {
     st.refresh_ptrs();
+    if st.closing > 0 {
+        if st.play.wait.is_none() || st.closing > 50 {
+            return LoopFlow::Break;
+        }
+        st.closing += 1;
+    }
     if st.map.open {
         // Rule 2: the window sets no mouse limit (the 1.13b guard pass limits the 320 x 200 screen only).
         frame::set_limit(if st.gwin.is_some() { ja1front::mouselimit::FULL } else { st.map.limit });
@@ -534,6 +540,11 @@ pub(crate) fn play_events(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> Loo
             }
         }
         match ev {
+            Event::Quit { .. } if ja1front::exitsave::quit_on() && st.play.wait.is_some() && !st.play.left => {
+                // #150 quit_save: Escape ends the open aim or confirm first; the next passes see `closing`.
+                st.closing = 1;
+                st.inputs.push(Input::Escape);
+            }
             Event::Quit { .. } => return LoopFlow::Break,
             // panel.md "Message box": while a box shows on the map, keys and new mouse presses only end it.
             Event::KeyDown { .. } if st.map.open && st.map.box_shown() => {

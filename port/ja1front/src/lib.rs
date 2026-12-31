@@ -27,6 +27,7 @@ pub mod aim;
 pub mod datacache;
 pub mod tz;
 pub mod savewrite;
+pub mod exitsave;
 pub mod version;
 pub mod fix113b;
 pub mod dgvoice;

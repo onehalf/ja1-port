@@ -236,6 +236,7 @@ pub(crate) fn play_modals(st: &mut PlayWin<'_, '_>, pass: &mut PassFlags) -> Loo
         }
         ja1front::elog!("exit to dos {}", String::from_utf8_lossy(&line));
         println!("{}\n", String::from_utf8_lossy(&line));
+        st.asked_exit = true;
         return LoopFlow::Break;
     }
     // Op 350 mouse_to of a strip click: the mouse goes to that game pixel.
