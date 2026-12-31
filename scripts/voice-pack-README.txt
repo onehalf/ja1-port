@@ -1,7 +1,7 @@
 ja1-port voice pack @VERSION@ (optional)
 
 Extra battle barks for the setup row "More barks" of ja1-port: more lines per merc, and strained lines when a merc
-is hurt or winded. The takes come from three AI voice models. A person listened to each take and approved it.
+is hurt or winded. AI voices speak them. A person listened to each take and approved it.
 
 Install
   1. Unzip this file into the ja1-port folder (the folder with ja1-port or ja1-port.exe).
@@ -19,6 +19,6 @@ Remove
 
 Needs ja1-port v1.4.0 or newer.
 
-The lines are new text, spoken by AI voice models (Fish Audio S2 Pro, OmniVoice, VoxCPM2) that imitate the merc
+The lines are new text, spoken by AI voices that imitate the merc
 voices of the game. Fan work: not affiliated with or endorsed by the owner of Jagged Alliance (THQ Nordic) or by
 Sir-tech / Madlab. Not for sale.
